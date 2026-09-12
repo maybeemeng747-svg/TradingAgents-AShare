@@ -93,3 +93,17 @@ market_facts 两套件通过（含新增 fixture 状态一致性断言）。
 
 复核：market_facts 两套件 46 passed；`git diff --check` 干净；
 "12 fixture/12 个 fixture"全仓相关目录残留 0。
+
+## 条件 5/6 最终收口（2026-09-12）
+
+- 用户确认重启窗口后，`com.tradingagents.backend` 已通过 `launchctl kickstart -k`
+  重启，PID `51321` → `65319`；`GET /healthz` 返回 200。
+- 鉴权实跑：未鉴权访问 `GET /v1/market/facts/contract` 返回 401；使用仅在
+  进程内生成、未打印或落盘的一次性 JWT 请求返回 200。
+- 运行端返回：`contract=market-facts`、`version=1.0.0`、`status=FROZEN`；
+  7 个 Schema 摘要与磁盘逐项一致，Manifest sha256 与运行端摘要一致，
+  Manifest 固定 13 个 fixture。
+- Codex 最终复审：无 P0/P1/P2 correctness finding；条件 1-6 全部通过。
+- 凭据安全：未输出、未写档、未创建持久 API Token，鉴权过程未写生产数据。
+- 后续边界：本任务只证明冻结契约与自描述端点可用；六个事实包业务路由仍为
+  `RESERVED`，由 TA-MF-02~05 实现。HR-MF-01 可由用户/跨仓通道解除阻塞。

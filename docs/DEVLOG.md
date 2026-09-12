@@ -16632,3 +16632,13 @@ tests/test_v007_tradeflow_trial_e2e.py:   50 passed
 - 18 个重复 ID 的第二份详情转为历史说明，保留文本、旧阻塞原因和实现记录；不将旧实现自动认定补修 PASS。UPSTREAM-081-003 根据 515d80a 及现有顶部状态同步详情。
 - SCORE-004/006、Investoday 授权、B-003-R1 和战略暂停维持人工门禁。Z Code 与既有 OpenCode 调度必须单写者，命令文件不等于已部署自动调度桥。
 - 本轮仅文档/任务治理变更；校验任务 ID 唯一、依赖合法、真实首选及八项串行释放模拟，不执行任务实现或付费模型调用。
+## 2026-09-12 | TA-MF-01-FREEZE-R1 条件 5/6 完成：运行端实跑与最终复审
+
+- 用户确认后重启 `com.tradingagents.backend`，PID `51321` → `65319`，
+  `/healthz` 返回 200。
+- 自描述端点实跑：未鉴权 401；一次性 JWT 鉴权 200。运行端返回
+  `market-facts 1.0.0/FROZEN`，7 个 Schema 摘要与磁盘一致，Manifest
+  sha256 一致，Manifest 固定 13 个 fixture；未输出或落盘凭据。
+- Codex 最终复审无 P0/P1/P2 correctness finding；TASKS 与运行档案标记
+  条件 1-6 全部通过。六个事实包业务路由仍为 RESERVED，HR-MF-01 的解锁
+  通知继续由用户/跨仓通道执行。
