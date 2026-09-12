@@ -1,5 +1,28 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-005 七阶段确定性映射（Z Code `/tasks run` 链第 1 项）
+
+- **领取**：任务池扩充（7afd776）后 `/tasks run` 领取 SCORE-005
+  （SCORE-004 三轮复审 PASS 自动释放）。
+- **交付**：新增 `tradeflow/playbook_stage_mapper.py`——四卡（研究分/
+  时机/组合/分数变化）+ SCORE-004 否决结果 → PLAYBOOK-001 七阶段的
+  确定性映射，输出七键恒存在
+  （playbook_stage/playbook_action_label/execution_action/
+  stage_reason_codes/upgrade_conditions/downgrade_conditions/
+  invalidation_conditions），复用契约中文标签（无强动作词）。
+- **硬约束落地**：未知研究分映射 observe 绝不回退 hold；缺持仓/持仓
+  未知不生成持仓动作（WAIT）；梯子入场仅限明确未持仓（已持仓 hold
+  不重复建仓，对应 PLAYBOOK-002/003 暂停）；confirm 需产业/客户订单/
+  业绩≥2 类证据增强、attack 需已确认+撤退条件；分数 up 单独不触发
+  确认；证伪否决优先（已持仓 EXIT/未持仓 WAIT+移出候选，C-001 一致）。
+- **测试**：新增 25 项（四类规则×持仓三态×分数变化×证伪、五动作回放、
+  旧字段兼容、label 强动作词、键精确+幂等）**全过**；与
+  playbook001 契约套件、SCORE-004 veto 套件交叉回归 **186 passed**。
+- **边界**：纯确定性映射器本体；生产接线由 SCORE-005A/B/C 承担。
+  review 由用户独立执行；运行档案
+  `docs/task_runs/SCORE-005-20260913-033000/`。
+
+
 ## 2026-09-13 | SCORE-004 复审 PASS 收口，SCORE-005 释放（Z Code）
 
 - 第三轮复审 PASS（无 P0/P1/P2 correctness finding）：level4_side 已删、
