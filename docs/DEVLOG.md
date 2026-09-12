@@ -16642,3 +16642,15 @@ tests/test_v007_tradeflow_trial_e2e.py:   50 passed
 - Codex 最终复审无 P0/P1/P2 correctness finding；TASKS 与运行档案标记
   条件 1-6 全部通过。六个事实包业务路由仍为 RESERVED，HR-MF-01 的解锁
   通知继续由用户/跨仓通道执行。
+## 2026-09-13 | 释放全部当前可执行任务并整理依赖链
+
+- 释放 `SCORE-004`（P0）与 `B-003-R1`（P2）为 ready；`SCORE-005`
+  保持 blocked-auto，待 SCORE-004 完成后自动接续。SCORE-004 旧阻塞来自
+  OpenCode Invalid API Key / Codex exit 127，未产生实现，不再构成业务阻塞。
+- 用户已解除 PLAYBOOK 战略暂停，但 `PLAYBOOK-002` 仍缺任务卡要求的真实交易日
+  回放证据，故保持 blocked-human；PLAYBOOK-003~006 补齐 depends_on 与
+  auto_release=true，前置满足后可连续推进。
+- `M-009/M-010` 旧卡分别由 UI 系列+M-009-R1、52cadc2+M-010-R1 覆盖，
+  状态去重为 done，避免重复开发。Investoday 授权与 SCORE-006 真实快照前置
+  仍保持人工门禁。
+- 本轮只修改任务治理文档，不调用 LLM、不访问外部数据源、不发送飞书。
