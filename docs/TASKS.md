@@ -59,9 +59,13 @@
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（SCORE-004 done 自动释放）** | 35-60 |
-| 3 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **ready** | 20-40 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **blocked-auto（等待 SCORE-005 review PASS）** | 45-65 |
+| 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
+| 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
+| 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
+| 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **ready** | 20-40 |
 
-> 本批次均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。`SCORE-004` 的旧 NEEDS_HUMAN 仅因 2026-07-28 OpenCode API Key 无效且 Codex CLI 不可用，未产生实现；现已由用户明确释放。`PLAYBOOK-002` 的战略暂停已解除，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；PLAYBOOK-003~006 已改为依赖满足后自动释放。`M-009/M-010` 旧卡由后续实现与补修覆盖，不重复开发。
+> 本批次剩余预计 205-315 分钟（约 3.4-5.25 小时），按 P1 主链串行推进，B-003-R1 作为末尾 P2 补修。均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。每项只有在测试通过且独立 Codex review 无 P0/P1/P2 correctness finding 后才标记 done 并释放下一项；UNKNOWN、超时、测试失败或来源不明脏树一律停止。`PLAYBOOK-002` 虽已解除战略暂停，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；本批 SCORE-005A~005D 不实现计划仓位百分比、三笔法数量或观察仓生命周期，避免与 PLAYBOOK-002~005 越界重叠。
 
 > **2026-09-12 调度治理（主控AI全机核查）**：OpenClaw automations（gateway API 权威视图，含 disabled）、用户 crontab、/etc/crontab、用户/系统 LaunchAgents、launchctl、TA scheduler、`~/.openclaw/cron` 存储全部核查——**当前不存在任何存活的 19:00 自动开发 cron**（此前「两个同名 19:00 cron」为过时信息，仅 `jobs.json.bak` 历史备份残留 `0 18 * * *` 自动开发推进与禁用的 `0 19 * * 1-5` 盘后任务）；auto_dev_loop 无进程、无锁。**自动开发保持停摆**：本批次任务不得被任何定时器自动领取，只能由孟手动触发或经其批准恢复调度后领取；任何执行器领取前必须确认工作树干净且同一工作树只有一个执行者。
 
@@ -883,7 +887,11 @@
 176. `SCORE-002`：复用 TradeFlow 现有因子生成 `entry_timing` 评分卡（P1，done，SCORE-002-20260723-023857）。
 177. `SCORE-003`：账户上下文 `portfolio_fit` 评分卡（P1，blocked-auto，依赖 SCORE-001）。
 178. `SCORE-004`：八类硬性否决统一门禁（P0，done — Codex review PASS 2026-09-13 三轮复审收口；实现与档案见 `docs/task_runs/SCORE-004-20260913-025704/`，旧 NEEDS_HUMAN 空运行档案保留）。
-179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，blocked-auto，依赖 SCORE-004/PLAYBOOK-001）。
+179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，ready，SCORE-004 review PASS 后已释放）。
+179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，blocked-auto，依赖 SCORE-005）。
+179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，blocked-auto，依赖 SCORE-005A）。
+179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，blocked-auto，依赖 SCORE-005B）。
+179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，blocked-auto，依赖 SCORE-005C；fixture-only）。
 180. `SCORE-006`：研究评分接入端到端对抗回放（P1，blocked-human，依赖 SCORE-005 与 ZCode 正式发布的真实快照）。
 181. `FUND-001`：标的身份与公司画像硬门禁（P0，blocked-review，第一版待 FUND-001A 补修）。
 182. `FUND-002`：财务期间口径结构化与单季度确定性计算（P0，blocked-review，第一版待 FUND-004B 补修）。
@@ -6556,7 +6564,7 @@
 ### SCORE-005: 四卡结果到七阶段与动作语义的确定性映射（P1）
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
-- **状态**：blocked-auto — 等待 SCORE-004
+- **状态**：ready — SCORE-004 已于 2026-09-13 经三轮 Codex review 收口并自动释放
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true
@@ -6574,6 +6582,84 @@
   - 覆盖用户给出的四类映射，以及持仓/未持仓、分数不变/上升/下降、冲突和证伪组合。
   - 回放 WAIT/ENTER/HOLD/REDUCE/EXIT，旧字段兼容且不会再次全部退化为“观察”。
 - **代码标注要求**：`# [SCORE-005] four_card_stage_resolver`
+
+### SCORE-005A: 七阶段裁决生产服务接线（P1）
+- **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
+- **优先级**：P1
+- **状态**：blocked-auto — 等待 SCORE-005 独立 Codex review PASS
+- **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
+- **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
+- **auto_release**：true
+- **预计耗时**：45-65 分钟
+- **允许修改**：SCORE-005 新增的七阶段裁决模块、`api/services/report_service.py`、`api/services/tradeflow_service.py`、直接相关的序列化辅助函数、对应测试和任务档案。
+- **禁止修改**：`tradingagents/prompts/`、生产数据库、知识库/海瑞仓库、候选原始分数、Opportunity/Buy/Risk Level 算法、仓位百分比和三笔法规则。
+- **实现要点**：
+  1. 生产链只读取现有 `research_score_snapshot`、`entry_timing_card`、`portfolio_fit_card`、SCORE-004 veto 结果和显式持仓上下文；不得从自由文本猜四卡字段。
+  2. 报告与候选详情调用同一 adapter；输入缺失、FAILED/STALE、持仓未知或 resolver 异常时 fail-closed，输出明确状态与原因，不默认 HOLD。
+  3. 只做运行时只读 enrichment，不在本任务新增数据库列或写回观察仓。
+- **验收方式**：
+  - 用真实 service 调用形状的 fixture 覆盖完整四卡、缺一张卡、FAILED/STALE、无持仓、已持仓、未知持仓、veto 和 resolver 异常。
+  - 断言报告与候选详情对同一输入输出一致；旧报告/旧候选无新字段时保持可读且不伪造阶段。
+  - 运行相关 service、SCORE-001B/002/003/004/005 回归与 `git diff --check`。
+- **代码标注要求**：`# [SCORE-005A] stage_service_adapter`
+
+### SCORE-005B: 七阶段字段 API 与持久化往返契约（P1）
+- **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。
+- **优先级**：P1
+- **状态**：blocked-auto — 等待 SCORE-005A 独立 Codex review PASS
+- **前置条件**：SCORE-005A、DECISION-004 完成。
+- **depends_on**：SCORE-005A, DECISION-004
+- **auto_release**：true
+- **预计耗时**：35-50 分钟
+- **允许修改**：`api/database.py`、报告/TradeFlow response schema、`api/main.py` 中直接相关响应模型、报告 service 的保存读取路径、隔离临时数据库测试和任务档案。
+- **禁止修改**：生产 `tradingagents.db`/`tradeflow.db`、迁移生产数据、候选排序、动作算法、prompts、知识库或海瑞文件。
+- **实现要点**：
+  1. 可选字段至少包含 `playbook_stage`、`playbook_action_label`、`execution_action`、`stage_reason_codes`、升级/降级/证伪条件及裁决状态/version。
+  2. 保存时使用 SCORE-005A 已计算值；读取时原样恢复，不因字段为空、0、空数组或旧记录而错误回填。
+  3. SQLite 兼容迁移只在隔离 fixture/temp DB 验证；未知旧枚举不得崩溃，必须标记 unknown/unsupported。
+- **验收方式**：
+  - temp DB 覆盖 create/read/list/restart round-trip、旧 schema 自动迁移、旧记录、空数组、未知枚举、并发重复保存和回滚失败。
+  - API schema 与 service 输出字段完全一致；执行动作仍以既有 `execution_action` 安全契约为底层真源。
+  - 证明测试未打开或修改生产 DB，运行数据库/API 定向回归和 `git diff --check`。
+- **代码标注要求**：`# [SCORE-005B] stage_api_persistence_contract`
+
+### SCORE-005C: 报告与候选详情七阶段前端展示（P1）
+- **描述**：在现有报告详情与 TradeFlow 候选详情中展示七阶段、动作语义、否决原因和升级/降级/证伪条件，让用户能看懂“为什么现在观察、何时升级、什么情况退出”。
+- **优先级**：P1
+- **状态**：blocked-auto — 等待 SCORE-005B 独立 Codex review PASS
+- **前置条件**：SCORE-005B、UI-014-R1 完成。
+- **depends_on**：SCORE-005B, UI-014-R1
+- **auto_release**：true
+- **预计耗时**：35-50 分钟
+- **允许修改**：前端报告详情、TradeFlow 候选详情、相关 API client/types、组件级测试、离线 mock 截图和任务档案。
+- **禁止修改**：后端评分/门禁算法、观察仓导入映射、仓位百分比、真实分析触发、live LLM、全局视觉主题。
+- **实现要点**：
+  1. 主视觉优先展示 `playbook_action_label` 与当前阶段，底层 `execution_action` 作为小标签；veto 和条件按重要性折叠去重，不能把系统调试字段整段倾倒给用户。
+  2. 红涨绿跌配色遵循 A 股直觉；observe/unknown 使用中性色，risk/exit 与禁止新增风险需可区分且不制造“买卖指令”错觉。
+  3. 新字段缺失时回退旧决策卡，不显示空壳；FAILED/STALE/unknown 必须显示具体状态，不统一写“数据不足观察”。
+- **验收方式**：
+  - React 组件测试覆盖七阶段、持仓/未持仓、veto、多条件去重、旧报告、FAILED/STALE、快速切股慢响应和窄屏文本不溢出。
+  - `npm run build`、相关 Vitest 全绿；用离线 mock 生成桌面与手机截图，检查对齐、截断、颜色和空态。
+- **代码标注要求**：`# [SCORE-005C] stage_decision_ui`
+
+### SCORE-005D: 四卡到七阶段离线端到端对抗验收（P1）
+- **描述**：用版本化 fixture 串起四卡、SCORE-004 veto、SCORE-005 resolver、服务接线、持久化/API 与前端 view-model，证明整条七阶段链在缺数据和冲突场景下不会 fail-open。本任务只验 fixture 链，不冒充 SCORE-006 的真实知识快照验收。
+- **优先级**：P1
+- **状态**：blocked-auto — 等待 SCORE-005C 独立 Codex review PASS
+- **前置条件**：SCORE-005C、V-015 完成。
+- **depends_on**：SCORE-005C, V-015
+- **auto_release**：true
+- **预计耗时**：35-50 分钟
+- **允许修改**：新增 SCORE-005 离线 fixture/验收测试、验收脚本与 `docs/knowledge_reports/` 下的离线报告、任务档案；仅在暴露 correctness bug 时最小修改本链代码。
+- **禁止修改**：生产数据库、真实知识库、海瑞仓库、prompts、live LLM/行情/飞书、SCORE-006 状态和正式验收报告。
+- **实现要点**：
+  1. 固定回放高研究低时机、好时机但无权限、高分超配/缺现金、仅传闻、首次大跌、研究下降、核心证伪、全部缺失、旧报告九类。
+  2. 每个场景同时断言 resolver、service、持久化/API 与前端 view-model 的阶段/动作/原因一致；四卡全高仍不得绕过 veto。
+  3. 验收报告标题和 metadata 明确 `FIXTURE_ONLY / NOT_PRODUCTION_ACCEPTANCE`，不得宣称真实知识链已可用。
+- **验收方式**：
+  - 对抗 fixture 全绿；至少注入一次 resolver 异常、数据库回滚、API 字段缺失和前端旧响应。
+  - 后端定向回归、前端 typecheck/build 与 `git diff --check` 全部通过；输出剩余真实快照/真实交易日门禁清单。
+- **代码标注要求**：`# [SCORE-005D] stage_pipeline_fixture_acceptance`
 
 ### SCORE-006: 研究评分接入端到端对抗回放（P1）
 - **描述**：从知识快照读取到 TradeFlow 评分、账户适配、硬门禁、七阶段、TA 报告/API/前端做完整回放，证明分层职责和失败降级真实生效。
