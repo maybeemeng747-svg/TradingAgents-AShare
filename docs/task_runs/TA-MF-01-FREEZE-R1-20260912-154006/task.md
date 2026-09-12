@@ -24,7 +24,7 @@
 ## 修改清单（footprint 勘定）
 
 - 7 schema：`schema_version.const` → `1.0.0`
-- 12 fixture：`schema_version` 值 → `1.0.0`
+- 13 fixture：`schema_version` 值 → `1.0.0`（修复轮 2 更正：首轮误计 12，`ls | head -12` 截断所致）
 - MANIFEST.json：version/status → 1.0.0/FROZEN + generated_date + 全量 sha256 重算
 - api/main.py：`MARKET_FACTS_CONTRACT_VERSION="1.0.0"`；新增
   `MARKET_FACTS_CONTRACT_STATUS="FROZEN"` 常量替换端点内硬编码 "CANDIDATE"
@@ -82,3 +82,14 @@
 
 验证：fixtures 残留 CANDIDATE 为 0；MANIFEST 全量哈希复核一致；
 market_facts 两套件通过（含新增 fixture 状态一致性断言）。
+
+## 修复轮 3（第三轮 review：1×P2 文档残留 + 1 项建议，2026-09-12）
+
+1. **[P2] 修改清单小节残留"12 fixture"**（:27）：修复轮 2 只更正了
+   执行记录表与领取证据两处，遗漏修改清单 bullet。已改 13 并注明
+   误计原因。
+2. **建议采纳**：契约文档"冻结任务"行拆分为"候选任务 TA-MF-01；
+   机器冻结任务 TA-MF-01-FREEZE-R1（2026-09-12 收口）"。
+
+复核：market_facts 两套件 46 passed；`git diff --check` 干净；
+"12 fixture/12 个 fixture"全仓相关目录残留 0。

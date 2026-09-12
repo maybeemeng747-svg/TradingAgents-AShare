@@ -3,7 +3,7 @@
 - **契约 ID**：`market-facts`
 - **版本**：`1.0.0`
 - **状态**：`FROZEN`（2026-09-07 Codex r1 review PASS 通过候选宣告；**机器侧冻结收口 2026-09-12**，`TA-MF-01-FREEZE-R1`：MANIFEST/运行端/fixture 同步 1.0.0+FROZEN，哈希全量重算；后续变更走版本化修订）
-- **冻结任务**：TA-MF-01（源：2026-09-05 market-facts 交接包）
+- **冻结任务**：候选任务 TA-MF-01（源：2026-09-05 market-facts 交接包）；机器冻结任务 TA-MF-01-FREEZE-R1（2026-09-12 收口）
 - **消费方**：海瑞（hairui-investment-agent）按本契约 + 共享 fixture 固定副本开发，不得自行猜字段
 - **日期基准**：Asia/Shanghai（UTC+8，无夏令时）；本文撰写于 2026-09-07
 - **Schema 目录**：`docs/contracts/schemas/`（本文件同级）
