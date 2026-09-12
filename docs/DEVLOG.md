@@ -1,5 +1,29 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-004 八类硬性否决统一门禁（Z Code `/tasks run`）
+
+- **领取**：任务池更新（7b61e97）后 `/tasks run` 领取 SCORE-004（P0，
+  用户明确释放；旧运行仅 OpenCode API Key 中断的空档案）。FREEZE-R1 已由
+  用户完成 live 验证并收口（c2c074b）。
+- **交付**：新增 `unified_veto_gate.py` 权威裁决层——八类否决码
+  （CORE_THESIS_FALSIFIED/POSITION_MAJOR_RISK/ACCOUNT_BUY_FORBIDDEN/
+  POSITION_OVER_CONCENTRATION/CASH_INSUFFICIENT/EVIDENCE_COVERAGE_LOW/
+  LEVEL4_EVIDENCE_INSUFFICIENT/RUMOR_WEAK_SOURCE_ONLY），稳定契约
+  veto_code/severity/priority/evidence_refs/blocked_actions/reason，
+  全部命中项保留，固定优先级（证伪>持仓风险>权限账户>证据>时机）；
+  复用 get_strong_action_gate（70%/冲突集）与
+  calculate_buy_level/calculate_risk_level（85%×2+既有条件，仅请求
+  Level 4 时评估，F-001-R1 封顶规则不误判）；缺数据按未知不编造；
+  无持仓 REDUCE/EXIT→WAIT 映射并从 allowed 排除（C-001 一致）。
+- **测试**：新增 26 项（八类逐项/Level4 三态/多否决并发/固定优先级/
+  未知字段/旧报告/幂等/对抗四卡满分不可绕过/持仓语义）**全过**；
+  相关回归 4 文件 **176 passed**。
+- **边界**：纯离线（不调 LLM、不读写 DB、不联网）；生产接线由 SCORE-005
+  以否决结果为输入消费。用户预检提醒（DB 测试记录/scheduler）与本任务
+  无交互。运行档案 `docs/task_runs/SCORE-004-20260913-025704/`；
+  review 由用户独立执行。
+
+
 ## 2026-09-12 | TA-MF-01-FREEZE-R1 修复轮 2：复审 P1×2 + P2×1（Z Code）
 
 - **[P1] 13 个 fixture 残留 `contract_status: "CANDIDATE"`**：首轮只替换

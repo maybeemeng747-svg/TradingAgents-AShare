@@ -1,0 +1,68 @@
+# SCORE-004 运行档案 — 八类硬性否决统一门禁（unified_veto_gate）
+
+- **任务卡**：docs/TASKS.md `### SCORE-004: 八类硬性否决统一门禁（P0）`
+- **开始时间**：2026-09-13 02:57（本地，`/tasks run` 领取；旧档案
+  `docs/task_runs/SCORE-004-20260728-190004` 为 OpenCode Invalid API Key
+  中断的空运行，未产生实现）
+- **基线 HEAD**：`7b61e97`（用户提交的任务池更新）
+- **单执行器**：本工作区无并发自动化（见 2026-09-12 报告，重复 Cron 不在
+  本作用域）；用户预检提醒（DB 2 条 @test.com 测试记录、scheduler 运行中）
+  与本任务无交互——本任务纯离线，不读写数据库、不调用 LLM。
+
+## 任务卡要点
+
+- 汇总研究证据、TradeFlow 时机、账户适配和既有强动作门禁为单一
+  `vetoes` 裁决层；评分再高不得绕过。
+- 复用既有 `source_coverage/evidence_coverage`、Buy/Risk Level、
+  C-001/C-002、强动作 sanitizer，不平行重写；只收紧不放宽 70%/85%。
+- 输出稳定契约 `veto_code/severity/evidence_refs/blocked_actions/reason`，
+  保留全部命中项；优先级固定：核心假设证伪 > 持仓重大风险 > 权限/账户 >
+  证据 > 时机。
+- 验收：八类逐项 fixture、多否决并发、字段未知、旧报告、重复执行、
+  对抗（四卡 100 分不可绕过）、无持仓不得输出 REDUCE/EXIT（映射 WAIT）。
+
+## 交付物
+
+- 新增 `tradingagents/agents/utils/unified_veto_gate.py`：
+  `evaluate_unified_vetoes(evidence/account/market_event/thesis/position/
+  requested_actions/buy_level_inputs/risk_level_inputs)`。
+  - 八类否决码：CORE_THESIS_FALSIFIED / POSITION_MAJOR_RISK /
+    ACCOUNT_BUY_FORBIDDEN / POSITION_OVER_CONCENTRATION /
+    CASH_INSUFFICIENT / EVIDENCE_COVERAGE_LOW /
+    LEVEL4_EVIDENCE_INSUFFICIENT / RUMOR_WEAK_SOURCE_ONLY。
+  - 复用：证据覆盖与冲突集调 `get_strong_action_gate`（70% 与既有冲突
+    开关原样）；Level 4 仅在请求 BUY_LEVEL_4/RISK_LEVEL_4 时调
+    `calculate_buy_level`/`calculate_risk_level`（85%/85% + 既有全部
+    条件原样，未持仓封顶 Level 2 的 F-001-R1 规则不被误判为否决）。
+  - 缺数据不得猜：覆盖缺失按未知处理 → 证据否决（reason 注明"缺失"），
+    不编造数值；非数值同未知。
+  - 固定优先级排序与 priority_bucket（core_thesis/position_risk/
+    account/evidence/timing）；vetoes 保留全部命中项。
+  - 持仓动作语义：has_position=False 时 REDUCE/EXIT 映射 WAIT 并从
+    allowed 排除（C-001 一致）；未知持仓不猜测映射。
+- 新增 `tests/test_score004_unified_veto_gate.py`：**26 项**。
+  - 八类逐项（含 Level 4 命中/不命中/未请求不误报三态）
+  - 多否决并发全保留、固定优先级四组断言
+  - 字段未知（缺失/非数值）、旧报告输入（仅覆盖度无新键）不崩溃不编造
+  - 重复执行幂等（deepcopy 对比相等）
+  - 对抗：四卡满分（证据不足/不可买/核心证伪）逐一仍被拦
+  - 无持仓 REDUCE/EXIT→WAIT 映射并从 allowed 排除；已持仓保留；未知不映射
+
+## 测试结果
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_score004_unified_veto_gate.py -q` | 26 passed | 0 |
+| `pytest tests/test_market_facts_contract.py tests/test_score004_unified_veto_gate.py tests/test_c001_position_validation_gate.py tests/test_decision_semantics.py -q` | 176 passed | 0 |
+
+## 设计边界说明
+
+- 本任务交付**权威裁决层本体**（纯函数、可独立测试）；生产调用点接线由
+  SCORE-005 消费（其任务卡明确以"否决结果"为七阶段映射输入），
+  避免在四卡汇聚点尚不存在时猜测接线位置。
+- `vetoes` 输出不含 decision/execution_action 字段（动作语义仅在
+  action_semantics 子结构，供上游映射），与 ADR-007 分层所有权一致。
+
+## Review
+
+由用户独立审核（用户 2026-09-12 已声明统一审核模式）。

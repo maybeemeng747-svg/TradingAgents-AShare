@@ -6533,7 +6533,7 @@
 ### SCORE-004: 八类硬性否决统一门禁（P0）
 - **描述**：把研究证据、TradeFlow 时机、账户适配和既有强动作门禁汇总成单一 `vetoes` 裁决层；评分再高也不得绕过否决项。
 - **优先级**：P0
-- **状态**：ready（2026-09-13 用户明确释放；旧运行仅因 OpenCode Invalid API Key / Codex exit 127 中断，未产生实现，原档案保留于 docs/task_runs/SCORE-004-20260728-190004）
+- **状态**：in_progress（Z Code 2026-09-12 `/tasks run` 领取，运行档案 `docs/task_runs/SCORE-004-20260913-025704/`；旧运行仅因 OpenCode Invalid API Key / Codex exit 127 中断，未产生实现，原档案保留于 docs/task_runs/SCORE-004-20260728-190004）
 - **前置条件**：SCORE-002、SCORE-003、D-002、D-003、PLAYBOOK-001 完成。
 - **depends_on**：SCORE-002, SCORE-003, D-002, D-003, PLAYBOOK-001
 - **auto_release**：true
