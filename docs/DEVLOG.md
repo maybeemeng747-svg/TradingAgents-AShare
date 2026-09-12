@@ -1,5 +1,19 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-004 修复轮 2：复审 2×P2（Z Code）
+
+- **[P2] `level4_side` 污染稳定契约**：删除修复轮 1 引入的两处内部
+  字段（双侧合并后错误保留 "buy"）。新增 `TestStableVetoContract`：
+  veto 字段集合严格等于六键契约（单否决/双侧 Level 4 合并/八类逐一
+  触发三重锁定），双侧合并后 `level4_side` 不存在且 BUY/RISK 双侧
+  阻断俱全。
+- **[P2] 模块示例 KeyError**：docstring 示例改用 `result["blocked"]`
+  与 `result["vetoes"][0]["blocked_actions"]`，并转成可执行 doctest；
+  新增 doctest 回归（示例成为被真实执行的契约，不再空转）。
+- **测试**：veto 套件 35 → **39 passed**。SCORE-004 维持待复审
+  （第三轮快速复审）；SCORE-005 未释放。
+
+
 ## 2026-09-13 | SCORE-004 修复轮 1：review 3×P1 + 1×P2 + 2 条复现（Z Code）
 
 - **[P1]×4 + [P2]×1 + 旁路×2 全部修复**：①CORE_THESIS_FALSIFIED 只禁

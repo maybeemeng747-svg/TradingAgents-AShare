@@ -436,3 +436,94 @@ class TestFixRound1ReviewFindings:
             v for v in result["vetoes"] if v["veto_code"] == "EVIDENCE_COVERAGE_LOW"
         )
         assert any("持仓状态未知" in r for r in veto["evidence_refs"])
+
+
+# ── [SCORE-004 修复轮 2] 稳定契约锁定：veto 字段集合严格相等 ────────────────
+
+
+class TestStableVetoContract:
+    VETO_KEYS = {
+        "veto_code", "severity", "priority",
+        "evidence_refs", "blocked_actions", "reason",
+    }
+
+    def test_every_veto_has_exactly_the_contract_keys(self):
+        # 单否决场景：字段集合严格等于稳定契约（多余内部字段视为污染）
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            account={"can_buy": False},
+            requested_actions=["ENTER"],
+        )
+        for veto in result["vetoes"]:
+            assert set(veto.keys()) == self.VETO_KEYS, veto
+
+    def test_dual_side_level4_merge_keeps_exact_keys(self):
+        # 双侧 Level 4 失败合并后：仍是单条，且字段集合严格等于契约
+        # （回归：修复轮 1 曾在 veto 内残留内部字段 level4_side，
+        #   合并后还错误保留 "buy"，与同时阻断 Buy/Risk 不符）
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            requested_actions=["BUY_LEVEL_4", "RISK_LEVEL_4"],
+            buy_level_inputs={**_level4_buy_inputs(), "trend_confirmed": False},
+            risk_level_inputs={
+                "source_coverage": 95,
+                "evidence_coverage": 95,
+                "broke_support": False,
+                "main_capital_outflow_days": 0,
+                "volume_breakdown": False,
+            },
+        )
+        level4 = [
+            v for v in result["vetoes"]
+            if v["veto_code"] == "LEVEL4_EVIDENCE_INSUFFICIENT"
+        ]
+        assert len(level4) == 1
+        assert set(level4[0].keys()) == self.VETO_KEYS
+        assert "level4_side" not in level4[0]
+        # 双侧阻断语义不因字段清理而丢失
+        assert "BUY_LEVEL_4" in level4[0]["blocked_actions"]
+        assert "RISK_LEVEL_4" in level4[0]["blocked_actions"]
+
+    def test_all_eight_codes_conform_to_contract(self):
+        # 八类逐一触发，全部满足 exact-key 契约
+        scenarios = [
+            dict(evidence={"source_coverage": 10, "evidence_coverage": 10}),
+            dict(
+                evidence=_strong_evidence(),
+                requested_actions=["BUY_LEVEL_4"],
+                buy_level_inputs={**_level4_buy_inputs(), "source_coverage": 60},
+            ),
+            dict(evidence=_strong_evidence(), account={"can_buy": False}),
+            dict(
+                evidence=_strong_evidence(),
+                account={"position_weight": 99, "max_position_weight": 30},
+            ),
+            dict(
+                evidence=_strong_evidence(),
+                account={"cash_available": 0, "min_cash_for_trial": 1},
+            ),
+            dict(evidence=_strong_evidence(), market_event={"first_big_drop_unopened": True}),
+            dict(evidence=_strong_evidence(), thesis={"only_rumor_or_weak_sources": True}),
+            dict(evidence=_strong_evidence(), thesis={"core_thesis_falsified": True}),
+        ]
+        seen_codes: set[str] = set()
+        for kwargs in scenarios:
+            result = evaluate_unified_vetoes(**kwargs)
+            for veto in result["vetoes"]:
+                assert set(veto.keys()) == self.VETO_KEYS, veto
+                seen_codes.add(veto["veto_code"])
+        assert seen_codes == {
+            "CORE_THESIS_FALSIFIED", "POSITION_MAJOR_RISK",
+            "ACCOUNT_BUY_FORBIDDEN", "POSITION_OVER_CONCENTRATION",
+            "CASH_INSUFFICIENT", "EVIDENCE_COVERAGE_LOW",
+            "LEVEL4_EVIDENCE_INSUFFICIENT", "RUMOR_WEAK_SOURCE_ONLY",
+        }
+
+    def test_module_docstring_example_runs_without_keyerror(self):
+        # 模块 docstring 的使用示例必须可执行（回归：曾读取不存在的
+        # 顶层 result["blocked_actions"] 抛 KeyError）
+        import doctest
+        import tradingagents.agents.utils.unified_veto_gate as module
+
+        result = doctest.testmod(module, verbose=False)
+        assert result.failed == 0

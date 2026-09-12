@@ -95,3 +95,27 @@ fail-closed、双侧失败合并单条且 refs 不重不丢、超配拦 CONFIRM/
 回归 readiness_score + trade_setup **951 passed**；链路相关 4 文件
 **185 passed**。修复轮期间一次缩进错位（IndentationError）由测试
 收集阶段即时暴露并修正。
+
+## 修复轮 2（第二轮 review：2×P2，2026-09-13）
+
+1. **[P2] `level4_side` 污染稳定契约**：删除修复轮 1 引入的两处内部
+   字段（合并后错误保留 "buy"，与同时阻断 Buy/Risk 不符）。新增
+   `TestStableVetoContract`：单否决/双侧合并/八类逐一触发的 veto 字段
+   集合**严格等于** `{veto_code, severity, priority, evidence_refs,
+   blocked_actions, reason}`，双侧合并断言 `level4_side` 不存在且两侧
+   阻断动作俱全。
+2. **[P2] 模块示例 KeyError**：docstring 示例曾读取不存在的顶层
+   `result["blocked_actions"]`。改为 `result["blocked"]` +
+   `result["vetoes"][0]["blocked_actions"]`，并把示例转成可执行
+   doctest（`>>>` 形式）——新增 doctest 回归使其成为被真实执行的
+   契约示例，不再空转。
+
+**测试**：veto 套件 35 → **39 passed**（新增 4 项：exact-key 单否决/
+双侧合并/八类全集/示例 doctest）。
+
+## Review 状态
+
+- 第一轮 review：3×P1 + 1×P2 + 2 复现 → 修复轮 1（6c11975）
+- 第二轮 review：2×P2（本轮，全部修复）→ 待第三轮快速复审
+- 复核外部确认：986 passed（用户独立全量）、五组动作探针正确、
+  SCORE-005 未释放、工作区干净

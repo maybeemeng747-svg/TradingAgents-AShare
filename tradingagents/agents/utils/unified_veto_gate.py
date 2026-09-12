@@ -22,14 +22,17 @@
 
 使用示例::
 
-    from tradingagents.agents.utils.unified_veto_gate import (
-        evaluate_unified_vetoes,
-    )
-    result = evaluate_unified_vetoes(
-        evidence={"source_coverage": 90, "evidence_coverage": 40},
-        account={"can_buy": False},
-    )
-    assert result["blocked_actions"]
+    >>> from tradingagents.agents.utils.unified_veto_gate import (
+    ...     evaluate_unified_vetoes,
+    ... )
+    >>> result = evaluate_unified_vetoes(
+    ...     evidence={"source_coverage": 90, "evidence_coverage": 40},
+    ...     account={"can_buy": False},
+    ... )
+    >>> result["blocked"]
+    True
+    >>> result["vetoes"][0]["blocked_actions"]
+    ['ENTER', 'TRIAL', 'CONFIRM', 'ATTACK']
 """
 
 from __future__ import annotations
@@ -305,7 +308,6 @@ def evaluate_unified_vetoes(
                     _BLOCKED_ACTIONS_BY_CODE["LEVEL4_EVIDENCE_INSUFFICIENT"],
                 ),
                 "reason": _REASON_BY_CODE["LEVEL4_EVIDENCE_INSUFFICIENT"],
-                "level4_side": "buy",
             })
     if wants_risk_level4:
         if risk_level_inputs:
@@ -329,7 +331,6 @@ def evaluate_unified_vetoes(
                     _BLOCKED_ACTIONS_BY_CODE["LEVEL4_EVIDENCE_INSUFFICIENT"],
                 ),
                 "reason": _REASON_BY_CODE["LEVEL4_EVIDENCE_INSUFFICIENT"],
-                "level4_side": "risk",
             })
 
     # ── 5. 证据质量：仅传闻/弱来源禁止确认仓 ────────────────────────
