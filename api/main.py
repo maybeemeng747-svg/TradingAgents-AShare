@@ -5075,10 +5075,14 @@ def get_kline(
     )
 
 
-# TA-MF-01: frozen market-facts contract (candidate) self-description.
+# TA-MF-01-FREEZE-R1: market-facts contract v1.0.0 FROZEN self-description.
 # Read-only, authenticated; the ONLY new facts endpoint in TA-MF-01 — the six
 # package routes stay reserved until TA-MF-02..05 implement them.
-MARKET_FACTS_CONTRACT_VERSION = "1.0.0-candidate.1"
+# 版本/状态必须与 docs/contracts/market-facts-v1.md 和
+# docs/contracts/schemas/MANIFEST.json 三方一致（tests/test_market_facts_contract.py
+# 的 TestContractTripleConsistency 防回退）。
+MARKET_FACTS_CONTRACT_VERSION = "1.0.0"
+MARKET_FACTS_CONTRACT_STATUS = "FROZEN"
 MARKET_FACTS_PACK_TYPES = (
     "trading_calendar",
     "market_regime",
@@ -5147,7 +5151,7 @@ def get_market_facts_contract(
     return MarketFactsContractResponse(
         contract="market-facts",
         version=MARKET_FACTS_CONTRACT_VERSION,
-        status="CANDIDATE",
+        status=MARKET_FACTS_CONTRACT_STATUS,
         timezone="Asia/Shanghai",
         packages=list(MARKET_FACTS_PACK_TYPES),
         query_states=list(QUERY_STATES),

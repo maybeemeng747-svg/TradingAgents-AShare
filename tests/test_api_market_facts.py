@@ -49,13 +49,13 @@ class TestMarketFactsContractEndpoint:
         )
         assert response.status_code in (401, 403)
 
-    def test_authenticated_returns_candidate_contract(self, client: TestClient, headers: dict):
+    def test_authenticated_returns_frozen_contract(self, client: TestClient, headers: dict):
         response = client.get("/v1/market/facts/contract", headers=headers)
         assert response.status_code == 200
         body = response.json()
         assert body["contract"] == "market-facts"
-        assert body["version"] == MARKET_FACTS_CONTRACT_VERSION == "1.0.0-candidate.1"
-        assert body["status"] == "CANDIDATE"
+        assert body["version"] == MARKET_FACTS_CONTRACT_VERSION == "1.0.0"
+        assert body["status"] == "FROZEN"
         assert body["timezone"] == "Asia/Shanghai"
 
     def test_packages_and_states_match_frozen_sources(self, client: TestClient, headers: dict):

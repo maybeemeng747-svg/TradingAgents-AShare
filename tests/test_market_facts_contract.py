@@ -1,4 +1,4 @@
-"""TA-MF-01: market-facts contract v1 candidate tests.
+"""TA-MF-01/TA-MF-01-FREEZE-R1: market-facts contract v1.0.0 FROZEN tests.
 
 Covers the frozen contract artifacts under docs/contracts/:
 
@@ -31,7 +31,8 @@ SCHEMA_DIR = REPO_ROOT / "docs" / "contracts" / "schemas"
 FIXTURE_DIR = SCHEMA_DIR / "fixtures"
 CONTRACT_DOC = REPO_ROOT / "docs" / "contracts" / "market-facts-v1.md"
 
-CONTRACT_VERSION = "1.0.0-candidate.1"
+CONTRACT_VERSION = "1.0.0"
+CONTRACT_STATUS = "FROZEN"
 PACKAGE_SCHEMA_NAMES = {
     "trading_calendar": "trading-calendar.schema.json",
     "market_regime": "market-regime.schema.json",
@@ -141,9 +142,9 @@ class TestManifestDigests:
             payload = (SCHEMA_DIR / entry["file"]).read_bytes()
             assert hashlib.sha256(payload).hexdigest() == entry["sha256"]
 
-    def test_manifest_pins_candidate_version(self, manifest):
+    def test_manifest_pins_frozen_version(self, manifest):
         assert manifest["contract_version"] == CONTRACT_VERSION
-        assert manifest["contract_status"] == "CANDIDATE"
+        assert manifest["contract_status"] == CONTRACT_STATUS
         for name, schema in _schemas().items():
             assert schema["properties"]["schema_version"]["const"] == CONTRACT_VERSION, name
 
@@ -275,3 +276,56 @@ class TestSemanticInvariants:
         text = json.dumps(body, ensure_ascii=False)
         assert "sanitized" in text
         assert "600519" not in text  # different subject entirely
+
+
+# ---------------------------------------------------------------------------
+# [TA-MF-01-FREEZE-R1] 三方一致性防回退：文档 ↔ MANIFEST ↔ 运行端
+# HR-MF-01 解锁条件 4：任一方版本或状态不一致即失败。
+
+
+class TestContractTripleConsistency:
+    def _doc_header_field(self, label: str) -> str:
+        text = CONTRACT_DOC.read_text(encoding="utf-8")
+        match = re.search(rf"\*\*{label}\*\*：`([^`]+)`", text)
+        assert match, f"契约文档缺少 {label} 标注"
+        return match.group(1)
+
+    def test_doc_manifest_runtime_version_consistent(self):
+        from api.main import MARKET_FACTS_CONTRACT_VERSION
+
+        doc_version = self._doc_header_field("版本")
+        manifest = _manifest()
+        assert doc_version == manifest["contract_version"] == MARKET_FACTS_CONTRACT_VERSION
+        assert doc_version == "1.0.0"
+
+    def test_doc_manifest_runtime_status_consistent(self):
+        from api.main import MARKET_FACTS_CONTRACT_STATUS
+
+        doc_status = self._doc_header_field("状态")
+        manifest = _manifest()
+        assert doc_status == manifest["contract_status"] == MARKET_FACTS_CONTRACT_STATUS
+        assert doc_status == "FROZEN"
+
+    def test_frozen_artifact_set_free_of_candidate_markers(self):
+        # 冻结后契约工件集（文档/schema/fixture/MANIFEST）不得残留候选版本串
+        offenders = []
+        for path in SCHEMA_DIR.rglob("*.json"):
+            if "1.0.0-candidate" in path.read_text(encoding="utf-8"):
+                offenders.append(str(path))
+        doc_text = CONTRACT_DOC.read_text(encoding="utf-8")
+        if "1.0.0-candidate" in doc_text:
+            # 冻结流程历史小节允许描述候选流程，但不得出现具体候选版本串
+            offenders.append(str(CONTRACT_DOC))
+        assert not offenders, f"冻结工件集残留候选版本串: {offenders}"
+
+    def test_runtime_endpoint_serves_manifest_version_and_status(self):
+        # 运行端常量必须与 MANIFEST 摘要一致（进程内验证；
+        # 重启后鉴权实跑见任务运行档案条件 5）
+        from api.main import (
+            MARKET_FACTS_CONTRACT_STATUS,
+            MARKET_FACTS_CONTRACT_VERSION,
+        )
+
+        manifest = _manifest()
+        assert MARKET_FACTS_CONTRACT_VERSION == manifest["contract_version"]
+        assert MARKET_FACTS_CONTRACT_STATUS == manifest["contract_status"]

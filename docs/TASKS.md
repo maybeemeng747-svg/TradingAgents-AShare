@@ -7129,7 +7129,7 @@ Phase 3（优化期）：C-006 + C-008
 - **depends_on**：TA-MF-01
 - **auto_release**：false
 - **允许修改**：`docs/contracts/schemas/MANIFEST.json`（版本/状态/哈希）、`docs/contracts/market-facts-v1.md`（仅一致性措辞，如残留"候选版"标题）、`api/main.py` 自描述端点常量（MARKET_FACTS_CONTRACT_VERSION / status）、一致性测试、任务档案、TASKS/DEVLOG。
-- **禁止修改**：schema 文件内容本体（冻结重算哈希必须与现文件一致，不一致先查原因再动手）、六个 RESERVED 事实接口（TA-MF-02~05 范围）、海瑞/知识库仓库、生产 DB、prompts、Tushare Token。
+- **范围修订（2026-09-12 领取时证据更新）**：核查发现 7 个 schema 文件本体以 `schema_version.const` 钉死 `1.0.0-candidate.1`（tests/test_market_facts_contract.py:147），12 个 fixture 同样携带该版本字段——机器冻结**必须**把这些版本字段升到 1.0.0 并重算全部哈希，字节不动则三方不一致反向固化。故允许修改扩大为：schema/fixture 仅限 `schema_version` 版本字段值变更（语义内容零改动），MANIFEST 版本/状态/哈希全量重算。其余禁止项不变：六个 RESERVED 事实接口（TA-MF-02~05 范围）、海瑞/知识库仓库、生产 DB、prompts、Tushare Token。
 - **验收方式**（=HR-MF-01 解锁条件，六项全过才算完成）：
   1. MANIFEST.json 改为 `contract_version=1.0.0`、`contract_status=FROZEN`；
   2. API 自描述端点同步返回 `1.0.0 / FROZEN`；

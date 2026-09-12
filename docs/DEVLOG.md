@@ -1,5 +1,25 @@
 # 修改日志
 
+## 2026-09-12 | TA-MF-01-FREEZE-R1 条件 1-4 完成：机器契约冻结 1.0.0/FROZEN（Z Code `/tasks run`）
+
+- **领取**：`/tasks run` 领取 TA-MF-01-FREEZE-R1（P1，唯一 ready）。
+  领取时证据修订卡片范围：7 个 schema 以 `schema_version.const` 钉死
+  `1.0.0-candidate.1`，冻结必须升级版本字段并重算哈希（字节不动会反向
+  固化三方不一致），schema/fixture 仅允许版本字段值变更、语义零改动。
+- **实施**：①7 schema + 12 fixture 版本字段 → `1.0.0`；②MANIFEST →
+  `1.0.0/FROZEN`、20 个条目 sha256 全量重算并复核；③运行端
+  `MARKET_FACTS_CONTRACT_VERSION="1.0.0"` + 新增
+  `MARKET_FACTS_CONTRACT_STATUS="FROZEN"` 替换端点硬编码；④文档标题/
+  示例一致性更新 + 冻结流程追加完成记录；⑤新增
+  `TestContractTripleConsistency`（文档↔MANIFEST↔运行端防回退 4 项），
+  两个既有测试断言更新。
+- **测试**：market_facts 两套件 **44 passed**；api_smoke **87 passed**；
+  冻结工件集残留扫描干净。
+- **待办**：条件 5（重启 com.tradingagents.backend + 鉴权请求比对）为
+  live 操作，**待用户确认重启时机与鉴权方式**；条件 6 用户独立审核。
+  运行档案 `docs/task_runs/TA-MF-01-FREEZE-R1-20260912-154006/`。
+
+
 ## 2026-09-12 | HR-MF-01 保持 blocked；补 TA-MF-01-FREEZE-R1 收口任务（任务池修订，无代码变更）
 
 - **状态冲突核实**（三处证据均确认）：market-facts-v1.md 标注

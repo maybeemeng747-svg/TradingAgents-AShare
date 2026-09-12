@@ -1,4 +1,4 @@
-# 市场事实契约 market-facts v1（候选版）
+# 市场事实契约 market-facts v1（FROZEN，2026-09-12 机器侧冻结收口）
 
 - **契约 ID**：`market-facts`
 - **版本**：`1.0.0`
@@ -144,8 +144,8 @@
 ```json
 {
   "schema": "market_facts_v1",
-  "schema_version": "1.0.0-candidate.1",
-  "contract_status": "CANDIDATE",
+  "schema_version": "1.0.0",
+  "contract_status": "FROZEN",
   "package": "trading_calendar",
   "queried_at": "2026-09-07T15:30:00+08:00",
   "timezone": "Asia/Shanghai",
@@ -397,6 +397,7 @@
 
 1. 本候选（candidate）经 Codex 独立 review：重点核对 12 条对照表、状态语义、边界值与 fixture 覆盖。
 2. review 通过后由主控提交并宣告冻结：`contract_status` 改 `FROZEN`，版本号去 `-candidate.N` 后缀，manifest 重算。
+3. ✅ 2026-09-12 `TA-MF-01-FREEZE-R1` 完成机器侧冻结：MANIFEST 与运行端自描述端点同步 `1.0.0/FROZEN`，schema/fixture 版本字段升级并全量重算哈希；三方一致性由 `TestContractTripleConsistency` 防回退。
 3. 冻结后字段变更必须升版本号（1.0.1 / 1.1.0 / 2.0.0），海瑞按 `schema_version` 判断兼容。
 4. 实际服务加载版本以 `GET /v1/market/facts/contract` 响应为准（TA-MF-06 核对），不以工作树代码为准。
 
