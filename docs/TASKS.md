@@ -51,7 +51,7 @@
 
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
-| 1 | `TA-MF-01-FREEZE-R1` 市场事实契约机器侧冻结收口 | P0 | **ready（当前唯一可领取）** | 30-60 |
+| 1 | `TA-MF-01-FREEZE-R1` 市场事实契约机器侧冻结收口 | P0 | **in_progress（awaiting_review，条件 1-4 已完成，条件 5 重启实跑待用户确认）** | 30-60 |
 
 > **2026-09-12 调度治理（主控AI全机核查）**：OpenClaw automations（gateway API 权威视图，含 disabled）、用户 crontab、/etc/crontab、用户/系统 LaunchAgents、launchctl、TA scheduler、`~/.openclaw/cron` 存储全部核查——**当前不存在任何存活的 19:00 自动开发 cron**（此前「两个同名 19:00 cron」为过时信息，仅 `jobs.json.bak` 历史备份残留 `0 18 * * *` 自动开发推进与禁用的 `0 19 * * 1-5` 盘后任务）；auto_dev_loop 无进程、无锁。**自动开发保持停摆**：本批次任务不得被任何定时器自动领取，只能由孟手动触发或经其批准恢复调度后领取；任何执行器领取前必须确认工作树干净且同一工作树只有一个执行者。
 
@@ -7125,11 +7125,11 @@ Phase 3（优化期）：C-006 + C-008
 ### TA-MF-01-FREEZE-R1: 市场事实契约机器侧冻结收口（源：2026-09-12 状态冲突核查）
 - **描述**：消除 market-facts 契约"文档已冻结、机器契约未冻结"的三方状态冲突：文档（market-facts-v1.md）标注 `1.0.0/FROZEN`，但 MANIFEST.json 与运行端常量/自描述端点仍为 `1.0.0-candidate.1/CANDIDATE`。本任务把机器侧收敛到 FROZEN 1.0.0，并加一致性防回退测试；完成后才通知海瑞解除 HR-MF-01 阻塞。
 - **优先级**：P0（2026-09-12 用户指示由 P1 上调；预计 30-60 分钟）
-- **状态**：ready（2026-09-12 用户指示补卡；当前唯一可领取）
+- **状态**：in_progress / awaiting_review（2026-09-12 `/tasks run` 领取；条件 1-4 已完成，第二轮 review P1×2 + P2×1 修复中；条件 5 重启实跑待用户确认，条件 6 用户独立审核，全部通过后才改 done）
 - **depends_on**：TA-MF-01
 - **auto_release**：false
 - **允许修改**：`docs/contracts/schemas/MANIFEST.json`（版本/状态/哈希）、`docs/contracts/market-facts-v1.md`（仅一致性措辞，如残留"候选版"标题）、`api/main.py` 自描述端点常量（MARKET_FACTS_CONTRACT_VERSION / status）、一致性测试、任务档案、TASKS/DEVLOG。
-- **范围修订（2026-09-12 领取时证据更新）**：核查发现 7 个 schema 文件本体以 `schema_version.const` 钉死 `1.0.0-candidate.1`（tests/test_market_facts_contract.py:147），12 个 fixture 同样携带该版本字段——机器冻结**必须**把这些版本字段升到 1.0.0 并重算全部哈希，字节不动则三方不一致反向固化。故允许修改扩大为：schema/fixture 仅限 `schema_version` 版本字段值变更（语义内容零改动），MANIFEST 版本/状态/哈希全量重算。其余禁止项不变：六个 RESERVED 事实接口（TA-MF-02~05 范围）、海瑞/知识库仓库、生产 DB、prompts、Tushare Token。
+- **范围修订（2026-09-12 领取时证据更新）**：核查发现 7 个 schema 文件本体以 `schema_version.const` 钉死 `1.0.0-candidate.1`（tests/test_market_facts_contract.py:147），13 个 fixture 同样携带该版本与状态字段——机器冻结**必须**把这些版本字段升到 1.0.0 并重算全部哈希，字节不动则三方不一致反向固化。故允许修改扩大为：schema/fixture 仅限 `schema_version` 版本字段值变更（语义内容零改动），MANIFEST 版本/状态/哈希全量重算。其余禁止项不变：六个 RESERVED 事实接口（TA-MF-02~05 范围）、海瑞/知识库仓库、生产 DB、prompts、Tushare Token。
 - **验收方式**（=HR-MF-01 解锁条件，六项全过才算完成）：
   1. MANIFEST.json 改为 `contract_version=1.0.0`、`contract_status=FROZEN`；
   2. API 自描述端点同步返回 `1.0.0 / FROZEN`；

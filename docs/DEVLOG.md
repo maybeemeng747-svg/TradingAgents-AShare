@@ -1,5 +1,23 @@
 # 修改日志
 
+## 2026-09-12 | TA-MF-01-FREEZE-R1 修复轮 2：复审 P1×2 + P2×1（Z Code）
+
+- **[P1] 13 个 fixture 残留 `contract_status: "CANDIDATE"`**：首轮只替换
+  版本串，漏掉独立的 contract_status 字段（海瑞复制会读到冲突契约）。
+  修复：13 个 fixture 全部 FROZEN，MANIFEST 13 个 fixture 哈希重算复核；
+  新增 `TestFixtureStatusConsistency` 2 项（fixture 版本/状态必须等于
+  MANIFEST 冻结口径 + 禁止 CANDIDATE 状态）。
+- **[P1] 任务仍 ready 可被重复领取**：首轮状态替换目标文本与实际不符
+  （缺"；当前唯一可领取"后缀）静默失败。修复：队列行（:54）与详情卡
+  （:7128）均改 in_progress/awaiting_review；解析器复核 Claimable=(none)。
+- **[P2] 档案数量与冻结时间**：fixture 实际 13 个（`ls | head -12` 截断
+  致误计 12），档案三处更正；契约文档状态行澄清 2026-09-07 候选宣告、
+  2026-09-12 机器侧冻结收口。
+- **测试**：market_facts 两套件 **46 passed**；schemas 残留 CANDIDATE
+  仅剩合法枚举定义。提交 `a0fd181`，未 push。
+- 条件 5（重启+鉴权实跑）仍待用户确认时机；条件 6 用户独立审核。
+
+
 ## 2026-09-12 | TA-MF-01-FREEZE-R1 条件 1-4 完成：机器契约冻结 1.0.0/FROZEN（Z Code `/tasks run`）
 
 - **领取**：`/tasks run` 领取 TA-MF-01-FREEZE-R1（P1，唯一 ready）。

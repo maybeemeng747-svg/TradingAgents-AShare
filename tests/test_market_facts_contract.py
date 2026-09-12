@@ -329,3 +329,34 @@ class TestContractTripleConsistency:
         manifest = _manifest()
         assert MARKET_FACTS_CONTRACT_VERSION == manifest["contract_version"]
         assert MARKET_FACTS_CONTRACT_STATUS == manifest["contract_status"]
+
+
+# ---------------------------------------------------------------------------
+# [TA-MF-01-FREEZE-R1 修复轮 2] fixture 状态一致性：每个 fixture 的
+# schema_version / contract_status 必须与 MANIFEST 的冻结口径一致
+# （第二轮 review P1：13 个 fixture 残留 CANDIDATE 状态漏检）。
+
+
+class TestFixtureStatusConsistency:
+    def test_every_fixture_matches_manifest_version_and_status(self, manifest):
+        expected_version = manifest["contract_version"]
+        expected_status = manifest["contract_status"]
+        assert expected_status == "FROZEN", "MANIFEST 必须已冻结"
+        offenders: list[str] = []
+        for entry in manifest["fixtures"]:
+            body = json.loads((SCHEMA_DIR / entry["file"]).read_text(encoding="utf-8"))
+            if body.get("schema_version") != expected_version:
+                offenders.append(
+                    f"{entry['file']}: schema_version={body.get('schema_version')!r}"
+                )
+            if body.get("contract_status") != expected_status:
+                offenders.append(
+                    f"{entry['file']}: contract_status={body.get('contract_status')!r}"
+                )
+        assert not offenders, "fixture 版本/状态与 MANIFEST 不一致: " + "; ".join(offenders)
+
+    def test_no_fixture_declares_candidate_status(self):
+        for path in FIXTURE_DIR.glob("*.json"):
+            body = json.loads(path.read_text(encoding="utf-8"))
+            status = body.get("contract_status")
+            assert status != "CANDIDATE", f"{path.name} 仍声明候选状态"

@@ -17,7 +17,7 @@
 ## 领取时证据修订（卡片范围）
 
 7 个 schema 以 `schema_version.const` 钉死 `1.0.0-candidate.1`
-（test_market_facts_contract.py:147 断言），12 个 fixture 同携带该字段
+（test_market_facts_contract.py:147 断言），13 个 fixture 同携带该版本与状态字段
 ——冻结必须升级版本字段并重算哈希，否则三方不一致反向固化。卡片
 允许修改已按证据扩大：schema/fixture 仅限版本字段值变更，语义零改动。
 
@@ -35,7 +35,7 @@
 
 | 步骤 | 内容 | 结果 |
 |---|---|---:|
-| 1 | 7 个 schema `schema_version.const` → `1.0.0`（14 处）；12 个 fixture `schema_version` → `1.0.0`（12 处），语义零改动 | 完成 |
+| 1 | 7 个 schema `schema_version.const` → `1.0.0`（14 处）；13 个 fixture `schema_version` → `1.0.0`（13 处），语义零改动 | 完成 |
 | 2 | MANIFEST.json：`1.0.0/FROZEN`、generated_date=2026-09-12、20 个条目 sha256 全量重算，重读复核一致 | 完成 |
 | 3 | api/main.py：`MARKET_FACTS_CONTRACT_VERSION="1.0.0"`；新增 `MARKET_FACTS_CONTRACT_STATUS="FROZEN"` 替换端点硬编码 "CANDIDATE" | 完成 |
 | 4 | market-facts-v1.md：标题改"FROZEN，2026-09-12 机器侧冻结收口"、示例版本/状态更新、冻结流程小节追加完成记录（第 3 条） | 完成 |
@@ -44,7 +44,7 @@
 
 ### 修改文件
 
-- docs/contracts/schemas/：7 schema + 12 fixture（仅版本字段）+ MANIFEST.json
+- docs/contracts/schemas/：7 schema + 13 fixture（版本与状态字段）+ MANIFEST.json
 - docs/contracts/market-facts-v1.md（一致性措辞 + 冻结记录）
 - api/main.py（两个常量 + 端点引用）
 - tests/test_market_facts_contract.py、tests/test_api_market_facts.py
@@ -64,3 +64,21 @@
 - 条件 1-4：本任务内完成（见下）
 - 条件 5：**待用户确认重启时机**后执行（live 操作）
 - 条件 6：用户独立审核（用户已声明由其执行）
+
+## 修复轮 2（第二轮 review：P1×2 + P2×1，2026-09-12）
+
+1. **[P1] 13 个 fixture 残留 `contract_status: "CANDIDATE"`**：首轮版本
+   替换只覆盖版本串，漏掉独立的 contract_status 字段。修复：13 个
+   fixture 全部 → FROZEN，MANIFEST 13 个 fixture 哈希重算并复核一致；
+   新增 `TestFixtureStatusConsistency`（每个 fixture 的 schema_version 与
+   contract_status 必须等于 MANIFEST 的 contract_version/contract_status）。
+2. **[P1] 任务卡仍 ready 可被重复领取**：首轮状态替换目标文本不含
+   "；当前唯一可领取"后缀，静默失败。修复：队列行（TASKS.md:54）与
+   详情卡状态（:7128）均改 in_progress/awaiting_review，实跑+review
+   通过后才改 done。
+3. **[P2] 档案数量与冻结时间不准确**：fixture 实际 13 个（首轮
+   `ls | head -12` 截断致误记 12），档案已全部更正；契约文档状态行
+   补注"文档/候选宣告 2026-09-07，机器侧冻结收口 2026-09-12"。
+
+验证：fixtures 残留 CANDIDATE 为 0；MANIFEST 全量哈希复核一致；
+market_facts 两套件通过（含新增 fixture 状态一致性断言）。
