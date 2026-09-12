@@ -1,5 +1,21 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-004 修复轮 1：review 3×P1 + 1×P2 + 2 条复现（Z Code）
+
+- **[P1]×4 + [P2]×1 + 旁路×2 全部修复**：①CORE_THESIS_FALSIFIED 只禁
+  新增风险（ENTER/TRIAL/CONFIRM/ATTACK/ADD_RISK），保留已持仓
+  REDUCE/EXIT；②Level 4 请求缺输入 fail-closed（缺数据不得视为满足）；
+  ③同码否决按码合并（blocked_actions/evidence_refs 并集，Buy/Risk
+  双侧失败不互吞）；④超配补拦 CONFIRM/ATTACK；⑤覆盖 <70% 补拦
+  BUY_LEVEL_4/RISK_LEVEL_4；⑥持仓契约统一 has_position 派生三态，
+  弃用 position.status（已持仓含强动作不再误判未知）。
+- **回归**：veto 套件 26→**35 passed**（新增 9 条真实失败路径测试）；
+  复用模块 readiness_score + trade_setup 自身回归 **951 passed**；
+  链路相关 4 文件 185 passed。修复期间缩进错位由收集阶段即时暴露修正。
+- SCORE-004 维持 in_progress/awaiting_fix→待复审；SCORE-005 不释放；
+  B-003-R1 按用户指示暂缓。
+
+
 ## 2026-09-13 | SCORE-004 八类硬性否决统一门禁（Z Code `/tasks run`）
 
 - **领取**：任务池更新（7b61e97）后 `/tasks run` 领取 SCORE-004（P0，

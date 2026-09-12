@@ -298,3 +298,141 @@ class TestPositionActionSemantics:
             requested_actions=["REDUCE"],
         )
         assert result["action_semantics"]["mapped_actions"] == {}
+
+
+# ── [SCORE-004 修复轮 1] 六条真实失败路径回归（2026-09-13 review）──────────
+
+
+class TestFixRound1ReviewFindings:
+    def test_1_falsified_held_position_keeps_reduce_exit(self):
+        # [P1] 核心证伪只禁新增风险，已持仓的 REDUCE/EXIT 必须保留
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            thesis={"core_thesis_falsified": True},
+            position={"has_position": True},
+            requested_actions=["ENTER", "REDUCE", "EXIT"],
+        )
+        veto = next(v for v in result["vetoes"] if v["veto_code"] == "CORE_THESIS_FALSIFIED")
+        assert "REDUCE" not in veto["blocked_actions"]
+        assert "EXIT" not in veto["blocked_actions"]
+        assert "ENTER" in veto["blocked_actions"]
+        semantics = result["action_semantics"]
+        assert "REDUCE" in semantics["allowed_actions"]
+        assert "EXIT" in semantics["allowed_actions"]
+        assert "ENTER" not in semantics["allowed_actions"]
+
+    def test_1b_falsified_flat_position_still_maps_exit_to_wait(self):
+        # 无持仓 + 证伪：退出语义安全映射 WAIT（不得输出持仓动作）
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            thesis={"core_thesis_falsified": True},
+            position={"has_position": False},
+            requested_actions=["ENTER", "REDUCE", "EXIT"],
+        )
+        assert result["action_semantics"]["mapped_actions"] == {
+            "REDUCE": "WAIT", "EXIT": "WAIT",
+        }
+
+    def test_2_buy_level4_without_inputs_fails_closed(self):
+        # [P1] 请求 Level 4 但缺输入：缺数据不得视为满足
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            requested_actions=["BUY_LEVEL_4"],
+        )
+        veto = next(
+            v for v in result["vetoes"] if v["veto_code"] == "LEVEL4_EVIDENCE_INSUFFICIENT"
+        )
+        assert "BUY_LEVEL_4" in veto["blocked_actions"]
+        assert "BUY_LEVEL_4" not in result["action_semantics"]["allowed_actions"]
+        assert any("未提供" in r or "缺数据" in r for r in veto["evidence_refs"])
+
+    def test_2b_risk_level4_without_inputs_fails_closed(self):
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            requested_actions=["RISK_LEVEL_4"],
+        )
+        veto = next(
+            v for v in result["vetoes"] if v["veto_code"] == "LEVEL4_EVIDENCE_INSUFFICIENT"
+        )
+        assert "RISK_LEVEL_4" in veto["blocked_actions"]
+        assert "RISK_LEVEL_4" not in result["action_semantics"]["allowed_actions"]
+
+    def test_3_dual_side_level4_failure_merges(self):
+        # [P1] Buy/Risk 双侧同时失败：合并为单条，blocked 与 refs 双侧俱全
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            requested_actions=["BUY_LEVEL_4", "RISK_LEVEL_4"],
+            buy_level_inputs={**_level4_buy_inputs(), "trend_confirmed": False},
+            risk_level_inputs={
+                "source_coverage": 95,
+                "evidence_coverage": 95,
+                "broke_support": False,
+                "main_capital_outflow_days": 0,
+                "volume_breakdown": False,
+            },
+        )
+        level4 = [v for v in result["vetoes"] if v["veto_code"] == "LEVEL4_EVIDENCE_INSUFFICIENT"]
+        assert len(level4) == 1, "同码否决必须合并为一条"
+        merged = level4[0]
+        assert "BUY_LEVEL_4" in merged["blocked_actions"]
+        assert "RISK_LEVEL_4" in merged["blocked_actions"]
+        # 双侧原因都保留（两条不同来源的 note 合并）
+        assert len(merged["evidence_refs"]) >= 2
+        assert len(set(merged["evidence_refs"])) == len(merged["evidence_refs"])
+
+    def test_4_over_concentration_blocks_confirm_and_attack(self):
+        # [P1] 超配禁止一切增加风险暴露的动作（含确认仓/进攻仓）
+        result = evaluate_unified_vetoes(
+            evidence=_strong_evidence(),
+            account={"position_weight": 35, "max_position_weight": 30},
+            requested_actions=["CONFIRM", "ATTACK"],
+        )
+        veto = next(
+            v for v in result["vetoes"]
+            if v["veto_code"] == "POSITION_OVER_CONCENTRATION"
+        )
+        assert "CONFIRM" in veto["blocked_actions"]
+        assert "ATTACK" in veto["blocked_actions"]
+        assert result["action_semantics"]["allowed_actions"] == []
+
+    def test_5_low_coverage_blocks_level4_actions(self):
+        # [P1] 覆盖 <70% 时 Level 4 动作（85% 门槛）也必须被阻断
+        result = evaluate_unified_vetoes(
+            evidence={"source_coverage": 60, "evidence_coverage": 60},
+            requested_actions=["ENTER", "BUY_LEVEL_4", "RISK_LEVEL_4"],
+        )
+        veto = next(
+            v for v in result["vetoes"] if v["veto_code"] == "EVIDENCE_COVERAGE_LOW"
+        )
+        assert "BUY_LEVEL_4" in veto["blocked_actions"]
+        assert "RISK_LEVEL_4" in veto["blocked_actions"]
+        semantics = result["action_semantics"]
+        assert semantics["allowed_actions"] == []
+
+    def test_6_has_position_not_treated_as_unknown(self):
+        # [P2] 公开契约 position.has_position：已持仓 + 含强动作 + 覆盖达标
+        # → 不得出现"持仓状态未知"的误判
+        result = evaluate_unified_vetoes(
+            evidence={
+                "source_coverage": 95,
+                "evidence_coverage": 95,
+                "contains_strong_action": True,
+            },
+            position={"has_position": True},
+        )
+        assert result["blocked"] is False
+
+    def test_6b_unknown_position_strong_action_still_flagged(self):
+        # 对照：真正未知持仓 + 强动作 → 证据否决 refs 含"持仓状态未知"
+        result = evaluate_unified_vetoes(
+            evidence={
+                "source_coverage": 95,
+                "evidence_coverage": 95,
+                "contains_strong_action": True,
+            },
+            position={"has_position": None},
+        )
+        veto = next(
+            v for v in result["vetoes"] if v["veto_code"] == "EVIDENCE_COVERAGE_LOW"
+        )
+        assert any("持仓状态未知" in r for r in veto["evidence_refs"])

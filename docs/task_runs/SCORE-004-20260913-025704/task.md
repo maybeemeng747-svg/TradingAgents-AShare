@@ -66,3 +66,32 @@
 ## Review
 
 由用户独立审核（用户 2026-09-12 已声明统一审核模式）。
+
+## 修复轮 1（第一轮独立 review：3×P1 + 1×P2 + 用户复现 2 条动作旁路，2026-09-13）
+
+针对 `codex review --commit c555056` 与用户复现，六项修复：
+
+1. **[P1] CORE_THESIS_FALSIFIED 不再阻断 REDUCE/EXIT**：阻断集改为
+   ENTER/TRIAL/CONFIRM/ATTACK/ADD_RISK——证伪只禁新增风险，已持仓的
+   风险退出必须始终可用；无持仓时退出语义仍映射 WAIT（C-001）。
+2. **[P1] Level 4 缺输入 fail-closed**：请求 BUY_LEVEL_4/RISK_LEVEL_4
+   而对应输入缺失时产生否决（"缺数据不得视为满足"），不再跳过校验。
+3. **[P1] 同码否决合并**：dedup 改为按码合并——blocked_actions 与
+   evidence_refs 取并集（Buy/Risk 双侧同时失败时单条 veto 双侧俱全），
+   其余字段取首个非空值。
+4. **[P1] POSITION_OVER_CONCENTRATION 补齐 CONFIRM/ATTACK**：超配禁止
+   一切增加风险暴露的动作。
+5. **[P1] EVIDENCE_COVERAGE_LOW 补齐 BUY_LEVEL_4/RISK_LEVEL_4**：
+   <70% 时 85% 门槛必然不满足。
+6. **[P2] 持仓字段统一**：公开契约 position.has_position 派生三态
+   （True→has_position/False→no_position/其他→unknown）传给
+   get_strong_action_gate，不再读取 position.status。
+
+新增 9 项失败路径回归（证伪保退出/平仓映射、Level4 双侧缺输入
+fail-closed、双侧失败合并单条且 refs 不重不丢、超配拦 CONFIRM/ATTACK、
+低覆盖拦 Level4 动作、has_position 不再误判未知 + 真未知对照）。
+
+**测试**：veto 套件 **35 passed**（26 存量 + 9 新增）；复用模块自身
+回归 readiness_score + trade_setup **951 passed**；链路相关 4 文件
+**185 passed**。修复轮期间一次缩进错位（IndentationError）由测试
+收集阶段即时暴露并修正。
