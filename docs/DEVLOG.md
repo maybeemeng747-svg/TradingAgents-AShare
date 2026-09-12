@@ -1,5 +1,19 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-004 复审 PASS 收口，SCORE-005 释放（Z Code）
+
+- 第三轮复审 PASS（无 P0/P1/P2 correctness finding）：level4_side 已删、
+  六键契约 exact-key 锁定、Buy/Risk 双侧合并保持、docstring 示例成为
+  可执行 doctest、39 passed、独立 `python -m doctest` 4/4。
+- SCORE-004 状态 → done（Codex review PASS，三轮复审收口
+  c555056 → 6c11975 → 215f77f），队列行与历史总表同步。
+- 解析器确认释放：SCORE-005 [P1] ready（deps SCORE-004/PLAYBOOK-001/
+  DECISION-004 全满足）、B-003-R1 [P2] ready，与用户给定可执行顺序一致。
+- **流程教训（本轮第 2 次同类失误）**：str.replace 目标文本过时导致
+  状态更新静默失败（FREEZE-R1、SCORE-004 各一次）。今后任务池状态
+  替换必须带 assert 断言，失败即停。
+
+
 ## 2026-09-13 | SCORE-004 修复轮 2：复审 2×P2（Z Code）
 
 - **[P2] `level4_side` 污染稳定契约**：删除修复轮 1 引入的两处内部

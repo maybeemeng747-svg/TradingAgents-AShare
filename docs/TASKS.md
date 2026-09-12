@@ -57,8 +57,8 @@
 
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
-| 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **ready** | 45-75 |
-| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **blocked-auto（等待 SCORE-004）** | 35-60 |
+| 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
+| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（SCORE-004 done 自动释放）** | 35-60 |
 | 3 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **ready** | 20-40 |
 
 > 本批次均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。`SCORE-004` 的旧 NEEDS_HUMAN 仅因 2026-07-28 OpenCode API Key 无效且 Codex CLI 不可用，未产生实现；现已由用户明确释放。`PLAYBOOK-002` 的战略暂停已解除，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；PLAYBOOK-003~006 已改为依赖满足后自动释放。`M-009/M-010` 旧卡由后续实现与补修覆盖，不重复开发。
@@ -882,7 +882,7 @@
 175. `SCORE-001B`：研究快照接入 KB-020 聚合响应与 TradeFlow candidate detail（P1，done，SCORE-001B-20260723-022706）。
 176. `SCORE-002`：复用 TradeFlow 现有因子生成 `entry_timing` 评分卡（P1，done，SCORE-002-20260723-023857）。
 177. `SCORE-003`：账户上下文 `portfolio_fit` 评分卡（P1，blocked-auto，依赖 SCORE-001）。
-178. `SCORE-004`：八类硬性否决统一门禁（P0，blocked — NEEDS_HUMAN，见 `docs/task_runs/SCORE-004-20260728-190004/`）。
+178. `SCORE-004`：八类硬性否决统一门禁（P0，done — Codex review PASS 2026-09-13 三轮复审收口；实现与档案见 `docs/task_runs/SCORE-004-20260913-025704/`，旧 NEEDS_HUMAN 空运行档案保留）。
 179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，blocked-auto，依赖 SCORE-004/PLAYBOOK-001）。
 180. `SCORE-006`：研究评分接入端到端对抗回放（P1，blocked-human，依赖 SCORE-005 与 ZCode 正式发布的真实快照）。
 181. `FUND-001`：标的身份与公司画像硬门禁（P0，blocked-review，第一版待 FUND-001A 补修）。
@@ -6533,7 +6533,7 @@
 ### SCORE-004: 八类硬性否决统一门禁（P0）
 - **描述**：把研究证据、TradeFlow 时机、账户适配和既有强动作门禁汇总成单一 `vetoes` 裁决层；评分再高也不得绕过否决项。
 - **优先级**：P0
-- **状态**：in_progress（Z Code 2026-09-12 `/tasks run` 领取，运行档案 `docs/task_runs/SCORE-004-20260913-025704/`；旧运行仅因 OpenCode Invalid API Key / Codex exit 127 中断，未产生实现，原档案保留于 docs/task_runs/SCORE-004-20260728-190004）
+- **状态**：done — Codex review PASS（2026-09-13 第三轮复审放行，无 P0/P1/P2 correctness finding）。三轮复审：第一轮 3×P1+1×P2+2 复现 → 修复轮 1（6c11975）；第二轮 2×P2 → 修复轮 2（215f77f）；第三轮 PASS。实现 `unified_veto_gate.py` + 39 项测试；运行档案 `docs/task_runs/SCORE-004-20260913-025704/`（旧空运行档案保留于 docs/task_runs/SCORE-004-20260728-190004）
 - **前置条件**：SCORE-002、SCORE-003、D-002、D-003、PLAYBOOK-001 完成。
 - **depends_on**：SCORE-002, SCORE-003, D-002, D-003, PLAYBOOK-001
 - **auto_release**：true
