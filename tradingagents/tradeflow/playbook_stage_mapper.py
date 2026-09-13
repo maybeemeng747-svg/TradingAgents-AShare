@@ -345,15 +345,40 @@ def map_playbook_stage(
             downgrade.append("组合适配不允许，等待仓位空间")
             return _build(stage, action, reason_codes, upgrade, downgrade, invalidation)
 
-        # timing/portfolio 均 True → 进入生命周期状态机（修复轮 2）
-        return _lifecycle_ladder(
-            has_position=has_position,
-            current_stage=current_stage,
+        # timing/portfolio 均 True → 进入生命周期状态机（修复轮 2/3）
+        # [SCORE-005 修复轮 3] 确认证据数严格接受非负整数；其余值
+        # fail-closed（None=未提供单独记 UNKNOWN，不与明确为零混淆）
+        evidence_count, count_error = _normalize_evidence_count(
+            confirm_evidence_count
+        )
+        if count_error:
+            reason_codes.append(count_error)
+            return _build(
+                STAGE_OBSERVE, "WAIT", reason_codes,
+                ["提供非负整数证据类数后重新评估"], [], [],
+            )
+        if has_position is True:
+            # 已持仓：进入阶段升级状态机（trial→confirm→attack 可真实前进）
+            return _progression_for_held(
+                current_stage=current_stage,
+                vetoes=other_vetoes,
+                confirmed=has_confirm_status is True,
+                retreat_ready=has_retreat_condition is True,
+                evidence_count=evidence_count,
+            )
+        if has_position is None:
+            # [SCORE-005 修复轮 3] 持仓未知：不得进入建仓梯子生成 ENTER
+            reason_codes.append("POSITION_UNKNOWN_NO_POSITION_ACTION")
+            upgrade.append("确认持仓状态后重新评估")
+            return _build(
+                STAGE_OBSERVE, "WAIT", reason_codes, upgrade, downgrade, invalidation,
+            )
+        # 明确未持仓：首次建仓梯子（含动作级 veto 降级链）
+        return _entry_ladder(
             vetoes=other_vetoes,
             confirmed=has_confirm_status is True,
             retreat_ready=has_retreat_condition is True,
-            evidence_count=_evidence_classes(confirm_evidence_count),
-            evidence_count_unknown=confirm_evidence_count is None,
+            evidence_count=evidence_count,
         )
 
     # ── 7. 研究分中等/偏低（无 veto、无下降）────────────────────────
@@ -373,99 +398,54 @@ def map_playbook_stage(
     return _build(stage, action, reason_codes, upgrade, downgrade, invalidation)
 
 
-def _lifecycle_ladder(
+def _prerequisite_chain(stage: str) -> List[str]:
+    """[SCORE-005 修复轮 3] 阶段的累计前置链。
+
+    attack 必须继承 trial + confirm 的门禁；confirm 必须继承 trial 的
+    门禁——前置阶段被 veto 阻断时，下游阶段不得绕过。
+    """
+    if stage == STAGE_ATTACK:
+        return [STAGE_TRIAL, STAGE_CONFIRM, STAGE_ATTACK]
+    if stage == STAGE_CONFIRM:
+        return [STAGE_TRIAL, STAGE_CONFIRM]
+    return [stage]
+
+
+def _cumulatively_blocked(stage: str, vetoes: List[Dict[str, Any]]) -> Optional[str]:
+    """累计前置核对：返回第一个阻断前置链中任一动作的 veto_code。"""
+    for prerequisite in _prerequisite_chain(stage):
+        blocker = _stage_blocked_by(prerequisite, vetoes)
+        if blocker is not None:
+            return blocker
+    return None
+
+
+def _entry_ladder(
     *,
-    has_position: Optional[bool],
-    current_stage: Optional[str],
     vetoes: List[Dict[str, Any]],
     confirmed: bool,
     retreat_ready: bool,
     evidence_count: int,
-    evidence_count_unknown: bool,
 ) -> Dict[str, Any]:
-    """[SCORE-005 修复轮 2] 生命周期状态机。
-
-    - 未持仓：梯子 trial/confirm/attack（允许首次建仓），逐级核对 veto。
-    - 已持仓：
-        * current 未知 → hold（不得无据升级/重复建仓）；
-        * 梯子目标按 observe(0)→trial(1)→confirm(2)→attack(3) 只能
-          前进一步（SEQUENTIAL_CLAMP）；current==target 维持现状
-          （HOLD，STAGE_SUSTAINED）；target>current 时进入 target
-          （ENTER，STAGE_PROGRESSION）。
-    """
+    """未持仓：首次建仓梯子（含动作级 + 累计前置 veto 降级链）。"""
     reason_codes: List[str] = []
-
-    if has_position is True:
-        if current_stage is None:
-            reason_codes.append("HOLD_NO_RISK")
-            reason_codes.append("ALREADY_POSITION_STAGE_UNKNOWN")
-            if vetoes:
-                reason_codes.append("VETO_NOTED")
-                reason_codes.extend(
-                    sorted({str(v.get("veto_code")) for v in vetoes})
-                )
-            return _build(
-                STAGE_HOLD, "HOLD", reason_codes,
-                ["确认当前生命周期阶段后可评估升级"], [], [],
-            )
-        current_rank = _LADDER_ORDER.get(current_stage)
-        if current_rank is None:
-            # hold/risk/exit 等非梯子阶段：无风险时维持持有
-            reason_codes.append("HOLD_NO_RISK")
-            reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
-            return _build(
-                STAGE_HOLD, "HOLD", reason_codes,
-                [], [], [],
-            )
-        target = STAGE_ATTACK if (confirmed and retreat_ready) else (
-            STAGE_CONFIRM if evidence_count >= 2 else STAGE_TRIAL
-        )
-        target_rank = _LADDER_ORDER[target]
-        if target_rank <= current_rank:
-            reason_codes.append("STAGE_SUSTAINED")
-            reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
-            return _build(
-                STAGE_HOLD, "HOLD", reason_codes,
-                ["满足更高阶段条件后将按 PLAYBOOK 前进一步"], [], [],
-            )
-        clamped_rank = min(target_rank, current_rank + 1)
-        target_stage = [
-            s for s, r in _LADDER_ORDER.items() if r == clamped_rank
-        ][0]
-        blocker = _stage_blocked_by(target_stage, vetoes)
-        if blocker is not None:
-            reason_codes.append(f"PROGRESSION_BLOCKED_BY_{blocker}")
-            reason_codes.append("STAGE_SUSTAINED")
-            return _build(
-                STAGE_HOLD, "HOLD", reason_codes,
-                [f"{blocker} 解除后可继续升级"], [], [],
-            )
-        reason_codes.append("STAGE_PROGRESSION")
-        reason_codes.append(f"LADDER_{target_stage.upper()}")
-        if clamped_rank != target_rank:
-            reason_codes.append("SEQUENTIAL_CLAMP")
-        upgrade, downgrade = _ladder_conditions(target_stage, [], [])
-        return _build(
-            target_stage, "ENTER", reason_codes, upgrade, downgrade, [],
-        )
-
-    # 未持仓：首次建仓梯子
     candidate = STAGE_TRIAL
     if confirmed and retreat_ready:
         candidate = STAGE_ATTACK
-    elif evidence_count >= 2:
+    elif evidence_count is not None and evidence_count >= 2:
         candidate = STAGE_CONFIRM
     if candidate == STAGE_TRIAL:
-        if evidence_count_unknown:
+        # 调用方已在严格校验后区分 None（UNKNOWN）与 0（INSUFFICIENT）
+        if evidence_count is None:
             reason_codes.append("CONFIRM_EVIDENCE_COUNT_UNKNOWN")
-        else:
+        elif evidence_count < 2:
             reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
 
     chain = [STAGE_ATTACK, STAGE_CONFIRM, STAGE_TRIAL]
     start = chain.index(candidate)
     final_stage = None
     for stage_option in chain[start:]:
-        blocker = _stage_blocked_by(stage_option, vetoes)
+        blocker = _cumulatively_blocked(stage_option, vetoes)
         if blocker is None:
             final_stage = stage_option
             break
@@ -484,20 +464,103 @@ def _lifecycle_ladder(
     )
 
 
+def _progression_for_held(
+    *,
+    current_stage: Optional[str],
+    vetoes: List[Dict[str, Any]],
+    confirmed: bool,
+    retreat_ready: bool,
+    evidence_count: int,
+) -> Dict[str, Any]:
+    """已持仓：阶段升级状态机（[SCORE-005 修复轮 3] 稳态保留原阶段）。
+
+    - current 未知 → hold（不得无据升级/重复建仓），veto 仅备注；
+    - 梯子目标按 observe(0)→trial(1)→confirm(2)→attack(3) 只能前进一步
+      （SEQUENTIAL_CLAMP），且必须通过累计前置 veto 核对；
+    - current==target 维持现状：**playbook_stage 保留 current_stage**，
+      仅 execution_action=HOLD（STAGE_SUSTAINED）——持久化后生命周期
+      不发生断链，后续满足条件仍可升级。
+    """
+    reason_codes: List[str] = []
+    if current_stage is None:
+        reason_codes.append("HOLD_NO_RISK")
+        reason_codes.append("ALREADY_POSITION_STAGE_UNKNOWN")
+        if vetoes:
+            reason_codes.append("VETO_NOTED")
+            reason_codes.extend(sorted({str(v.get("veto_code")) for v in vetoes}))
+        return _build(
+            STAGE_HOLD, "HOLD", reason_codes,
+            ["确认当前生命周期阶段后可评估升级"], [], [],
+        )
+    current_rank = _LADDER_ORDER.get(current_stage)
+    if current_rank is None:
+        # hold/risk/exit 等非梯子阶段：无风险时维持持有
+        reason_codes.append("HOLD_NO_RISK")
+        reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
+        return _build(
+            STAGE_HOLD, "HOLD", reason_codes, [], [], [],
+        )
+    target = STAGE_ATTACK if (confirmed and retreat_ready) else (
+        STAGE_CONFIRM
+        if (evidence_count is not None and evidence_count >= 2)
+        else STAGE_TRIAL
+    )
+    target_rank = _LADDER_ORDER[target]
+    if target_rank <= current_rank:
+        # [SCORE-005 修复轮 3] 稳态保留 current_stage，只把动作置 HOLD
+        reason_codes.append("STAGE_SUSTAINED")
+        reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
+        return _build(
+            current_stage, "HOLD", reason_codes,
+            ["满足更高阶段条件后将按 PLAYBOOK 前进一步"], [], [],
+        )
+    clamped_rank = min(target_rank, current_rank + 1)
+    target_stage = [
+        s for s, r in _LADDER_ORDER.items() if r == clamped_rank
+    ][0]
+    blocker = _cumulatively_blocked(target_stage, vetoes)
+    if blocker is not None:
+        reason_codes.append(f"PROGRESSION_BLOCKED_BY_{blocker}")
+        reason_codes.append("STAGE_SUSTAINED")
+        reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
+        return _build(
+            current_stage, "HOLD", reason_codes,
+            [f"{blocker} 解除后可继续升级"], [], [],
+        )
+    reason_codes.append("STAGE_PROGRESSION")
+    reason_codes.append(f"LADDER_{target_stage.upper()}")
+    if clamped_rank != target_rank:
+        reason_codes.append("SEQUENTIAL_CLAMP")
+    upgrade, downgrade = _ladder_conditions(target_stage, [], [])
+    return _build(
+        target_stage, "ENTER", reason_codes, upgrade, downgrade, [],
+    )
+
+
 def _hold_or_observe(has_position: Optional[bool]) -> Tuple[str, str]:
     if has_position is True:
         return STAGE_HOLD, "HOLD"
     return STAGE_OBSERVE, "WAIT"
 
 
-def _evidence_classes(value: Any) -> int:
-    """读取确认证据类数；None/非法返回 -1 表示"未提供"（不等于零）。"""
+def _normalize_evidence_count(
+    value: Any,
+) -> Tuple[Optional[int], Optional[str]]:
+    """[SCORE-005 修复轮 3] 确认证据类数严格归一化。
+
+    - ``None`` → ``(None, None)``：尚未提供（UNKNOWN，与明确为零区分）；
+    - 非负整数 → ``(n, None)``；
+    - 其余（字符串/布尔/负数/浮点等）→ ``(None,
+      CONFIRM_EVIDENCE_COUNT_INVALID)``——fail-closed，不得伪装成
+      "证据不足"。
+    """
     if value is None:
-        return -1
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return -1
+        return None, None
+    if isinstance(value, bool):
+        return None, "CONFIRM_EVIDENCE_COUNT_INVALID"
+    if isinstance(value, int) and value >= 0:
+        return value, None
+    return None, "CONFIRM_EVIDENCE_COUNT_INVALID"
 
 
 def _ladder_conditions(

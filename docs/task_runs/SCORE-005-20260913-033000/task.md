@@ -138,3 +138,34 @@ SCORE-004）**218 passed**。
 
 - 第一轮：3×P1 + 2×P2 → 修复轮 1（3020f61）
 - 第二轮：3×P1 + 1×P2 → 本修复轮 → 待第三轮复审
+
+## 修复轮 3（第三轮 review：3×P1 + 1×P2，2026-09-13）
+
+1. **[P1] 持仓未知仍可生成 ENTER**：`_lifecycle_ladder` 对
+   has_position=None 落入未持仓梯子 → trial+ENTER。重构拆分为
+   `_entry_ladder`（仅明确未持仓的首次建仓，含降级链）与
+   `_progression_for_held`（已持仓阶段升级状态机）；规则 6 分流：
+   True→升级状态机、None→observe+WAIT + POSITION_UNKNOWN_NO_POSITION_
+   ACTION、False→建仓梯子。
+2. **[P1] 下游阶段绕过上游 veto**：新增 `_prerequisite_chain`/
+   `_cumulatively_blocked`——attack 继承 trial+confirm 的门禁、confirm
+   继承 trial 的门禁；RUMOR（禁 CONFIRM）下 attack 候选降级 trial、
+   CASH（禁 TRIAL）全链阻断 observe+WAIT。
+3. **[P1] 稳态断链**：STAGE_SUSTAINED 改为保留 current_stage
+   （playbook_stage=confirm 等），仅 execution_action=HOLD；晋升被
+   veto 拦截同样保留 current_stage。连续运行 trial→confirm→稳态→
+   满足进攻条件→attack 的链路已打通（专项回归）。
+4. **[P2] 证据数严格归一化**：`_normalize_evidence_count` 只接受
+   非负整数（"abc"/True/-3/1.9 → CONFIRM_EVIDENCE_COUNT_INVALID +
+   observe+WAIT fail-closed）；None→UNKNOWN（trial）；0→INSUFFICIENT
+   （trial）三者互不混淆。
+
+**测试**：套件扩至 **77 passed**（新增持仓未知门槛 2、累计前置 3、
+稳态保留 3、严格证据数 4 等 18 项）；修复过程中 4 处 None 比较与
+变量作用域错误均由测试即时暴露修正；交叉回归（契约 + SCORE-004）
+**234 passed**。
+
+## Review 状态
+
+- 第一轮 3×P1+2×P2 → 修复轮 1（3020f61）；第二轮 3×P1+1×P2 →
+  修复轮 2（add9e5a）；第三轮 3×P1+1×P2 → 本修复轮 → 待第四轮复审。

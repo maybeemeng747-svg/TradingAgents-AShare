@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import copy
 
+import pytest
+
 from tradingagents.tradeflow.playbook_contract import FORBIDDEN_STRONG_WORDS
 from tradingagents.tradeflow.playbook_stage_mapper import (
     map_playbook_stage,
@@ -526,14 +528,15 @@ class TestFixRound2LifecycleProgression:
         assert result["playbook_stage"] == "confirm"
         assert "SEQUENTIAL_CLAMP" in _codes(result)
 
-    def test_sustained_stage_holds_without_reentry(self):
-        # current==target：维持现状 HOLD，不重复加仓
+    def test_sustained_stage_keeps_current_and_holds(self):
+        # current==target：维持现状——playbook_stage 保留 confirm，
+        # 仅 execution_action=HOLD（修复轮 3：不得断链成 hold）
         result = _base(
             has_position=True,
             current_playbook_stage="confirm",
             confirm_evidence_count=2,
         )
-        assert result["playbook_stage"] == "hold"
+        assert result["playbook_stage"] == "confirm"
         assert result["execution_action"] == "HOLD"
         assert "STAGE_SUSTAINED" in _codes(result)
 
@@ -547,7 +550,7 @@ class TestFixRound2LifecycleProgression:
             has_retreat_condition=True,
             veto_result=VETO_MARKET_RISK,  # 只禁 ATTACK
         )
-        assert result["playbook_stage"] == "hold"
+        assert result["playbook_stage"] == "confirm"
         assert result["execution_action"] == "HOLD"
         assert "PROGRESSION_BLOCKED_BY_POSITION_MAJOR_RISK" in _codes(result)
 
@@ -573,3 +576,130 @@ class TestFixRound2AttackConditions:
         assert "撤退" not in joined_upgrade
         joined_downgrade = "".join(result["downgrade_conditions"])
         assert "撤退" in joined_downgrade
+
+
+# ── [SCORE-005 修复轮 3] 持仓未知/累计前置/稳态保留/严格证据数 ───────────────
+
+
+class TestFixRound3FlatLadderGate:
+    def test_unknown_position_never_enters_trial_ladder(self):
+        # [P1] has_position=None：不得进入建仓梯子生成 trial+ENTER
+        result = _base(has_position=None)
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "POSITION_UNKNOWN_NO_POSITION_ACTION" in _codes(result)
+        assert "LADDER_TRIAL" not in _codes(result)
+
+    def test_unknown_position_with_attack_candidate_also_blocked(self):
+        result = _base(
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+            has_position=None,
+        )
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+
+
+class TestFixRound3CumulativePrerequisites:
+    def test_rumor_veto_blocks_confirm_prereq_of_attack(self):
+        # [P1] RUMOR 禁 CONFIRM：attack 候选必须继承前置门禁降级到 trial
+        result = _base(
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+            veto_result=VETO_RUMOR,
+        )
+        assert result["playbook_stage"] == "trial"
+        assert result["execution_action"] == "ENTER"
+        assert "DEMUX_ATTACK_BLOCKED_BY_VETO" in _codes(result)
+
+    def test_cash_veto_blocks_trial_prereq_full_block(self):
+        # [P1] CASH_INSUFFICIENT 禁 TRIAL：梯子全链阻断 → observe+WAIT
+        veto = {"blocked": True, "vetoes": [
+            {"veto_code": "CASH_INSUFFICIENT", "blocked_actions": ["TRIAL"]},
+        ]}
+        result = _base(
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+            veto_result=veto,
+        )
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "ENTRY_BLOCKED" in _codes(result)
+
+    def test_confirm_candidate_inherits_trial_gate(self):
+        # confirm 候选继承 trial 门禁：RUMOR 禁 CONFIRM → 降级 trial
+        result = _base(confirm_evidence_count=2, veto_result=VETO_RUMOR)
+        assert result["playbook_stage"] == "trial"
+
+
+class TestFixRound3SustainedKeepsStage:
+    def test_sustained_confirm_keeps_stage_and_can_progress_later(self):
+        # [P1] 确认稳态：playbook_stage 保留 confirm（不得断链成 hold）
+        sustained = _base(
+            has_position=True,
+            current_playbook_stage="confirm",
+            confirm_evidence_count=2,
+        )
+        assert sustained["playbook_stage"] == "confirm"
+        assert sustained["execution_action"] == "HOLD"
+        assert "STAGE_SUSTAINED" in _codes(sustained)
+
+        # 断链回归：稳态 confirm 后满足进攻条件 → 必须能升 attack
+        progressed = _base(
+            has_position=True,
+            current_playbook_stage="confirm",
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert progressed["playbook_stage"] == "attack"
+        assert progressed["execution_action"] == "ENTER"
+
+    def test_progression_blocked_keeps_current_stage(self):
+        # 晋升被 veto 拦截：同样保留 confirm 阶段（不落 hold）
+        result = _base(
+            has_position=True,
+            current_playbook_stage="confirm",
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+            veto_result=VETO_MARKET_RISK,
+        )
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "HOLD"
+        assert "PROGRESSION_BLOCKED_BY_POSITION_MAJOR_RISK" in _codes(result)
+
+    def test_sustained_trial_keeps_stage(self):
+        result = _base(
+            has_position=True,
+            current_playbook_stage="trial",
+        )
+        assert result["playbook_stage"] == "trial"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_SUSTAINED" in _codes(result)
+
+
+class TestFixRound3StrictEvidenceCount:
+    @pytest.mark.parametrize("bad", ["abc", True, -3, 1.9, [], {}])
+    def test_invalid_counts_fail_closed(self, bad):
+        # [P2] 非法值：CONFIRM_EVIDENCE_COUNT_INVALID + fail-closed，
+        # 不得伪装成"证据不足"
+        result = _base(confirm_evidence_count=bad)
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "CONFIRM_EVIDENCE_COUNT_INVALID" in _codes(result)
+
+    def test_zero_still_insufficient_not_invalid(self):
+        # 对照：明确为零 ≠ 非法值
+        result = _base(confirm_evidence_count=0)
+        assert result["playbook_stage"] == "trial"
+        assert "CONFIRM_EVIDENCE_INSUFFICIENT" in _codes(result)
+
+    def test_none_still_unknown_not_invalid(self):
+        # 对照：尚未提供 ≠ 非法值
+        result = _base(confirm_evidence_count=None)
+        assert result["playbook_stage"] == "trial"
+        assert "CONFIRM_EVIDENCE_COUNT_UNKNOWN" in _codes(result)

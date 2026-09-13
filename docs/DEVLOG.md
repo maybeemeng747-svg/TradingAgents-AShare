@@ -1,5 +1,25 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-005 修复轮 3：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 持仓未知生成 ENTER**：`_lifecycle_ladder` 对 has_position=None
+  落入未持仓梯子。重构拆分 `_entry_ladder`（仅明确未持仓，含动作级+
+  累计前置 veto 降级链）与 `_progression_for_held`（已持仓升级状态机）；
+  规则 6 按 True/None/False 三态分流，None → observe+WAIT。
+- **[P1] 下游绕过上游 veto**：新增 `_prerequisite_chain`/
+  `_cumulatively_blocked`——attack 继承 trial+confirm 门禁、confirm
+  继承 trial；RUMOR 下 attack 降级 trial、CASH 全链阻断（均含测试）。
+- **[P1] 稳态断链**：STAGE_SUSTAINED/晋升被拦 保留 current_stage
+  （playbook_stage=confirm 等），仅 execution_action=HOLD；trial→
+  confirm→稳态→attack 连续运行链路专项回归通过。
+- **[P2] 证据数严格化**：`_normalize_evidence_count` 只接受非负整数；
+  "abc"/True/-3/1.9 → CONFIRM_EVIDENCE_COUNT_INVALID + observe+WAIT；
+  None=UNKNOWN 与 0=INSUFFICIENT 与 INVALID 三者互不混淆。
+- **测试**：77 passed（新增 18）；交叉回归 **234 passed**。修复期间
+  4 处 None 比较与 1 处作用域错误由测试即时暴露修正。
+- SCORE-005 维持 awaiting_fix 待第四轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-13 | SCORE-005 修复轮 2：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] fail-open 封堵**：veto_result 缺失 → VETO_RESULT_MISSING
