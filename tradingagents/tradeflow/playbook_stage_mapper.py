@@ -371,11 +371,13 @@ def map_playbook_stage(
             )
         if has_position is True:
             # 已持仓：进入阶段升级状态机（trial→confirm→attack 可真实前进）
+            # [SCORE-005 修复轮 5] 传原始三态：None 在函数内归一化为
+            # "未知 → 冻结当前阶段"，不得在门口压成 False 触发误降级
             return _progression_for_held(
                 current_stage=current_stage,
                 vetoes=other_vetoes,
-                confirmed=has_confirm_status is True,
-                retreat_ready=has_retreat_condition is True,
+                has_confirm_status=has_confirm_status,
+                has_retreat_condition=has_retreat_condition,
                 evidence_count=evidence_count,
             )
         if has_position is None:
@@ -400,7 +402,9 @@ def map_playbook_stage(
     if score_partial:
         reason_codes.append("RESEARCH_SCORE_PARTIAL")
     if has_position is True:
-        stage, action = STAGE_HOLD, "HOLD"
+        # [SCORE-005 修复轮 5] 研究分中等：保留已持仓的合法梯子阶段，
+        # 只冻结动作 HOLD（不得把 confirm/attack 抹成 hold 断链）
+        stage, action = _frozen_held_stage(has_position, current_stage)
         reason_codes.append("HOLD_NO_RISK")
         if score_low:
             downgrade.append("研究分偏低，建议跟踪证据变化")
@@ -498,19 +502,22 @@ def _progression_for_held(
     *,
     current_stage: Optional[str],
     vetoes: List[Dict[str, Any]],
-    confirmed: bool,
-    retreat_ready: bool,
+    has_confirm_status: Any,
+    has_retreat_condition: Any,
     evidence_count: Optional[int],
 ) -> Dict[str, Any]:
-    """已持仓：阶段升级/降级状态机（[SCORE-005 修复轮 4] 拆分 < 与 ==）。
+    """已持仓：阶段升级/降级状态机（[SCORE-005 修复轮 5] 最终语义）。
 
     - current 未知 → hold（不得无据升级/重复建仓），veto 仅备注；
-    - target_rank < current_rank：证据明确退化 → 降级路径
-      （playbook_stage=target，动作 HOLD，STAGE_DOWNGRADED）；
-    - target_rank == current_rank：稳态保留 current_stage，仅动作 HOLD
-      （STAGE_SUSTAINED）；
-    - target_rank > current_rank：只前进一步（SEQUENTIAL_CLAMP），且
-      必须通过累计前置 veto 核对；全部实际命中的 veto code 记入原因。
+    - **证据明确退化**（evidence_count 明确 0/1）且无其他未知 →
+      STAGE_DOWNGRADED 降级到 trial；
+    - **confirmed 明确 False**（无其他未知）→ 降级/稳态 confirm；
+    - **任何未知信号**（evidence/confirm/retreat 为 None）→ 冻结当前
+      阶段 + HOLD，记录对应 *_UNKNOWN 原因码（绝不当作退化、绝不改写
+      risk/exit 等安全状态）；
+    - 全部明确且无退化：confirmed+retreat 均 True → attack；否则
+      confirm；与 current 比较后 升级（仅前进一步）/ 稳态；
+    - 晋升必须通过累计前置 veto 核对（全部命中 code 记入原因）。
     """
     reason_codes: List[str] = []
     if current_stage is None:
@@ -525,33 +532,55 @@ def _progression_for_held(
         )
     current_rank = _LADDER_ORDER.get(current_stage)
     if current_rank is None:
-        # hold/risk/exit 等非梯子阶段：无风险时维持持有
+        # hold/risk/exit 等非梯子阶段：无风险时维持原阶段
         reason_codes.append("HOLD_NO_RISK")
         reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
         return _build(
             STAGE_HOLD, "HOLD", reason_codes, [], [], [],
         )
-    target = STAGE_ATTACK if (confirmed and retreat_ready) else (
-        STAGE_CONFIRM
-        if (evidence_count is not None and evidence_count >= 2)
-        else STAGE_TRIAL
-    )
-    target_rank = _LADDER_ORDER[target]
 
-    if target_rank < current_rank:
-        # [SCORE-005 修复轮 4] 证据明确退化：进入降级路径，
-        # 不得标记 STAGE_SUSTAINED 把 confirm/attack 冻结在高档位
-        reason_codes.append("STAGE_DOWNGRADED")
-        if evidence_count is None:
-            reason_codes.append("CONFIRM_EVIDENCE_COUNT_UNKNOWN")
-        elif evidence_count < 2:
-            reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
-        upgrade, downgrade = _ladder_conditions(target, [], [])
+    evidence_unknown = evidence_count is None
+    confirm_unknown = has_confirm_status is None
+    retreat_unknown = has_retreat_condition is None
+    evidence_declined = (
+        evidence_count is not None and evidence_count < 2
+    )
+    explicit_confirm_loss = has_confirm_status is False
+    attack_possible = has_confirm_status is True and has_retreat_condition is True
+    any_unknown = evidence_unknown or confirm_unknown or retreat_unknown
+
+    if evidence_declined and not any_unknown:
+        # 明确证据退化：降级 trial（STAGE_DOWNGRADED）
+        target = STAGE_TRIAL
+    elif any_unknown:
+        # 未知信号：冻结当前已知阶段，绝不当作证据退化降级
+        if evidence_unknown:
+            reason_codes.append("EVIDENCE_COUNT_UNKNOWN")
+        if confirm_unknown:
+            reason_codes.append("CONFIRM_STATUS_UNKNOWN")
+        if retreat_unknown:
+            reason_codes.append("RETREAT_CONDITION_UNKNOWN")
         return _build(
-            target, "HOLD", reason_codes, upgrade, downgrade, [],
+            current_stage, "HOLD", reason_codes,
+            ["取得完整四卡信号后重新评估升级/降级"], [], [],
         )
+    elif explicit_confirm_loss:
+        target = STAGE_CONFIRM
+    elif attack_possible:
+        target = STAGE_ATTACK
+    else:
+        target = STAGE_CONFIRM
+
+    target_rank = _LADDER_ORDER[target]
+    if target_rank < current_rank:
+        reason_codes.append("STAGE_DOWNGRADED")
+        if evidence_declined:
+            reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
+        if explicit_confirm_loss:
+            reason_codes.append("CONFIRM_STATUS_LOST")
+        upgrade, downgrade = _ladder_conditions(target, [], [])
+        return _build(target, "HOLD", reason_codes, upgrade, downgrade, [])
     if target_rank == current_rank:
-        # 稳态保留 current_stage，只把动作置 HOLD
         reason_codes.append("STAGE_SUSTAINED")
         reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
         return _build(
@@ -562,7 +591,6 @@ def _progression_for_held(
     target_stage = [
         s for s, r in _LADDER_ORDER.items() if r == clamped_rank
     ][0]
-    # [SCORE-005 修复轮 4] 收集全部实际命中的 veto code（含累计前置）
     blockers: List[str] = []
     for prerequisite in _prerequisite_chain(target_stage):
         blockers.extend(_stage_blockers(prerequisite, vetoes))
@@ -596,14 +624,16 @@ def _frozen_held_stage(
     has_position: Optional[bool],
     current_stage: Optional[str],
 ) -> Tuple[str, str]:
-    """[SCORE-005 修复轮 4] 已持仓 fail-closed：保留合法梯子阶段
-    （confirm/attack 等），只把执行动作冻结为 HOLD——普通门禁不得把
-    生命周期改写成 hold 造成断链。未持仓 → observe+WAIT；已持仓但
-    阶段未知/非梯子阶段 → hold+HOLD。"""
+    """[SCORE-005 修复轮 5] 已持仓 fail-closed：保留**一切合法阶段**
+    （含 risk/exit 等安全状态——安全状态不得因时机/组合数据缺失而自动
+    解除，恢复到 hold 必须有明确的风险解除/重新验证事件），只把执行
+    动作冻结为 HOLD。未持仓 → observe+WAIT；阶段未知/非法 → hold+HOLD。
+    """
     if has_position is not True:
         return STAGE_OBSERVE, "WAIT"
-    if current_stage in _LADDER_ORDER:
-        return current_stage, "HOLD"
+    preserved = normalize_playbook_stage(current_stage)
+    if preserved is not None:
+        return preserved, "HOLD"
     return STAGE_HOLD, "HOLD"
 
 

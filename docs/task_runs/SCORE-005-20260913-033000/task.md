@@ -198,3 +198,32 @@ SCORE-004）**218 passed**。
 - 第一轮 3×P1+2×P2 → 修复轮 1（3020f61）；第二轮 3×P1+1×P2 → 修复轮
   2（add9e5a）；第三轮 3×P1+1×P2 → 修复轮 3（50c384b）；第四轮
   3×P1+1×P2 → 本修复轮 → 待第五轮复审。
+
+## 修复轮 5（第五轮 review：2×P1 + 1×P2，2026-09-13）
+
+1. **[P1] 未知数据被当成证据退化**：`_progression_for_held` 重写信号
+   优先级——attack 前提（confirmed+retreat 均 True）→ attack；
+   **任何未知信号**（evidence/confirm/retreat 为 None）→ 冻结当前阶段
+   + HOLD + 对应 *_UNKNOWN 码（绝不当作退化）；明确退化（evidence
+   0/1、confirmed 明确 False）才走 STAGE_DOWNGRADED。
+   根因：调用点 `confirmed=has_confirm_status is True` 在门口把 None
+   压成 False，函数内 unknown 检测永远看不到 None——改为传原始三态、
+   函数内归一化。
+2. **[P1] risk/exit 被普通门禁清除**：`_frozen_held_stage` 改用
+   `normalize_playbook_stage` 保留**一切合法阶段**（含 risk/exit 安全
+   状态——恢复 hold 需明确风险解除事件），仅动作冻结 HOLD。
+   rule 7（研究分中等）已持仓分支同样应用保留。
+3. **[P2] 回归测试提交缺失**：核实 a6ff9f6 确未包含测试文件变更
+   （round-4 的 heredoc 追加内容与既有类重名/时序问题导致 git diff
+   为空）。本轮所有新增回归随本次提交入库并以 `git show HEAD:tests/...`
+   验证在案；重复类名已清理（18 类唯一）。
+
+**测试**：套件 **86 passed**（含修复轮 5 新增：未知冻结 confirm/attack
++ 升级补齐信号、risk/exit 保留、显式退化降级）；交叉回归（契约 +
+SCORE-004）**247 passed**。
+
+## Review 状态
+
+- 第一轮 3×P1+2×P2 → 修复轮 1；第二轮 3×P1+1×P2 → 修复轮 2；
+  第三轮 3×P1+1×P2 → 修复轮 3；第四轮 3×P1+1×P2 → 修复轮 4；
+  第五轮 2×P1+1×P2 → 本修复轮 → 待第六轮复审。

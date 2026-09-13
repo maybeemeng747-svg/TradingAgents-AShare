@@ -495,14 +495,29 @@ class TestFixRound2LifecycleProgression:
         assert "ALREADY_POSITION_STAGE_UNKNOWN" in _codes(result)
 
     def test_trial_progresses_to_confirm_with_two_evidence(self):
+        # [修复轮 5] 确认标志未知 → 冻结当前 trial 阶段（不升级不降级）
         result = _base(
             has_position=True,
             current_playbook_stage="trial",
             confirm_evidence_count=2,
         )
+        assert result["playbook_stage"] == "trial"
+        assert result["execution_action"] == "HOLD"
+        assert "CONFIRM_STATUS_UNKNOWN" in _codes(result)
+
+    def test_trial_progresses_to_confirm_with_explicit_flag(self):
+        # 确认标志明确 True + 两类证据 → 前进一步到 confirm
+        result = _base(
+            has_position=True,
+            current_playbook_stage="trial",
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
         assert result["playbook_stage"] == "confirm"
         assert result["execution_action"] == "ENTER"
         assert "STAGE_PROGRESSION" in _codes(result)
+        assert "SEQUENTIAL_CLAMP" in _codes(result)
 
     def test_confirm_progresses_to_attack_with_status_and_retreat(self):
         result = _base(
@@ -535,10 +550,24 @@ class TestFixRound2LifecycleProgression:
             has_position=True,
             current_playbook_stage="confirm",
             confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=False,
         )
         assert result["playbook_stage"] == "confirm"
         assert result["execution_action"] == "HOLD"
         assert "STAGE_SUSTAINED" in _codes(result)
+
+    def test_unknown_signals_freeze_confirm_stage(self):
+        # [修复轮 5] 未知信号：冻结 confirm 阶段 + *_UNKNOWN 原因码
+        result = _base(
+            has_position=True,
+            current_playbook_stage="confirm",
+            confirm_evidence_count=2,
+        )
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "HOLD"
+        assert "CONFIRM_STATUS_UNKNOWN" in _codes(result)
+        assert "RETREAT_CONDITION_UNKNOWN" in _codes(result)
 
     def test_progression_blocked_by_veto_sustains_hold(self):
         # 晋升目标被 veto 拦截：维持 hold 并注明阻断来源
@@ -642,6 +671,8 @@ class TestFixRound3SustainedKeepsStage:
             has_position=True,
             current_playbook_stage="confirm",
             confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=False,
         )
         assert sustained["playbook_stage"] == "confirm"
         assert sustained["execution_action"] == "HOLD"
@@ -676,6 +707,8 @@ class TestFixRound3SustainedKeepsStage:
         result = _base(
             has_position=True,
             current_playbook_stage="trial",
+            has_confirm_status=False,
+            has_retreat_condition=False,
         )
         assert result["playbook_stage"] == "trial"
         assert result["execution_action"] == "HOLD"
@@ -703,3 +736,99 @@ class TestFixRound3StrictEvidenceCount:
         result = _base(confirm_evidence_count=None)
         assert result["playbook_stage"] == "trial"
         assert "CONFIRM_EVIDENCE_COUNT_UNKNOWN" in _codes(result)
+
+
+# ── [SCORE-005 修复轮 5] 未知≠退化；安全状态保留 ────────────────────────────
+
+
+class TestFixRound5UnknownFreeze:
+    def test_confirm_with_unknown_evidence_freezes_not_downgrades(self):
+        # [P1] evidence_count=None 是"未取得数据"，不得降级
+        result = _base(has_position=True, current_playbook_stage="confirm",
+                       confirm_evidence_count=None)
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_DOWNGRADED" not in _codes(result)
+        assert "EVIDENCE_COUNT_UNKNOWN" in _codes(result)
+
+    def test_attack_with_unknown_confirm_status_freezes_not_downgrades(self):
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status=None)
+        assert result["playbook_stage"] == "attack"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_DOWNGRADED" not in _codes(result)
+        assert "CONFIRM_STATUS_UNKNOWN" in _codes(result)
+
+    def test_attack_with_unknown_retreat_freezes_not_downgrades(self):
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status=True, has_retreat_condition=None,
+                       confirm_evidence_count=2)
+        assert result["playbook_stage"] == "attack"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_DOWNGRADED" not in _codes(result)
+        assert "RETREAT_CONDITION_UNKNOWN" in _codes(result)
+
+    def test_unknown_freeze_still_escalates_when_signals_complete(self):
+        # 冻结不是终点：信号补齐后仍可正常升级
+        result = _base(has_position=True, current_playbook_stage="confirm",
+                       confirm_evidence_count=None, entry_timing_ok=True)
+        # 确认升级需要证据类数 ≥2（明确）——未知只冻结，不升级
+        assert result["playbook_stage"] == "confirm"
+        explicit = _base(has_position=True, current_playbook_stage="confirm",
+                         confirm_evidence_count=2, has_confirm_status=True,
+                         has_retreat_condition=True)
+        assert explicit["playbook_stage"] == "attack"
+
+
+class TestFixRound5ExplicitDeclineStillDowngrades:
+    def test_confirm_with_explicit_zero_evidence_downgrades(self):
+        # 全信号明确：证据明确为零 → 降级 trial
+        result = _base(has_position=True, current_playbook_stage="confirm",
+                       confirm_evidence_count=0, has_confirm_status=False,
+                       has_retreat_condition=False)
+        assert result["playbook_stage"] == "trial"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_DOWNGRADED" in _codes(result)
+        assert "CONFIRM_EVIDENCE_INSUFFICIENT" in _codes(result)
+
+    def test_attack_with_explicit_confirm_loss_downgrades_to_confirm(self):
+        # 全信号明确：确认状态明确失效 → attack 降级 confirm
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status=False, has_retreat_condition=False,
+                       confirm_evidence_count=2)
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_DOWNGRADED" in _codes(result)
+
+
+class TestFixRound5SafetyStatesPreserved:
+    def test_risk_stage_survives_timing_gate(self):
+        # [P1] risk 是安全状态：时机数据缺失不得自动解除为 hold
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       entry_timing_ok=False)
+        assert result["playbook_stage"] == "risk"
+        assert result["execution_action"] == "HOLD"
+
+    def test_exit_stage_survives_timing_gate(self):
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       entry_timing_ok=False)
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "HOLD"
+
+    def test_exit_stage_survives_portfolio_gate(self):
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       portfolio_allowed=False)
+        assert result["playbook_stage"] == "exit"
+
+    def test_risk_stage_survives_invalid_evidence_count(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       confirm_evidence_count="abc")
+        assert result["playbook_stage"] == "risk"
+        assert "CONFIRM_EVIDENCE_COUNT_INVALID" in _codes(result)
+
+    def test_attack_stage_survives_portfolio_gate(self):
+        # 修复轮 4 已覆盖 confirm；此处补 attack 完整性
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       portfolio_allowed=False, confirm_evidence_count=2,
+                       has_confirm_status=True, has_retreat_condition=True)
+        assert result["playbook_stage"] == "attack"

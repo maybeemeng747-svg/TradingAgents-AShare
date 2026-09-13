@@ -1,5 +1,23 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-005 修复轮 5：复审 2×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 未知≠退化**：`_progression_for_held` 信号优先级重排——attack
+  前提满足 → attack；任何未知信号（evidence/confirm/retreat 为 None）
+  → 冻结当前阶段 + HOLD + *_UNKNOWN 码（绝不当作退化降级）；仅
+  evidence 明确 0/1 或 confirmed 明确 False 才走 STAGE_DOWNGRADED。
+  根因：调用点 `confirmed=has_confirm_status is True` 在门口把 None
+  压成 False——改为传原始三态、函数内归一化。
+- **[P1] 安全状态保留**：`_frozen_held_stage` 改用
+  normalize_playbook_stage 保留一切合法阶段（risk/exit 不再被改写为
+  hold——恢复需明确风险解除事件）；rule 7 已持仓分支同应用。
+- **[P2] 回归测试入库**：核实 a6ff9f6 确未包含测试变更（追加重名/
+  时序问题）；本轮新增回归随提交入库并 git show 验证在案；重复类名
+  清理（18 类唯一）。
+- **测试**：86 passed；交叉回归 **247 passed**。
+- SCORE-005 维持 awaiting_fix 待第六轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-14 | 任务池更新：SCORE-005 修复轮 5 + 独立 B-003-R1
 
 - 第五轮 Codex review 对 `a6ff9f6` 判定未通过：未知确认证据/状态会被
