@@ -1,5 +1,25 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-005 修复轮 2：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] fail-open 封堵**：veto_result 缺失 → VETO_RESULT_MISSING
+  observe+WAIT；timing/portfolio 严格布尔（None=UNKNOWN 码、字符串=
+  INVALID 码，均不进梯子）；veto 项 blocked_actions 缺失/非字符串列表
+  → VETO_ITEM_MALFORMED。
+- **[P1] 七阶段↔Level 对应表**：`_STAGE_ACTIONS` 显式化（attack≈L4
+  含 BUY_LEVEL_4/ADD_RISK/RISK_LEVEL_4）——LEVEL4 veto 不再被 attack
+  绕过；ADD_RISK 型 veto 整体阻断进入。
+- **[P1] 生命周期状态机**：新增 current_playbook_stage 输入（契约
+  normalize 校验）：current 未知 → hold 不无据升级；目标按梯子序
+  只前进一步（SEQUENTIAL_CLAMP）；current==target 维持 HOLD；
+  晋升被 veto 拦截 → PROGRESSION_BLOCKED_<code>。trial→confirm、
+  confirm→attack 真实前进已可达成（各自专项测试）。
+- **[P2] 进攻撤退/反证条件**移入 downgrade，不再冒充 upgrade。
+- **测试**：57 passed（新增 15）；交叉回归 **218 passed**。
+- SCORE-005 维持 in_progress/awaiting_fix 待第三轮复审；
+  SCORE-005A 不释放。
+
+
 ## 2026-09-13 | SCORE-005 修复轮 1：review 3×P1 + 2×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] 研究卡量纲**：映射器签名改为两个独立 0-100 字段（对齐真实

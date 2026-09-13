@@ -395,3 +395,181 @@ class TestActionReplayAndContract:
         assert set(first.keys()) == KEYS
         second = map_playbook_stage(**copy.deepcopy(kwargs))
         assert first == second
+
+
+# ── [SCORE-005 修复轮 2] 安全输入 fail-open 封堵 ────────────────────────────
+
+
+class TestFixRound2FailOpen:
+    def test_missing_veto_result_fails_closed(self):
+        # [P1] SCORE-004 结果缺失：不得当成"无否决"进入梯子
+        result = map_playbook_stage(
+            research_evidence_confidence=90, thesis_quality=90,
+            entry_timing_ok=True, portfolio_allowed=True,
+            has_position=False, confirm_evidence_count=0,
+        )
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "VETO_RESULT_MISSING" in _codes(result)
+
+    def test_string_false_timing_never_enters_ladder(self):
+        # [P1] entry_timing_ok="false"（字符串垃圾）不得触发建仓
+        result = map_playbook_stage(
+            research_evidence_confidence=90, thesis_quality=90,
+            entry_timing_ok="false", portfolio_allowed=True,
+            has_position=False, veto_result=NO_VETO,
+        )
+        assert result["execution_action"] == "WAIT"
+        assert result["playbook_stage"] == "observe"
+        assert "ENTRY_TIMING_INVALID" in _codes(result)
+
+    def test_string_false_portfolio_never_enters_ladder(self):
+        result = map_playbook_stage(
+            research_evidence_confidence=90, thesis_quality=90,
+            entry_timing_ok=True, portfolio_allowed="false",
+            has_position=False, veto_result=NO_VETO,
+        )
+        assert result["execution_action"] == "WAIT"
+        assert "PORTFOLIO_ALLOWED_INVALID" in _codes(result)
+
+    def test_veto_item_missing_blocked_actions_fails_closed(self):
+        # [P1] blocked_actions 缺失：结构畸形 → fail-closed
+        result = _base(veto_result={"blocked": True, "vetoes": [
+            {"veto_code": "RUMOR_WEAK_SOURCE_ONLY"},
+        ]})
+        assert result["execution_action"] == "WAIT"
+        assert "VETO_ITEM_MALFORMED" in _codes(result)
+
+    def test_veto_item_string_blocked_actions_fails_closed(self):
+        # [P1] blocked_actions 传成字符串：不得逐字符误匹配
+        result = _base(veto_result={"blocked": True, "vetoes": [
+            {"veto_code": "RUMOR_WEAK_SOURCE_ONLY", "blocked_actions": "CONFIRM"},
+        ]})
+        assert result["execution_action"] == "WAIT"
+        assert "VETO_ITEM_MALFORMED" in _codes(result)
+
+
+# ── [SCORE-005 修复轮 2] 七阶段 ↔ Level 对应：attack 不得绕过 LEVEL4 veto ──
+
+
+class TestFixRound2Level4Bypass:
+    def test_level4_veto_demotes_attack_candidate(self):
+        # [P1] LEVEL4_EVIDENCE_INSUFFICIENT 禁 BUY_LEVEL_4/ADD_RISK：
+        # attack 候选必须被降级，不得绕过
+        veto = {"blocked": True, "vetoes": [
+            {"veto_code": "LEVEL4_EVIDENCE_INSUFFICIENT",
+             "blocked_actions": ["BUY_LEVEL_4", "RISK_LEVEL_4"]},
+        ]}
+        result = _base(
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+            veto_result=veto,
+        )
+        assert result["playbook_stage"] != "attack"
+        assert result["playbook_stage"] == "confirm"
+        assert "DEMUX_ATTACK_BLOCKED_BY_VETO" in _codes(result)
+
+    def test_add_risk_veto_also_blocks_attack(self):
+        veto = {"blocked": True, "vetoes": [
+            {"veto_code": "POSITION_OVER_CONCENTRATION",
+             "blocked_actions": ["ENTER", "TRIAL", "CONFIRM", "ATTACK", "ADD_RISK"]},
+        ]}
+        result = _base(veto_result=veto)
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+
+
+# ── [SCORE-005 修复轮 2] 生命周期状态机：持仓后阶段可以真实前进 ─────────────
+
+
+class TestFixRound2LifecycleProgression:
+    def test_held_with_unknown_stage_stays_hold(self):
+        result = _base(has_position=True, confirm_evidence_count=2,
+                       has_confirm_status=True, has_retreat_condition=True)
+        # 无 current_playbook_stage：不得无据升级
+        assert result["playbook_stage"] == "hold"
+        assert result["execution_action"] == "HOLD"
+        assert "ALREADY_POSITION_STAGE_UNKNOWN" in _codes(result)
+
+    def test_trial_progresses_to_confirm_with_two_evidence(self):
+        result = _base(
+            has_position=True,
+            current_playbook_stage="trial",
+            confirm_evidence_count=2,
+        )
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "ENTER"
+        assert "STAGE_PROGRESSION" in _codes(result)
+
+    def test_confirm_progresses_to_attack_with_status_and_retreat(self):
+        result = _base(
+            has_position=True,
+            current_playbook_stage="confirm",
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert result["playbook_stage"] == "attack"
+        assert result["execution_action"] == "ENTER"
+        assert "LADDER_ATTACK" in _codes(result)
+
+    def test_progression_clamped_to_one_step(self):
+        # trial 直接要 attack：只允许前进一步到 confirm
+        result = _base(
+            has_position=True,
+            current_playbook_stage="trial",
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert result["playbook_stage"] == "confirm"
+        assert "SEQUENTIAL_CLAMP" in _codes(result)
+
+    def test_sustained_stage_holds_without_reentry(self):
+        # current==target：维持现状 HOLD，不重复加仓
+        result = _base(
+            has_position=True,
+            current_playbook_stage="confirm",
+            confirm_evidence_count=2,
+        )
+        assert result["playbook_stage"] == "hold"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_SUSTAINED" in _codes(result)
+
+    def test_progression_blocked_by_veto_sustains_hold(self):
+        # 晋升目标被 veto 拦截：维持 hold 并注明阻断来源
+        result = _base(
+            has_position=True,
+            current_playbook_stage="confirm",
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+            veto_result=VETO_MARKET_RISK,  # 只禁 ATTACK
+        )
+        assert result["playbook_stage"] == "hold"
+        assert result["execution_action"] == "HOLD"
+        assert "PROGRESSION_BLOCKED_BY_POSITION_MAJOR_RISK" in _codes(result)
+
+    def test_invalid_current_stage_fails_closed(self):
+        result = _base(has_position=True, current_playbook_stage="yolo")
+        assert result["execution_action"] == "WAIT"
+        assert "CURRENT_PLAYBOOK_STAGE_INVALID" in _codes(result)
+
+
+# ── [SCORE-005 修复轮 2] 进攻条件归位 invalidation_conditions ───────────────
+
+
+class TestFixRound2AttackConditions:
+    def test_attack_retreat_condition_in_invalidation_not_upgrade(self):
+        # [P2] 撤退/反证是风险条件：不得写进 upgrade_conditions
+        result = _base(
+            confirm_evidence_count=2,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert result["playbook_stage"] == "attack"
+        joined_upgrade = "".join(result["upgrade_conditions"])
+        assert "撤退" not in joined_upgrade
+        joined_downgrade = "".join(result["downgrade_conditions"])
+        assert "撤退" in joined_downgrade

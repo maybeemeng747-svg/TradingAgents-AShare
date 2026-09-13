@@ -104,3 +104,37 @@ label 无强动作词、结果键精确相等 + 重复执行幂等。
 ## Review 状态
 
 - 第一轮 review：3×P1 + 2×P2 → 本修复轮 → 待第二轮复审。
+
+## 修复轮 2（第二轮 review：3×P1 + 1×P2，2026-09-13）
+
+1. **[P1] 安全输入 fail-open 封堵**：veto_result=None（SCORE-004 结果
+   缺失）→ observe+WAIT + VETO_RESULT_MISSING；entry_timing_ok /
+   portfolio_allowed 严格布尔（True=就绪，False=不就绪，None=UNKNOWN
+   码，字符串等垃圾=ENTRY_TIMING_INVALID/PORTFOLIO_ALLOWED_INVALID），
+   任何情形都不得进梯子；veto 项的 blocked_actions 缺失/非字符串列表 →
+   VETO_ITEM_MALFORMED fail-closed（字符串会被逐字符误匹配）。
+2. **[P1] 七阶段 ↔ Level 对应**：`_STAGE_ACTIONS` 显式表——observe≈L0/1、
+   trial≈L2（BUY_LEVEL_2）、confirm≈L3（BUY_LEVEL_3）、attack≈L4
+   （ATTACK/ENTER/BUY_LEVEL_4/ADD_RISK/RISK_LEVEL_4）。
+   LEVEL4_EVIDENCE_INSUFFICIENT 禁 BUY_LEVEL_4 时 attack 候选被降级
+   confirm（不再绕过）；ADD_RISK 型 veto 整体阻断进入。
+3. **[P1] 生命周期状态机**：新增 `current_playbook_stage` 输入
+   （经 PLAYBOOK-001 normalize 校验，非法值 fail-closed）。已持仓时：
+   current 未知 → hold（不得无据升级）；梯子目标按
+   observe(0)→trial(1)→confirm(2)→attack(3) 只能前进一步
+   （SEQUENTIAL_CLAMP）；current==target 维持 HOLD（STAGE_SUSTAINED）；
+   晋升目标被 veto 拦截 → hold + PROGRESSION_BLOCKED_BY_<code>。
+   trial→confirm、confirm→attack 的真实阶段前进已可达成。
+4. **[P2] 进攻条件归位**：attack 的撤退/反证条件写入 downgrade
+   （"撤退条件触发则降回确认/持有"），不再冒充 upgrade。
+
+**测试**：套件扩至 **57 passed**（新增 fail-open 封堵 5 项、Level4
+绕过 2 项、生命周期状态机 7 项、条件归位 1 项）；交叉回归（契约 +
+SCORE-004）**218 passed**。
+修复过程：结构分支变量作用域 NameError 与两处断言码位由测试即时暴露
+并修正。
+
+## Review 状态
+
+- 第一轮：3×P1 + 2×P2 → 修复轮 1（3020f61）
+- 第二轮：3×P1 + 1×P2 → 本修复轮 → 待第三轮复审
