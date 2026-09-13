@@ -832,3 +832,27 @@ class TestFixRound5SafetyStatesPreserved:
                        portfolio_allowed=False, confirm_evidence_count=2,
                        has_confirm_status=True, has_retreat_condition=True)
         assert result["playbook_stage"] == "attack"
+
+    def test_trial_stage_survives_timing_and_portfolio_gates(self):
+        # [验收标准 3] 普通门禁保留 trial
+        for gate in ({"entry_timing_ok": False}, {"portfolio_allowed": False}):
+            result = _base(has_position=True, current_playbook_stage="trial",
+                           **gate)
+            assert result["playbook_stage"] == "trial", gate
+            assert result["execution_action"] == "HOLD"
+
+    def test_confirm_stage_survives_timing_and_portfolio_gates(self):
+        # [验收标准 3] 普通门禁保留 confirm（不抹成 hold 断链）
+        for gate in ({"entry_timing_ok": False}, {"portfolio_allowed": False}):
+            result = _base(has_position=True, current_playbook_stage="confirm",
+                           confirm_evidence_count=2, **gate)
+            assert result["playbook_stage"] == "confirm", gate
+            assert result["execution_action"] == "HOLD"
+
+    def test_attack_stage_survives_timing_gate(self):
+        # [验收标准 3] 普通门禁保留 attack
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       entry_timing_ok=False, confirm_evidence_count=2,
+                       has_confirm_status=True, has_retreat_condition=True)
+        assert result["playbook_stage"] == "attack"
+        assert result["execution_action"] == "HOLD"

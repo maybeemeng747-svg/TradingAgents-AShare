@@ -227,3 +227,37 @@ SCORE-004）**247 passed**。
 - 第一轮 3×P1+2×P2 → 修复轮 1；第二轮 3×P1+1×P2 → 修复轮 2；
   第三轮 3×P1+1×P2 → 修复轮 3；第四轮 3×P1+1×P2 → 修复轮 4；
   第五轮 2×P1+1×P2 → 本修复轮 → 待第六轮复审。
+
+## 修复轮 5 验收复核（按 7087d6d 新增验收标准，2026-09-14）
+
+第五轮 review 的 2×P1 + 回归缺口已由 d277cc1 修复；本轮按更新后的
+详细验收标准逐项复核并补齐缺口测试：
+
+- **标准 1（未知≠退化）**：confirm/attack/trial + evidence、confirm、
+  retreat 为 None 的四种组合 → 全部冻结已知阶段 + 对应 *_UNKNOWN 码，
+  无一触发 STAGE_DOWNGRADED（探针输出见下）。
+- **标准 2（安全阶段保留）**：risk/exit + timing 未就绪 → 保留原安全
+  阶段，未自动解除为 hold。
+- **标准 3（普通门禁保留梯子阶段）**：trial/confirm/attack 在 timing
+  与 portfolio 未就绪时全部保留原阶段（新增 4 项回归）。
+- **标准 3（空/未知 blocked_actions）**：`[]` 与 `["NOT_AN_ACTION"]`
+  → VETO_ITEM_MALFORMED → observe+WAIT（fail-closed）。
+- **标准 3（明确退化对照）**：confirm + ev0（全信号明确）→ trial +
+  STAGE_DOWNGRADED；累计多 veto（RUMOR+CASH）原因码完整保留。
+
+### 测试命令与退出码（标准 4）
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_score005_playbook_stage_mapper.py -q` | 89 passed | 0 |
+| `pytest tests/test_playbook001_lifecycle_contract.py tests/test_score004_unified_veto_gate.py -q` | 161 passed | 0 |
+| `git diff --check` | 干净 | 0 |
+
+四类对抗探针输出（标准 1/2/3 全 OK）已运行并核对；测试文件随
+d277cc1 入库（81 个测试函数），本轮新增 4 项门禁保留测试一并待复审
+验证入库。
+
+### 状态
+
+- SCORE-005 维持 **in_progress / awaiting_review**——按卡面要求
+  不自行标记 done、不释放 SCORE-005A，等待第六轮独立复审。

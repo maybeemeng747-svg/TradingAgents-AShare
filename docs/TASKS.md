@@ -6564,7 +6564,7 @@
 ### SCORE-005: 四卡结果到七阶段与动作语义的确定性映射（P1）
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
-- **状态**：ready（修复轮 5；2026-09-14 第五轮 Codex review 未通过，2×P1 + 回归测试缺口待补修；修复后停止并等待独立复审）
+- **状态**：in_progress / awaiting_review（Z Code 2026-09-14 `/tasks run` 领取修复轮 5；五项修复与回归已随 d277cc1 提交，本轮按新增验收标准补齐 trial/confirm/attack 门禁保留测试并完成四类探针复核后停止，等待独立复审）
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true

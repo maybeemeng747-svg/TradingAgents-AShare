@@ -1,5 +1,21 @@
 # 修改日志
 
+## 2026-09-14 | SCORE-005 修复轮 5 按新验收标准复核（Z Code `/tasks run` 链第 1 项）
+
+- **领取**：任务池更新（7087d6d，写入第五轮 2×P1 + 回归缺口的详细
+  验收标准）后 `/tasks run` 领取 SCORE-005（带断言状态翻转 →
+  in_progress/awaiting_review；解析器确认不再可被重复领取）。
+- **复核**：d277cc1 的五项修复对照新增四条验收标准逐项验证——
+  ①未知数据冻结已知阶段（四组合无 STAGE_DOWNGRADED）；②risk/exit
+  安全阶段保留；③空/未知 blocked_actions fail-closed；④明确退化
+  降级 + 累计多 veto 原因完整。探针全 OK。
+- **补齐**：新增普通门禁保留 trial/confirm/attack 的 4 项回归
+  （此前仅覆盖 risk/exit）；套件 86 → **89 passed**；契约与 veto
+  交叉回归 **161 passed**；git diff --check 干净。
+- **状态**：按卡面要求不自行标记 done、不释放 SCORE-005A——
+  停止并等待第六轮独立复审。
+
+
 ## 2026-09-13 | SCORE-005 修复轮 5：复审 2×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] 未知≠退化**：`_progression_for_held` 信号优先级重排——attack
