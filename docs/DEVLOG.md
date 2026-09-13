@@ -1,5 +1,24 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-005 修复轮 4：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 空/未知 blocked_actions fail-open**：veto 动作列表必须非空且
+  全部属于已知动作枚举，否则 VETO_ITEM_MALFORMED → observe+WAIT。
+- **[P1] 证据退化误判稳态**：`_progression_for_held` 拆分 `<` 与 `==`：
+  target < current → STAGE_DOWNGRADED 降级路径（playbook_stage=target、
+  动作 HOLD、附证据原因码）；`==` 才 STAGE_SUSTAINED。confirm/attack
+  的证据退化现在正确降级。
+- **[P1] 普通门禁抹除已持仓阶段**：新增 `_frozen_held_stage`——timing/
+  portfolio 未就绪、证据数非法等 fail-closed 分支保留已持仓的合法
+  current_stage（confirm/attack 不再被改写成 hold 断链），仅动作冻结
+  HOLD；未持仓 observe+WAIT、阶段未知 hold+HOLD。
+- **[P2] 累计 veto 原因完整性**：新增 `_stage_blockers`（全部命中
+  veto code），降级链逐级收集去重写入 reason_codes。
+- **测试**：73 passed（新增 16）；交叉回归 **234 passed**；1 处内部
+  函数引用错误由测试即时暴露修正；独立探针复核审核全部复现场景。
+- SCORE-005 维持 awaiting_fix 待第五轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-13 | SCORE-005 修复轮 3：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] 持仓未知生成 ENTER**：`_lifecycle_ladder` 对 has_position=None

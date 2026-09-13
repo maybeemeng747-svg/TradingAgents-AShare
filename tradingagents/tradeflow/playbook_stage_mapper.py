@@ -91,6 +91,9 @@ _STAGE_ACTIONS: Dict[str, Tuple[str, ...]] = {
     STAGE_EXIT: ("EXIT",),
 }
 
+#: SCORE-004 契约中的已知动作全集（含各 Level 动作）
+_KNOWN_ACTIONS = {a.upper() for actions in _STAGE_ACTIONS.values() for a in actions}
+
 # 梯子顺序（用于生命周期只能前进一步的限制）
 _LADDER_ORDER = {STAGE_OBSERVE: 0, STAGE_TRIAL: 1, STAGE_CONFIRM: 2, STAGE_ATTACK: 3}
 
@@ -152,8 +155,14 @@ def _normalize_vetoes(
             conflicts.append("VETO_ITEM_MALFORMED")
             continue
         actions = item.get("blocked_actions")
-        if not isinstance(actions, list) or any(
-            not isinstance(a, str) for a in actions
+        # [SCORE-005 修复轮 4] 动作列表必须非空且全部属于已知动作枚举：
+        # 空列表/未知动作会让 _stage_blocked_by 永不命中 → fail-open
+        if not isinstance(actions, list) or not actions:
+            conflicts.append("VETO_ITEM_MALFORMED")
+            continue
+        if any(
+            not isinstance(a, str) or a.upper() not in _KNOWN_ACTIONS
+            for a in actions
         ):
             conflicts.append("VETO_ITEM_MALFORMED")
             continue
@@ -330,7 +339,7 @@ def map_playbook_stage(
             reason_codes.append("TIMING_NOT_READY")
             if timing is None:
                 reason_codes.append("ENTRY_TIMING_UNKNOWN")
-            stage, action = _hold_or_observe(has_position)
+            stage, action = _frozen_held_stage(has_position, current_stage)
             if has_position is True:
                 reason_codes.append("HOLD_NO_RISK")
             upgrade.append("入场时机触发价确认后重新评估")
@@ -339,7 +348,7 @@ def map_playbook_stage(
             reason_codes.append("PORTFOLIO_BLOCKED")
             if portfolio is None:
                 reason_codes.append("PORTFOLIO_ALLOWED_UNKNOWN")
-            stage, action = _hold_or_observe(has_position)
+            stage, action = _frozen_held_stage(has_position, current_stage)
             if has_position is True:
                 reason_codes.append("HOLD_NO_RISK")
             downgrade.append("组合适配不允许，等待仓位空间")
@@ -353,8 +362,11 @@ def map_playbook_stage(
         )
         if count_error:
             reason_codes.append(count_error)
+            stage, action = _frozen_held_stage(has_position, current_stage)
+            if has_position is True:
+                reason_codes.append("HOLD_NO_RISK")
             return _build(
-                STAGE_OBSERVE, "WAIT", reason_codes,
+                stage, action, reason_codes,
                 ["提供非负整数证据类数后重新评估"], [], [],
             )
         if has_position is True:
@@ -411,6 +423,17 @@ def _prerequisite_chain(stage: str) -> List[str]:
     return [stage]
 
 
+def _stage_blockers(stage: str, vetoes: List[Dict[str, Any]]) -> List[str]:
+    """返回阻断该阶段动作的全部 veto code（保留具体否决原因）。"""
+    actions = set(_STAGE_ACTIONS.get(stage, ("WAIT",)))
+    blockers: List[str] = []
+    for veto in vetoes:
+        blocked = {a.upper() for a in (veto.get("blocked_actions") or [])}
+        if actions & blocked:
+            blockers.append(str(veto.get("veto_code")))
+    return blockers
+
+
 def _cumulatively_blocked(stage: str, vetoes: List[Dict[str, Any]]) -> Optional[str]:
     """累计前置核对：返回第一个阻断前置链中任一动作的 veto_code。"""
     for prerequisite in _prerequisite_chain(stage):
@@ -444,19 +467,26 @@ def _entry_ladder(
     chain = [STAGE_ATTACK, STAGE_CONFIRM, STAGE_TRIAL]
     start = chain.index(candidate)
     final_stage = None
+    blockers: List[str] = []
     for stage_option in chain[start:]:
-        blocker = _cumulatively_blocked(stage_option, vetoes)
-        if blocker is None:
+        # 每级独立判断"自身+前置链"是否被禁；同时收集解释用 veto code
+        for prerequisite in _prerequisite_chain(stage_option):
+            blockers.extend(_stage_blockers(prerequisite, vetoes))
+        if _cumulatively_blocked(stage_option, vetoes) is None:
             final_stage = stage_option
             break
+        blockers = sorted(set(blockers))
     if final_stage is None:
         reason_codes.append("ENTRY_BLOCKED")
         reason_codes.append("VETO_ACTIVE")
+        reason_codes.extend(blockers)
         return _build(
             STAGE_OBSERVE, "WAIT", reason_codes, [], [], [],
         )
     if final_stage != candidate:
         reason_codes.append(f"DEMUX_{candidate.upper()}_BLOCKED_BY_VETO")
+    if blockers:
+        reason_codes.extend(sorted(set(blockers)))
     reason_codes.append(f"LADDER_{final_stage.upper()}")
     upgrade, downgrade = _ladder_conditions(final_stage, [], [])
     return _build(
@@ -470,16 +500,17 @@ def _progression_for_held(
     vetoes: List[Dict[str, Any]],
     confirmed: bool,
     retreat_ready: bool,
-    evidence_count: int,
+    evidence_count: Optional[int],
 ) -> Dict[str, Any]:
-    """已持仓：阶段升级状态机（[SCORE-005 修复轮 3] 稳态保留原阶段）。
+    """已持仓：阶段升级/降级状态机（[SCORE-005 修复轮 4] 拆分 < 与 ==）。
 
     - current 未知 → hold（不得无据升级/重复建仓），veto 仅备注；
-    - 梯子目标按 observe(0)→trial(1)→confirm(2)→attack(3) 只能前进一步
-      （SEQUENTIAL_CLAMP），且必须通过累计前置 veto 核对；
-    - current==target 维持现状：**playbook_stage 保留 current_stage**，
-      仅 execution_action=HOLD（STAGE_SUSTAINED）——持久化后生命周期
-      不发生断链，后续满足条件仍可升级。
+    - target_rank < current_rank：证据明确退化 → 降级路径
+      （playbook_stage=target，动作 HOLD，STAGE_DOWNGRADED）；
+    - target_rank == current_rank：稳态保留 current_stage，仅动作 HOLD
+      （STAGE_SUSTAINED）；
+    - target_rank > current_rank：只前进一步（SEQUENTIAL_CLAMP），且
+      必须通过累计前置 veto 核对；全部实际命中的 veto code 记入原因。
     """
     reason_codes: List[str] = []
     if current_stage is None:
@@ -506,8 +537,21 @@ def _progression_for_held(
         else STAGE_TRIAL
     )
     target_rank = _LADDER_ORDER[target]
-    if target_rank <= current_rank:
-        # [SCORE-005 修复轮 3] 稳态保留 current_stage，只把动作置 HOLD
+
+    if target_rank < current_rank:
+        # [SCORE-005 修复轮 4] 证据明确退化：进入降级路径，
+        # 不得标记 STAGE_SUSTAINED 把 confirm/attack 冻结在高档位
+        reason_codes.append("STAGE_DOWNGRADED")
+        if evidence_count is None:
+            reason_codes.append("CONFIRM_EVIDENCE_COUNT_UNKNOWN")
+        elif evidence_count < 2:
+            reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
+        upgrade, downgrade = _ladder_conditions(target, [], [])
+        return _build(
+            target, "HOLD", reason_codes, upgrade, downgrade, [],
+        )
+    if target_rank == current_rank:
+        # 稳态保留 current_stage，只把动作置 HOLD
         reason_codes.append("STAGE_SUSTAINED")
         reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
         return _build(
@@ -518,14 +562,19 @@ def _progression_for_held(
     target_stage = [
         s for s, r in _LADDER_ORDER.items() if r == clamped_rank
     ][0]
-    blocker = _cumulatively_blocked(target_stage, vetoes)
-    if blocker is not None:
-        reason_codes.append(f"PROGRESSION_BLOCKED_BY_{blocker}")
+    # [SCORE-005 修复轮 4] 收集全部实际命中的 veto code（含累计前置）
+    blockers: List[str] = []
+    for prerequisite in _prerequisite_chain(target_stage):
+        blockers.extend(_stage_blockers(prerequisite, vetoes))
+    blockers = sorted(set(blockers))
+    if blockers:
+        reason_codes.append(f"PROGRESSION_BLOCKED_BY_{blockers[0]}")
         reason_codes.append("STAGE_SUSTAINED")
         reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
+        reason_codes.extend(blockers)
         return _build(
             current_stage, "HOLD", reason_codes,
-            [f"{blocker} 解除后可继续升级"], [], [],
+            [f"{'、'.join(blockers)} 解除后可继续升级"], [], [],
         )
     reason_codes.append("STAGE_PROGRESSION")
     reason_codes.append(f"LADDER_{target_stage.upper()}")
@@ -541,6 +590,21 @@ def _hold_or_observe(has_position: Optional[bool]) -> Tuple[str, str]:
     if has_position is True:
         return STAGE_HOLD, "HOLD"
     return STAGE_OBSERVE, "WAIT"
+
+
+def _frozen_held_stage(
+    has_position: Optional[bool],
+    current_stage: Optional[str],
+) -> Tuple[str, str]:
+    """[SCORE-005 修复轮 4] 已持仓 fail-closed：保留合法梯子阶段
+    （confirm/attack 等），只把执行动作冻结为 HOLD——普通门禁不得把
+    生命周期改写成 hold 造成断链。未持仓 → observe+WAIT；已持仓但
+    阶段未知/非梯子阶段 → hold+HOLD。"""
+    if has_position is not True:
+        return STAGE_OBSERVE, "WAIT"
+    if current_stage in _LADDER_ORDER:
+        return current_stage, "HOLD"
+    return STAGE_HOLD, "HOLD"
 
 
 def _normalize_evidence_count(

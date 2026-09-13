@@ -169,3 +169,32 @@ SCORE-004）**218 passed**。
 
 - 第一轮 3×P1+2×P2 → 修复轮 1（3020f61）；第二轮 3×P1+1×P2 →
   修复轮 2（add9e5a）；第三轮 3×P1+1×P2 → 本修复轮 → 待第四轮复审。
+
+## 修复轮 4（第四轮 review：3×P1 + 1×P2，2026-09-13）
+
+1. **[P1] 空/未知 blocked_actions fail-open**：veto 校验加严——动作列表
+   必须非空且全部属于已知动作枚举（`_KNOWN_ACTIONS`，含各 Level 动作），
+   空列表/未知动作/混合 → VETO_ITEM_MALFORMED → observe+WAIT。
+2. **[P1] 证据退化误判稳态**：`_progression_for_held` 拆分 `<` 与 `==`——
+   target_rank < current_rank（证据明确退化）进入 STAGE_DOWNGRADED 降级
+   路径（playbook_stage=target，动作 HOLD，附证据原因码）；
+   `==` 才是 STAGE_SUSTAINED。confirm+证据0 → trial、attack+证据0+无
+   确认状态 → trial（审核两条复现均有测试）。
+3. **[P1] 普通门禁抹除已持仓阶段**：新增 `_frozen_held_stage` 助手——
+   timing/portfolio 未就绪、证据数非法等 fail-closed 分支中，已持仓且
+   current 为合法梯子阶段时**保留 current_stage**，仅冻结动作 HOLD；
+   未持仓 observe+WAIT、阶段未知 hold+HOLD。confirm+timing=False →
+   confirm 保留、attack+portfolio=False → attack 保留（均含测试）。
+4. **[P2] 累计 veto 原因完整性**：新增 `_stage_blockers`（全部命中
+   veto code），降级链逐级收集并去重写入 reason_codes——RUMOR 降级
+   trial 时原因含 RUMOR_WEAK_SOURCE_ONLY，多 veto 并存时全部保留。
+
+**测试**：套件 **73 passed**（新增 16 项）；交叉回归（契约 + SCORE-004）
+**234 passed**。修复期间 1 处内部函数引用错误由测试即时暴露修正。
+独立探针复核：审核全部复现场景 + 既有回归场景共 14 项全部符合预期。
+
+## Review 状态
+
+- 第一轮 3×P1+2×P2 → 修复轮 1（3020f61）；第二轮 3×P1+1×P2 → 修复轮
+  2（add9e5a）；第三轮 3×P1+1×P2 → 修复轮 3（50c384b）；第四轮
+  3×P1+1×P2 → 本修复轮 → 待第五轮复审。
