@@ -1,5 +1,19 @@
 # 修改日志
 
+## 2026-09-14 | 任务池更新：SCORE-005 修复轮 5 + 独立 B-003-R1
+
+- 第五轮 Codex review 对 `a6ff9f6` 判定未通过：未知确认证据/状态会被
+  当作明确退化而降低阶段；`risk/exit` 会被普通 timing/portfolio 门禁
+  自动恢复成 `hold`。两项均为 P1 生命周期安全问题。
+- 修复轮 4 声称新增回归测试，但提交实际未包含测试文件；将空/未知 veto
+  动作、明确退化、阶段冻结、累计 veto、未知输入和 risk/exit 保留列为
+  修复轮 5 的强制回归矩阵。
+- `SCORE-005` 详情状态重置为 `ready（修复轮 5）`，修复完成后必须停止等待
+  独立 Codex 复审；`SCORE-005A~005D` 继续 blocked-auto，不提前释放。
+- `B-003-R1` 保持独立 ready，可在不发送真实飞书、仅 fixture/mock/dry-run
+  的边界内执行。PLAYBOOK-002、SCORE-006 和需要授权的数据源任务保持
+  blocked-human，不因本次扩池绕过人工前置条件。
+
 ## 2026-09-13 | SCORE-005 修复轮 4：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] 空/未知 blocked_actions fail-open**：veto 动作列表必须非空且

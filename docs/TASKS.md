@@ -58,14 +58,14 @@
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
-| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（SCORE-004 done 自动释放）** | 35-60 |
+| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（第五轮 Codex review 补修：2×P1 + 回归测试缺口）** | 35-60 |
 | 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **blocked-auto（等待 SCORE-005 review PASS）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
 | 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **ready** | 20-40 |
 
-> 本批次剩余预计 205-315 分钟（约 3.4-5.25 小时），按 P1 主链串行推进，B-003-R1 作为末尾 P2 补修。均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。每项只有在测试通过且独立 Codex review 无 P0/P1/P2 correctness finding 后才标记 done 并释放下一项；UNKNOWN、超时、测试失败或来源不明脏树一律停止。`PLAYBOOK-002` 虽已解除战略暂停，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；本批 SCORE-005A~005D 不实现计划仓位百分比、三笔法数量或观察仓生命周期，避免与 PLAYBOOK-002~005 越界重叠。
+> 本批次剩余预计 205-315 分钟（约 3.4-5.25 小时），按 P1 主链串行推进，B-003-R1 为当前独立可执行的 P2 补修。均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。当前只允许 Z Code 领取 `SCORE-005` 修复轮 5 或独立的 `B-003-R1`；`SCORE-005A~005D` 必须等待各自直接依赖通过独立 Codex review 后逐项释放，不能因用户要求“连续开发”而跳过门禁。UNKNOWN、超时、测试失败或来源不明脏树一律停止。`PLAYBOOK-002` 虽已解除战略暂停，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；本批 SCORE-005A~005D 不实现计划仓位百分比、三笔法数量或观察仓生命周期，避免与 PLAYBOOK-002~005 越界重叠。
 
 > **2026-09-12 调度治理（主控AI全机核查）**：OpenClaw automations（gateway API 权威视图，含 disabled）、用户 crontab、/etc/crontab、用户/系统 LaunchAgents、launchctl、TA scheduler、`~/.openclaw/cron` 存储全部核查——**当前不存在任何存活的 19:00 自动开发 cron**（此前「两个同名 19:00 cron」为过时信息，仅 `jobs.json.bak` 历史备份残留 `0 18 * * *` 自动开发推进与禁用的 `0 19 * * 1-5` 盘后任务）；auto_dev_loop 无进程、无锁。**自动开发保持停摆**：本批次任务不得被任何定时器自动领取，只能由孟手动触发或经其批准恢复调度后领取；任何执行器领取前必须确认工作树干净且同一工作树只有一个执行者。
 
@@ -6564,7 +6564,7 @@
 ### SCORE-005: 四卡结果到七阶段与动作语义的确定性映射（P1）
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
-- **状态**：in_progress（Z Code 2026-09-13 `/tasks run` 领取；SCORE-004 已于 2026-09-13 经三轮 Codex review 收口并自动释放）
+- **状态**：ready（修复轮 5；2026-09-14 第五轮 Codex review 未通过，2×P1 + 回归测试缺口待补修；修复后停止并等待独立复审）
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true
@@ -6581,6 +6581,11 @@
 - **验收方式**：
   - 覆盖用户给出的四类映射，以及持仓/未持仓、分数不变/上升/下降、冲突和证伪组合。
   - 回放 WAIT/ENTER/HOLD/REDUCE/EXIT，旧字段兼容且不会再次全部退化为“观察”。
+  - **修复轮 5 必须完成**：
+    1. 未知数据不得冒充事实退化：`confirm_evidence_count=None`、`has_confirm_status=None`、`has_retreat_condition=None` 只能冻结并保留已知合法阶段，不能触发 `STAGE_DOWNGRADED`；只有明确的结构化下降输入才允许降低阶段。
+    2. 安全阶段不得自动解除：已持仓且 `current_playbook_stage` 为 `risk` 或 `exit` 时，timing/portfolio 未就绪、证据数非法或其他普通 fail-closed 分支必须保留原安全阶段；恢复为 `hold` 必须有明确的风险解除/重新验证事件，本任务没有该事件时不得实现自动恢复。
+    3. 补齐并提交真实回归测试：空/未知 `blocked_actions`、明确证据退化、普通门禁保留 trial/confirm/attack、累计多 veto 原因完整、`None` 不等于证据退化、risk/exit 不得自动恢复。修复轮 4 的提交 `a6ff9f6` 未包含测试文件，不能以既有 73 项测试代替这些新增覆盖。
+    4. 运行 SCORE-005 专项、PLAYBOOK-001 契约、SCORE-004 veto 交叉回归和 `git diff --check`；任务档案记录测试命令、退出码和四类对抗探针输出。测试通过后不得自行标记 done、不得释放 SCORE-005A，等待 Codex 第六轮复审。
 - **代码标注要求**：`# [SCORE-005] four_card_stage_resolver`
 
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
