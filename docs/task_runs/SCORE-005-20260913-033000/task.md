@@ -62,3 +62,45 @@ label 无强动作词、结果键精确相等 + 重复执行幂等。
 ## Review
 
 由用户独立审核。
+
+## 修复轮 1（第一轮独立 review：3×P1 + 2×P2，2026-09-13）
+
+映射器整体重写（`playbook_stage_mapper.py`），五项 finding 修复：
+
+1. **[P1] 研究卡量纲**：签名改为两个独立 0-100 字段
+   `research_evidence_confidence` / `thesis_quality`（对齐真实
+   research_score_snapshot 快照契约），不做隐式平均、不合成单一研究分
+   （ADR-007 四卡分层）。"研究分高"= 两项均已知且 ≥70；任一已知 <50
+   为低；任一缺失 RESEARCH_SCORE_PARTIAL、双双缺失
+   RESEARCH_SCORE_UNKNOWN。越界（如 140）不可读按缺失处理。
+2. **[P1] 动作级 veto 语义**：先算候选梯子阶段，再按各 veto 的
+   `blocked_actions` 沿 attack→confirm→trial→observe 降级链逐级核对——
+   RUMOR 只禁 CONFIRM 不再连带取消 TRIAL；POSITION_MAJOR_RISK 只禁
+   ATTACK 不再退回观察。整体阻断（如 EVIDENCE_COVERAGE_LOW 禁
+   ENTER/TRIAL/CONFIRM/ATTACK）仍正确落到 observe+WAIT。
+   语义澄清：入场型 veto 对已持仓为"备注"（VETO_NOTED），不强行触发
+   REDUCE——退出由分数下降/证伪驱动（已测：分数下降+veto 并存 →
+   risk+REDUCE 双原因码）。
+3. **[P1] 结构归一化 fail-closed**：veto_result 非字典、blocked 非布尔、
+   blocked 与 vetoes 不一致、vetoes 含非 dict/缺 veto_code 项、
+   has_position 非 True/False/None（如字符串 "false"）——统一
+   observe+WAIT，reason 记 VETO_STRUCTURE_CONFLICT（含细分）/
+   POSITION_STATUS_INVALID。审核复现的 `{"blocked":true,"vetoes":[]}`
+   不再进入 trial+ENTER。
+4. **[P2] 原因码准确性**：低分无 veto 只记 RESEARCH_SCORE_LOW，不再
+   误记 VETO_ACTIVE；score_down 与 veto 并存时两类原因码并存（新增
+   专项测试）。
+5. **[P2] 证据数 unknown 区分**：`confirm_evidence_count=None` →
+   CONFIRM_EVIDENCE_COUNT_UNKNOWN（尚未提供）；`=0` →
+   CONFIRM_EVIDENCE_INSUFFICIENT（明确为零）。两者都保守落 trial，
+   但事实状态不再混淆。
+   附带：证伪 + 持仓未知 → WAIT 时如实记
+   EXIT_MAPPED_TO_WAIT_POSITION_UNKNOWN，不伪称"明确未持仓"。
+
+**测试**：测试文件按新契约重写，veto 结构归一化/动作级降级链/
+研究卡量纲/原因码全量覆盖，**42 passed**；交叉回归（playbook001
+契约 + SCORE-004 veto）**203 passed**。
+
+## Review 状态
+
+- 第一轮 review：3×P1 + 2×P2 → 本修复轮 → 待第二轮复审。

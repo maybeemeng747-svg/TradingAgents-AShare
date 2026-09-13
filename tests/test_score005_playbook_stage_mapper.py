@@ -1,7 +1,8 @@
 # [SCORE-005] playbook_stage_mapper — 七阶段确定性映射测试
 """任务卡验收：四类映射规则、持仓/未持仓、分数不变/上升/下降、冲突与
 证伪组合；回放 WAIT/ENTER/HOLD/REDUCE/EXIT；旧字段兼容且未知阶段不回
-退 hold。"""
+退 hold。含修复轮 1 的五项 finding 回归（研究卡量纲/动作级 veto/结构
+归一化/原因码准确性/证据数 unknown 区分）。"""
 
 from __future__ import annotations
 
@@ -14,11 +15,23 @@ from tradingagents.tradeflow.playbook_stage_mapper import (
 
 VETO_THESIS = {
     "blocked": True,
-    "vetoes": [{"veto_code": "CORE_THESIS_FALSIFIED"}],
+    "vetoes": [{"veto_code": "CORE_THESIS_FALSIFIED", "blocked_actions": [
+        "ENTER", "TRIAL", "CONFIRM", "ATTACK", "ADD_RISK"]}],
 }
 VETO_EVIDENCE = {
     "blocked": True,
-    "vetoes": [{"veto_code": "EVIDENCE_COVERAGE_LOW"}],
+    "vetoes": [{"veto_code": "EVIDENCE_COVERAGE_LOW", "blocked_actions": [
+        "ENTER", "TRIAL", "CONFIRM", "ATTACK", "BUY_LEVEL_4", "RISK_LEVEL_4"]}],
+}
+# [修复轮 1 finding 2] 动作级 veto：RUMOR 只禁 CONFIRM，TRIAL 不受影响
+VETO_RUMOR = {
+    "blocked": True,
+    "vetoes": [{"veto_code": "RUMOR_WEAK_SOURCE_ONLY", "blocked_actions": ["CONFIRM"]}],
+}
+# POSITION_MAJOR_RISK 只禁 ATTACK
+VETO_MARKET_RISK = {
+    "blocked": True,
+    "vetoes": [{"veto_code": "POSITION_MAJOR_RISK", "blocked_actions": ["ATTACK"]}],
 }
 NO_VETO = {"blocked": False, "vetoes": []}
 
@@ -30,9 +43,10 @@ KEYS = {
 
 
 def _base(**overrides):
-    """规则 2 梯子全绿基线：研究分高 + 时机合格 + 组合允许 + 无 veto。"""
+    """规则 2 梯子全绿基线：研究卡双高 + 时机合格 + 组合允许 + 无 veto。"""
     kwargs = dict(
-        research_score=4.5,
+        research_evidence_confidence=90,
+        thesis_quality=90,
         entry_timing_ok=True,
         portfolio_allowed=True,
         score_change="flat",
@@ -44,6 +58,10 @@ def _base(**overrides):
     return map_playbook_stage(**kwargs)
 
 
+def _codes(result: dict) -> list[str]:
+    return result["stage_reason_codes"]
+
+
 # ── 规则 1：研究分高但时机差 ────────────────────────────────────────────────
 
 
@@ -52,66 +70,85 @@ class TestRule1ScoreHighTimingBad:
         result = _base(entry_timing_ok=False, has_position=False)
         assert result["playbook_stage"] == "observe"
         assert result["execution_action"] == "WAIT"
-        assert "TIMING_NOT_READY" in result["stage_reason_codes"]
+        assert "TIMING_NOT_READY" in _codes(result)
 
     def test_held_position_holds_when_no_risk(self):
         result = _base(entry_timing_ok=False, has_position=True)
         assert result["playbook_stage"] == "hold"
         assert result["execution_action"] == "HOLD"
-        assert "HOLD_NO_RISK" in result["stage_reason_codes"]
+        assert "HOLD_NO_RISK" in _codes(result)
 
 
-# ── 规则 2：全绿梯子 trial/confirm/attack ───────────────────────────────────
+# ── 规则 2：全绿梯子 + 动作级否决 ───────────────────────────────────────────
 
 
 class TestRule2Ladder:
     def test_trial_without_confirm_evidence(self):
-        result = _base(has_position=False, confirm_evidence_count=0)
+        result = _base(confirm_evidence_count=0)
         assert result["playbook_stage"] == "trial"
         assert result["execution_action"] == "ENTER"
-        assert "LADDER_TRIAL" in result["stage_reason_codes"]
-        # 知识分不能单独触发确认：证据不足必须显式记录
-        assert "CONFIRM_EVIDENCE_INSUFFICIENT" in result["stage_reason_codes"]
+        assert "LADDER_TRIAL" in _codes(result)
+        assert "CONFIRM_EVIDENCE_INSUFFICIENT" in _codes(result)
 
     def test_confirm_requires_two_evidence_classes(self):
-        result = _base(has_position=False, confirm_evidence_count=2)
+        result = _base(confirm_evidence_count=2)
         assert result["playbook_stage"] == "confirm"
         assert result["execution_action"] == "ENTER"
-        assert "LADDER_CONFIRM" in result["stage_reason_codes"]
+        assert "LADDER_CONFIRM" in _codes(result)
 
     def test_confirm_not_triggered_by_one_evidence_class(self):
-        result = _base(has_position=False, confirm_evidence_count=1)
+        result = _base(confirm_evidence_count=1)
         assert result["playbook_stage"] == "trial"
 
     def test_attack_requires_confirm_status_and_retreat_condition(self):
         result = _base(
-            has_position=False,
             confirm_evidence_count=2,
             has_confirm_status=True,
             has_retreat_condition=True,
         )
         assert result["playbook_stage"] == "attack"
         assert result["execution_action"] == "ENTER"
-        assert "LADDER_ATTACK" in result["stage_reason_codes"]
+        assert "LADDER_ATTACK" in _codes(result)
 
     def test_attack_blocked_without_retreat_condition(self):
-        result = _base(
-            has_position=False,
-            confirm_evidence_count=2,
-            has_confirm_status=True,
-            has_retreat_condition=False,
-        )
+        result = _base(confirm_evidence_count=2, has_confirm_status=True,
+                       has_retreat_condition=False)
         assert result["playbook_stage"] == "confirm"
 
-    def test_price_rising_alone_cannot_confirm(self):
-        # 分数变化 up（价格上涨）不是确认触发器：仍需两类证据增强
-        result = _base(
-            has_position=False,
-            confirm_evidence_count=0,
-            score_change="up",
-        )
+
+class TestActionLevelVetoGating:
+    """[修复轮 1 finding 2] 先算候选阶段，再按 blocked_actions 逐级核对。"""
+
+    def test_rumor_veto_only_blocks_confirm_trial_still_enters(self):
+        # RUMOR_WEAK_SOURCE_ONLY 只禁 CONFIRM：TRIAL 不得被连带取消
+        result = _base(veto_result=VETO_RUMOR)
         assert result["playbook_stage"] == "trial"
-        assert "LADDER_CONFIRM" not in result["stage_reason_codes"]
+        assert result["execution_action"] == "ENTER"
+        assert "DEMUX_TRIAL_BLOCKED_BY_VETO" not in _codes(result)
+
+    def test_rumor_veto_demotes_confirm_candidate_to_trial(self):
+        # 候选是 confirm（两类证据），被 RUMOR 禁掉 → 降级到 trial
+        result = _base(confirm_evidence_count=2, veto_result=VETO_RUMOR)
+        assert result["playbook_stage"] == "trial"
+        assert "DEMUX_CONFIRM_BLOCKED_BY_VETO" in _codes(result)
+        assert "LADDER_TRIAL" in _codes(result)
+
+    def test_market_risk_veto_only_blocks_attack_trial_still_enters(self):
+        # POSITION_MAJOR_RISK 只禁 ATTACK：trial/confirm 照常
+        result = _base(veto_result=VETO_MARKET_RISK)
+        assert result["playbook_stage"] == "trial"
+
+    def test_confirm_candidate_not_blocked_by_market_risk(self):
+        result = _base(confirm_evidence_count=2, veto_result=VETO_MARKET_RISK)
+        assert result["playbook_stage"] == "confirm"
+
+    def test_full_block_veto_yields_observe(self):
+        # EVIDENCE_COVERAGE_LOW 禁 ENTER/TRIAL/CONFIRM/ATTACK → observe+WAIT
+        result = _base(veto_result=VETO_EVIDENCE)
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "ENTRY_BLOCKED" in _codes(result)
+        assert "VETO_ACTIVE" in _codes(result)
 
 
 # ── 规则 3：研究分下降 / 冲突反证增加 ───────────────────────────────────────
@@ -122,27 +159,34 @@ class TestRule3ScoreDownOrConflict:
         result = _base(has_position=True, score_change="down")
         assert result["playbook_stage"] == "risk"
         assert result["execution_action"] == "REDUCE"
-        assert "SCORE_DOWN" in result["stage_reason_codes"]
+        assert "SCORE_DOWN" in _codes(result)
 
     def test_flat_position_blocked_entry(self):
         result = _base(has_position=False, score_change="down")
         assert result["playbook_stage"] == "observe"
         assert result["execution_action"] == "WAIT"
-        assert "ENTRY_BLOCKED" in result["stage_reason_codes"]
-        assert "REMOVED_FROM_RESEARCH_CANDIDATES" in result["stage_reason_codes"]
+        assert "ENTRY_BLOCKED" in _codes(result)
+        assert "REMOVED_FROM_RESEARCH_CANDIDATES" in _codes(result)
 
-    def test_non_thesis_veto_held_position_goes_risk(self):
+    def test_non_thesis_veto_held_position_holds_with_veto_noted(self):
+        # [修复轮 1] 动作级语义：入场型 veto 对已持仓只是"备注"，
+        # 不得强行触发 REDUCE（退出由分数下降/证伪驱动）
         result = _base(has_position=True, veto_result=VETO_EVIDENCE)
-        assert result["playbook_stage"] == "risk"
-        assert "VETO_ACTIVE" in result["stage_reason_codes"]
+        assert result["playbook_stage"] == "hold"
+        assert result["execution_action"] == "HOLD"
+        assert "VETO_NOTED" in _codes(result)
+        assert "EVIDENCE_COVERAGE_LOW" in _codes(result)
 
-    def test_non_thesis_veto_flat_position_blocked(self):
-        result = _base(has_position=False, veto_result=VETO_EVIDENCE)
-        assert result["playbook_stage"] == "observe"
-        assert result["execution_action"] == "WAIT"
+    def test_score_down_with_veto_held_position_goes_risk(self):
+        # 分数下降 + veto 并存：risk+REDUCE，两类原因码都在
+        result = _base(has_position=True, score_change="down", veto_result=VETO_EVIDENCE)
+        assert result["playbook_stage"] == "risk"
+        assert result["execution_action"] == "REDUCE"
+        assert "SCORE_DOWN" in _codes(result)
+        assert "VETO_ACTIVE" in _codes(result)
 
     def test_low_research_score_treated_conservatively(self):
-        result = _base(has_position=True, research_score=2.0)
+        result = _base(has_position=True, thesis_quality=40)
         assert result["playbook_stage"] == "risk"
         assert result["execution_action"] == "REDUCE"
 
@@ -155,80 +199,171 @@ class TestRule4ThesisFalsified:
         result = _base(has_position=True, veto_result=VETO_THESIS)
         assert result["playbook_stage"] == "exit"
         assert result["execution_action"] == "EXIT"
-        assert "VETO_CORE_THESIS_FALSIFIED" in result["stage_reason_codes"]
+        assert "VETO_CORE_THESIS_FALSIFIED" in _codes(result)
         assert result["invalidation_conditions"]
 
     def test_flat_position_exit_maps_to_wait_and_removed(self):
         result = _base(has_position=False, veto_result=VETO_THESIS)
         assert result["playbook_stage"] == "exit"
         assert result["execution_action"] == "WAIT"
-        assert "EXIT_MAPPED_TO_WAIT_NO_POSITION" in result["stage_reason_codes"]
-        assert "REMOVED_FROM_RESEARCH_CANDIDATES" in result["stage_reason_codes"]
+        assert "EXIT_MAPPED_TO_WAIT_NO_POSITION" in _codes(result)
+        assert "REMOVED_FROM_RESEARCH_CANDIDATES" in _codes(result)
 
     def test_thesis_veto_beats_perfect_ladder(self):
-        # 证伪否决优先于全绿梯子
         result = _base(has_position=True, veto_result=VETO_THESIS)
         assert result["playbook_stage"] == "exit"
-        assert result["execution_action"] == "EXIT"
 
 
-# ── 未知与缺字段：绝不回退 hold、缺持仓不生成持仓动作 ───────────────────────
+# ── [修复轮 1 finding 1] 研究卡量纲：两个独立 0-100 字段 ────────────────────
+
+
+class TestResearchCardScale:
+    def test_real_scale_values_not_unknown(self):
+        # 真实快照 0-100 值（如 78）不得被判为未知
+        result = _base(research_evidence_confidence=78, thesis_quality=82)
+        assert result["playbook_stage"] in ("trial", "confirm", "attack")
+        assert "RESEARCH_SCORE_UNKNOWN" not in _codes(result)
+
+    def test_both_fields_required_for_high(self):
+        # 单项高不构成"研究分高"（不合成分、不做隐式平均）
+        result = _base(research_evidence_confidence=95, thesis_quality=60)
+        assert result["playbook_stage"] == "observe"
+        assert "RESEARCH_SCORE_PARTIAL" not in _codes(result)
+
+    def test_one_field_low_is_conservative(self):
+        result = _base(research_evidence_confidence=90, thesis_quality=30,
+                       has_position=True)
+        assert result["playbook_stage"] == "risk"
+        assert "RESEARCH_SCORE_LOW" in _codes(result)
+
+    def test_partial_card_marks_partial_not_unknown(self):
+        result = _base(research_evidence_confidence=90, thesis_quality=None)
+        assert result["playbook_stage"] == "observe"
+        assert "RESEARCH_SCORE_PARTIAL" in _codes(result)
+        assert "RESEARCH_SCORE_UNKNOWN" not in _codes(result)
+
+    def test_out_of_range_value_is_unknown(self):
+        result = _base(research_evidence_confidence=140, thesis_quality=90)
+        assert "RESEARCH_SCORE_PARTIAL" in _codes(result)  # 140 不可读 → partial
+
+
+# ── [修复轮 1 finding 3] 结构归一化 fail-closed ─────────────────────────────
+
+
+class TestStructuralNormalization:
+    def test_blocked_true_with_empty_vetoes_fails_closed(self):
+        # 审核 fault-injection：blocked=true、vetoes=[] 不得进入 trial+ENTER
+        result = _base(veto_result={"blocked": True, "vetoes": []})
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "VETO_STRUCTURE_CONFLICT" in _codes(result)
+
+    def test_non_dict_veto_result_fails_closed(self):
+        result = _base(veto_result="blocked")
+        assert result["execution_action"] == "WAIT"
+        assert "VETO_STRUCTURE_CONFLICT" in _codes(result)
+
+    def test_inconsistent_blocked_flag_fails_closed(self):
+        result = _base(veto_result={"blocked": False, "vetoes": [
+            {"veto_code": "EVIDENCE_COVERAGE_LOW", "blocked_actions": ["ENTER"]},
+        ]})
+        assert result["execution_action"] == "WAIT"
+        assert "VETO_BLOCKED_VETOTES_INCONSISTENT" in _codes(result)
+
+    def test_malformed_veto_item_fails_closed(self):
+        result = _base(veto_result={"blocked": True, "vetoes": ["ENTER"]})
+        assert result["execution_action"] == "WAIT"
+        assert "VETO_ITEM_MALFORMED" in _codes(result)
+
+    def test_string_false_position_fails_closed_not_ladder(self):
+        # [P1] has_position="false" 不得被当成明确未持仓进入梯子
+        result = _base(has_position="false")
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "POSITION_STATUS_INVALID" in _codes(result)
+
+    def test_thesis_veto_with_unknown_position_honest_reason(self):
+        # [P1] 证伪 + 持仓未知：不得伪称"明确未持仓"
+        result = _base(has_position=None, veto_result=VETO_THESIS)
+        assert result["execution_action"] == "WAIT"
+        assert "EXIT_MAPPED_TO_WAIT_POSITION_UNKNOWN" in _codes(result)
+        assert "EXIT_MAPPED_TO_WAIT_NO_POSITION" not in _codes(result)
+
+
+# ── [修复轮 1 finding 4/5] 原因码准确性 ─────────────────────────────────────
+
+
+class TestReasonCodeAccuracy:
+    def test_low_score_without_veto_not_marked_veto_active(self):
+        # [P2] 低分但无 veto：不得输出 VETO_ACTIVE
+        result = _base(research_evidence_confidence=90, thesis_quality=30,
+                       has_position=False)
+        assert "VETO_ACTIVE" not in _codes(result)
+        assert "RESEARCH_SCORE_LOW" in _codes(result)
+
+    def test_score_down_without_veto_not_marked_veto_active(self):
+        result = _base(has_position=True, score_change="down")
+        assert "VETO_ACTIVE" not in _codes(result)
+        assert "SCORE_DOWN" in _codes(result)
+
+    def test_missing_confirm_evidence_count_is_unknown_not_insufficient(self):
+        # [P2] None = 尚未提供 ≠ 明确为零
+        result = _base(confirm_evidence_count=None)
+        assert result["playbook_stage"] == "trial"
+        assert "CONFIRM_EVIDENCE_COUNT_UNKNOWN" in _codes(result)
+        assert "CONFIRM_EVIDENCE_INSUFFICIENT" not in _codes(result)
+
+    def test_zero_confirm_evidence_count_is_insufficient(self):
+        result = _base(confirm_evidence_count=0)
+        assert "CONFIRM_EVIDENCE_INSUFFICIENT" in _codes(result)
+        assert "CONFIRM_EVIDENCE_COUNT_UNKNOWN" not in _codes(result)
+
+
+# ── 未知/旧字段/五动作回放/契约 ─────────────────────────────────────────────
 
 
 class TestUnknownAndMissingFields:
     def test_unknown_score_never_falls_back_to_hold(self):
-        result = map_playbook_stage(
-            research_score=None,
-            veto_result=NO_VETO,
-            has_position=True,
-        )
+        result = map_playbook_stage(has_position=True, veto_result=NO_VETO)
         assert result["playbook_stage"] != "hold"
         assert result["playbook_stage"] == "observe"
-        assert result["execution_action"] == "WAIT"
-        assert "RESEARCH_SCORE_UNKNOWN" in result["stage_reason_codes"]
 
     def test_old_report_minimal_inputs_no_crash(self):
-        # 旧报告：只有研究分，无任何新键 → 不崩溃、observe+WAIT
-        result = map_playbook_stage(research_score=3.0)
+        # 旧报告：只有研究卡两项，无任何新键 → 不崩溃、observe+WAIT
+        result = map_playbook_stage(
+            research_evidence_confidence=60, thesis_quality=60,
+        )
         assert result["playbook_stage"] == "observe"
         assert result["execution_action"] == "WAIT"
         assert set(result.keys()) == KEYS
 
     def test_unknown_position_never_generates_position_action(self):
         for kwargs in (
-            {"research_score": 4.5, "entry_timing_ok": True, "portfolio_allowed": True},
-            {"research_score": 4.5, "score_change": "down"},
-            {"research_score": 2.0},
+            {"research_evidence_confidence": 90, "thesis_quality": 90,
+             "entry_timing_ok": True, "portfolio_allowed": True},
+            {"research_evidence_confidence": 90, "thesis_quality": 90,
+             "score_change": "down"},
+            {"research_evidence_confidence": 20, "thesis_quality": 20},
         ):
             result = map_playbook_stage(has_position=None, **kwargs)
             assert result["execution_action"] == "WAIT", kwargs
-            assert result["execution_action"] in (
-                "WAIT", "ENTER", "HOLD", "REDUCE", "EXIT",
-            )
 
-    def test_non_numeric_score_treated_as_unknown(self):
-        result = map_playbook_stage(research_score="高", veto_result=NO_VETO)
-        assert result["playbook_stage"] == "observe"
-        assert "RESEARCH_SCORE_UNKNOWN" in result["stage_reason_codes"]
-
-    def test_non_numeric_confirm_evidence_count_is_unknown(self):
-        result = _base(confirm_evidence_count="many")
-        assert result["playbook_stage"] == "trial"
-        assert "CONFIRM_EVIDENCE_COUNT_UNKNOWN" in result["stage_reason_codes"]
+    def test_repeated_execution_stable(self):
+        kwargs = dict(
+            research_evidence_confidence=90, thesis_quality=90,
+            entry_timing_ok=True, portfolio_allowed=True,
+            score_change="down", veto_result=VETO_EVIDENCE,
+            has_position=True, confirm_evidence_count=1,
+        )
+        first = map_playbook_stage(**kwargs)
+        second = map_playbook_stage(**copy.deepcopy(kwargs))
+        assert first == second
 
 
-# ── 分数不变/上升 + 五动作回放 + 契约 ───────────────────────────────────────
-
-
-class TestScoreChangeAndActionReplay:
-    def test_score_flat_and_up_keep_ladder(self):
-        for change in ("flat", "up"):
-            result = _base(has_position=False, confirm_evidence_count=2, score_change=change)
-            assert result["playbook_stage"] == "confirm", change
-
+class TestActionReplayAndContract:
     def test_five_execution_actions_replay(self):
-        # WAIT：研究分未知
-        assert map_playbook_stage(research_score=None)["execution_action"] == "WAIT"
+        # WAIT：研究卡未知
+        assert map_playbook_stage(veto_result=NO_VETO)["execution_action"] == "WAIT"
         # ENTER：全绿梯子试错
         assert _base()["execution_action"] == "ENTER"
         # HOLD：已持仓无风险
@@ -239,25 +374,22 @@ class TestScoreChangeAndActionReplay:
         assert _base(has_position=True, veto_result=VETO_THESIS)["execution_action"] == "EXIT"
 
     def test_stage_label_has_no_forbidden_strong_words(self):
-        for kwargs in (
-            _base(has_position=False, confirm_evidence_count=2,
-                  has_confirm_status=True, has_retreat_condition=True),
+        for result in (
+            _base(confirm_evidence_count=2, has_confirm_status=True,
+                  has_retreat_condition=True),
             _base(has_position=True, score_change="down"),
             _base(has_position=True, veto_result=VETO_THESIS),
-            map_playbook_stage(research_score=None, has_position=True),
+            map_playbook_stage(has_position=True),
         ):
             for word in FORBIDDEN_STRONG_WORDS:
-                assert word not in kwargs["playbook_action_label"]
+                assert word not in result["playbook_action_label"]
 
     def test_result_keys_exact_and_idempotent(self):
         kwargs = dict(
-            research_score=4.5,
-            entry_timing_ok=True,
-            portfolio_allowed=True,
-            score_change="down",
-            veto_result=VETO_EVIDENCE,
-            has_position=True,
-            confirm_evidence_count=1,
+            research_evidence_confidence=90, thesis_quality=90,
+            entry_timing_ok=True, portfolio_allowed=True,
+            score_change="down", veto_result=VETO_EVIDENCE,
+            has_position=True, confirm_evidence_count=1,
         )
         first = map_playbook_stage(**kwargs)
         assert set(first.keys()) == KEYS

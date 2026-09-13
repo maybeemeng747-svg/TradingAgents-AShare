@@ -1,5 +1,28 @@
 # 修改日志
 
+## 2026-09-13 | SCORE-005 修复轮 1：review 3×P1 + 2×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 研究卡量纲**：映射器签名改为两个独立 0-100 字段（对齐真实
+  research_score_snapshot），不做隐式平均（ADR-007 分层）；双项 ≥70
+  为高、任一 <50 为低、缺失 PARTIAL/UNKNOWN，均不回退 hold。
+- **[P1] 动作级 veto**：候选梯子阶段先定，再按各 veto 的
+  blocked_actions 沿 attack→confirm→trial→observe 降级链核对——
+  RUMOR 只禁 CONFIRM 不再连带取消 TRIAL；MARKET_RISK 只禁 ATTACK。
+  整体阻断 veto 仍落 observe+WAIT。入场型 veto 对已持仓为 VETO_NOTED
+  不强行 REDUCE；分数下降与 veto 并存 → risk+REDUCE 双原因码。
+- **[P1] 结构归一化 fail-closed**：veto_result 非字典/blocked 非布尔/
+  blocked-vetoes 不一致/项畸形/has_position 非 bool 三态（如 "false"）
+  ——统一 observe+WAIT 并记 VETO_STRUCTURE_CONFLICT 细分/
+  POSITION_STATUS_INVALID；`{"blocked":true,"vetoes":[]}` 不再进梯子。
+- **[P2] 原因码**：低分无 veto 不再误记 VETO_ACTIVE；
+  confirm_evidence_count=None 区分为 COUNT_UNKNOWN（≠明确为零）。
+- **[P2 顺带]** 证伪+持仓未知 → WAIT 时如实记 POSITION_UNKNOWN，
+  不伪称明确未持仓。
+- **测试**：套件按新契约重写，**42 passed**；交叉回归 **203 passed**。
+  运行档案追加修复轮 1；SCORE-005 维持 in_progress/awaiting_fix，
+  待第二轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-13 | SCORE-005 七阶段确定性映射（Z Code `/tasks run` 链第 1 项）
 
 - **领取**：任务池扩充（7afd776）后 `/tasks run` 领取 SCORE-005
