@@ -1,6 +1,6 @@
 # 任务池
 
-> 最后更新：2026-09-13
+> 最后更新：2026-09-15
 
 ---
 
@@ -58,14 +58,14 @@
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
-| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（第五轮 Codex review 补修：2×P1 + 回归测试缺口）** | 35-60 |
+| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（第八轮 Codex review 补修：2×P1 + 1×P2）** | 40-60 |
 | 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **blocked-auto（等待 SCORE-005 review PASS）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
-| 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **ready** | 20-40 |
+| 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **done（Codex 独立 review PASS，commit 4df042f，215 passed）** | 20-40 |
 
-> 本批次剩余预计 205-315 分钟（约 3.4-5.25 小时），按 P1 主链串行推进，B-003-R1 为当前独立可执行的 P2 补修。均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。当前只允许 Z Code 领取 `SCORE-005` 修复轮 5 或独立的 `B-003-R1`；`SCORE-005A~005D` 必须等待各自直接依赖通过独立 Codex review 后逐项释放，不能因用户要求“连续开发”而跳过门禁。UNKNOWN、超时、测试失败或来源不明脏树一律停止。`PLAYBOOK-002` 虽已解除战略暂停，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；本批 SCORE-005A~005D 不实现计划仓位百分比、三笔法数量或观察仓生命周期，避免与 PLAYBOOK-002~005 越界重叠。
+> **2026-09-15 续航更新**：B-003-R1 已独立复审收口。剩余 SCORE-005 修复轮 7 与 SCORE-005A~005D 的实现工时约 190-275 分钟；计入每个依赖节点的独立 Codex review、修复缓冲和状态收口，预计约 245-360 分钟（约 4.1-6 小时）。均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。当前只允许 Z Code 领取 `SCORE-005` 修复轮 7；`SCORE-005A~005D` 必须等待各自直接依赖通过独立 Codex review 后逐项释放，不能因用户要求“连续开发”而跳过门禁。UNKNOWN、超时、测试失败或来源不明脏树一律停止。`PLAYBOOK-002` 虽已解除战略暂停，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；本批 SCORE-005A~005D 不实现计划仓位百分比、三笔法数量或观察仓生命周期，避免与 PLAYBOOK-002~005 越界重叠。
 
 > **2026-09-12 调度治理（主控AI全机核查）**：OpenClaw automations（gateway API 权威视图，含 disabled）、用户 crontab、/etc/crontab、用户/系统 LaunchAgents、launchctl、TA scheduler、`~/.openclaw/cron` 存储全部核查——**当前不存在任何存活的 19:00 自动开发 cron**（此前「两个同名 19:00 cron」为过时信息，仅 `jobs.json.bak` 历史备份残留 `0 18 * * *` 自动开发推进与禁用的 `0 19 * * 1-5` 盘后任务）；auto_dev_loop 无进程、无锁。**自动开发保持停摆**：本批次任务不得被任何定时器自动领取，只能由孟手动触发或经其批准恢复调度后领取；任何执行器领取前必须确认工作树干净且同一工作树只有一个执行者。
 
@@ -485,7 +485,7 @@
 ### B-003-R1: 飞书文档链接与根节点写入补修（P2）
 - **描述**：生成正确 tenant-aware 文档链接；根节点写入不得依赖一次不必要的 read 成功。
 - **优先级**：P2
-- **状态**：ready（2026-09-13 用户明确要求释放所有当前可执行任务；仅 fixture/mock 与 dry-run，不发送真实飞书）
+- **状态**：done — Codex 独立 review PASS（2026-09-15）；隔离工作树复跑飞书专项、API smoke 与运行层契约共 215 passed；commit `4df042f`
 - **depends_on**：B-002-R2
 - **auto_release**：false
 
@@ -6564,7 +6564,7 @@
 ### SCORE-005: 四卡结果到七阶段与动作语义的确定性映射（P1）
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
-- **状态**：in_progress / awaiting_review（Z Code 2026-09-14 `/tasks run` 领取修复轮 5；五项修复与回归已随 d277cc1 提交，本轮按新增验收标准补齐 trial/confirm/attack 门禁保留测试并完成四类探针复核后停止，等待独立复审）
+- **状态**：ready（2026-09-15 第八轮 Codex review 发现 2×P1 + 1×P2；修复轮 7 提交 `112e9f5` 保留，按下列验收标准补修后重新 review）
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true
@@ -6586,6 +6586,17 @@
     2. 安全阶段不得自动解除：已持仓且 `current_playbook_stage` 为 `risk` 或 `exit` 时，timing/portfolio 未就绪、证据数非法或其他普通 fail-closed 分支必须保留原安全阶段；恢复为 `hold` 必须有明确的风险解除/重新验证事件，本任务没有该事件时不得实现自动恢复。
     3. 补齐并提交真实回归测试：空/未知 `blocked_actions`、明确证据退化、普通门禁保留 trial/confirm/attack、累计多 veto 原因完整、`None` 不等于证据退化、risk/exit 不得自动恢复。修复轮 4 的提交 `a6ff9f6` 未包含测试文件，不能以既有 73 项测试代替这些新增覆盖。
     4. 运行 SCORE-005 专项、PLAYBOOK-001 契约、SCORE-004 veto 交叉回归和 `git diff --check`；任务档案记录测试命令、退出码和四类对抗探针输出。测试通过后不得自行标记 done、不得释放 SCORE-005A，等待 Codex 第六轮复审。
+  - **修复轮 7 必须完成（2026-09-15 Codex 独立 review）**：
+    1. `risk/exit` 保留必须是全局安全不变量：结构非法、veto 缺失或畸形、研究分缺失、timing/portfolio 非法、证据数非法或未知等所有早退分支，都不得把已知 `risk/exit` 清成 `observe/hold`；`exit` 不得因 `score_down` 或低分自动恢复为 `risk`。恢复安全阶段必须有独立、显式且可审计的恢复事件，本任务没有该事件时保持原阶段并冻结动作。
+    2. `has_confirm_status` 与 `has_retreat_condition` 只接受 `True/False/None`。字符串、数字、列表等畸形值必须分别产出 `CONFIRM_STATUS_INVALID` / `RETREAT_CONDITION_INVALID` 并 fail-closed：已持仓保留合法当前阶段且 `HOLD`，明确未持仓 `observe+WAIT`，持仓未知不得生成持仓动作。
+    3. 明确事实退化优先于无关未知：`has_confirm_status is False` 或 `has_retreat_condition is False` 时，不能被 `confirm_evidence_count=None` 掩盖。对 `attack` 应按缺失的明确前置降回 `confirm`；证据数未知仍阻断进一步降到 `trial`，除非存在明确的证据下降输入。
+    4. 新增矩阵回归：`risk/exit × healthy/timing-invalid/portfolio-invalid/veto-missing/veto-malformed/research-missing/score-down/score-low/evidence-invalid/evidence-unknown`；confirm/retreat 畸形类型；`attack + explicit false + evidence unknown`。断言阶段、动作和原因码，不只断言文本警告。
+    5. 运行 SCORE-005 专项、PLAYBOOK-001 契约、SCORE-004 veto 交叉回归和 `git diff --check`。修复后保持 `in_progress/awaiting_review`，不得自行标 done 或释放 SCORE-005A。
+  - **修复轮 8 必须完成（2026-09-15 Codex 独立复审）**：
+    1. confirm/retreat 严格三态校验必须前移到全局输入归一化，不能只放在 `_progression_for_held`。明确未持仓、timing/portfolio 提前返回、研究分缺失和 `risk/exit` 非梯子分支都必须识别畸形值；例如 `has_position=False, has_confirm_status="false", evidence_count=2` 必须 fail-closed 为 `observe+WAIT` 并给出 INVALID 原因，不能进入 `confirm+ENTER`。
+    2. 安全阶段包装器改写 `playbook_stage/action_label/execution_action` 时必须同步保持原因和条件语义一致。`current=exit + score_down/score_low` 不能输出 `exit+HOLD`，同时还保留 `RISK_STAGE_REDUCE` 和“进入风控减仓”的条件；应从源分支直接保留安全阶段，或由包装器清除/重建与最终动作冲突的派生字段。
+    3. 明确撤退条件失效导致 `attack→confirm` 时必须输出独立、稳定的原因码（建议 `RETREAT_CONDITION_LOST`）；INVALID 命名应与既有 `RETREAT_CONDITION_UNKNOWN` 及任务契约统一，不能仅改变阶段而没有可审计原因。
+    4. 新增跨入口对抗矩阵：持仓三态 × confirm/retreat 的 True/False/None/字符串/数字；结构提前返回与安全包装器；`exit + score_down/score_low/veto` 的最终字段一致性；confirm loss 与 retreat loss 分别断言原因码。继续执行 3 套 263 项交叉回归及 `git diff --check`，通过后停止等待第九轮 review。
 - **代码标注要求**：`# [SCORE-005] four_card_stage_resolver`
 
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）

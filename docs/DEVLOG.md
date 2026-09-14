@@ -1,5 +1,98 @@
 # 修改日志
 
+## 2026-09-15 | SCORE-005 第八轮独立复审未通过
+
+- 在隔离工作树复跑 SCORE-005、PLAYBOOK-001、SCORE-004 三套测试，结果
+  **263 passed**；但对抗探针仍复现 2×P1 + 1×P2，测试绿不代表放行。
+- P1：confirm/retreat 严格三态校验只在已持仓生命周期深层执行，明确
+  未持仓或提前返回会绕过；`has_confirm_status="false"` 可进入
+  `confirm+ENTER`。
+- P1：全局安全包装器只改阶段/动作，不同步重建原因与条件；`exit` 被保留
+  时仍可能携带 `RISK_STAGE_REDUCE` 和“进入风控减仓”的冲突语义。
+- P2：retreat 明确失效导致降级时缺独立原因码，INVALID 命名也与既有
+  `RETREAT_CONDITION_UNKNOWN` 契约不一致。
+- SCORE-005 保持 ready 供修复轮 8 领取；SCORE-005A~D 继续锁定。
+
+## 2026-09-14 | SCORE-005 修复轮 7：复审 3×P1（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 安全阶段保护升为全局不变量**：`map_playbook_stage` 改为
+  包装器，出口统一施加 `_apply_safety_stage_invariant`——已持仓且
+  current ∈ {risk, exit} 时，结构非法/veto 缺失/研究分未知/分数下降
+  等所有分支不得改写阶段为 hold/observe/trial（exit 不降回 risk）；
+  CORE_THESIS 证伪 → exit 属安全升级允许。
+- **[P1] confirm/retreat 严格三态**：脏值（字符串 "false" 等）→
+  CONFIRM/RETREAT_STATUS_INVALID 冻结当前阶段，不得当作 False 改变
+  生命周期。
+- **[P1] 明确失效优先于未知**：confirmed 明确 False / retreat 明确
+  False 分支移到 evidence_unknown 冻结之前——attack + confirm=False
+  + ev=None → confirm 降级（不再维持 attack）；对照全未知仍冻结。
+- **测试**：新增 12 项，套件 **102 passed**；交叉回归 **263 passed**；
+  diff-check 干净。
+- SCORE-005 维持 awaiting_fix 待第八轮复审；SCORE-005A 不释放；
+  B-003-R1 未提交改动未触碰。
+
+
+## 2026-09-15 | 释放约 5 小时 SCORE 主链任务
+
+- B-003-R1 已经独立复审并以 `4df042f` 收口，工作区阻塞解除。
+- 将 SCORE-005 第七轮 3×P1 finding 写入任务卡并重新标记 `ready`：
+  安全阶段全局保留、confirm/retreat 严格布尔归一化、明确退化优先于
+  无关未知，并要求矩阵级失败路径回归。
+- SCORE-005A~005D 继续按直接依赖的独立 Codex review 逐项自动释放；
+  实现、review、修复缓冲和状态收口合计预计 245-360 分钟。未把下游
+  提前改为 ready，避免连续开发绕过 correctness 门禁。
+
+## 2026-09-15 | B-003-R1 独立复审收口
+
+- 对 2026-09-14 因 Codex exit 127 留下的未提交候选做独立 review；未发现
+  P0/P1/P2 correctness finding。
+- 在基线 `163ab9c` 的隔离工作树应用代码与测试 diff，执行飞书专项、API
+  smoke 和运行层契约测试，共 **215 passed**；`git diff --check` 通过。
+- 确认测试全程使用 mock/fixture，不读取真实飞书凭据、不发送文档、不写
+  生产数据库；任务状态由 `NEEDS_HUMAN` 收口为 `done`。
+
+## 2026-09-14 | SCORE-005 修复轮 6：复审 3×P1（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 完整数据路径清除安全阶段**：非梯子分支（hold/risk/exit）
+  原样保留——risk/exit 不再被改写为 hold，恢复梯子需明确风险解除
+  事件。
+- **[P1] 未知判断按目标阶段分层**：evidence 未知冻结所有梯子目标；
+  confirm/retreat 未知只影响 attack 候选——current ≥ confirm 冻结
+  当前阶段，trial → confirm 不再被 retreat=None 阻断。
+- **[P1] 明确退化优先**：evidence_declined 分支移到 unknown 判定前
+  ——ev0 + 其他字段未知 → 正确降级 trial（不再被未知抵消）。
+- **测试**：90 passed；交叉回归 **251 passed**。
+- 本轮提交仅含映射器、测试与运行档案；DEVLOG/TASKS 的 B-003-R1
+  待提交变更保留给用户处置（未混入本轮提交）。
+
+
+## 2026-09-14 | B-003-R1 飞书文档链接与根节点写入补修
+
+- **任务**：`docs/TASKS.md` B-003-R1（P2，claimed B-003-R1-20260914-190004，
+  HEAD 基线 b527a5a）。
+- **[修复 1] tenant-aware 文档链接**：`_create_document` 原先硬编码
+  `https://feishu.cn/docx/{id}`，缺租户域名。经官方 SDK（lark-oapi 1.7.3）
+  核实创建文档响应只有 `document`（无 url 字段），租户域名的权威来源是
+  `GET /open-apis/tenant/v2/tenant/query` 的 `tenant.domain`。新增
+  `_build_document_url`：优先 `FEISHU_DOC_DOMAIN` 环境变量（容错去
+  scheme/路径），否则查 tenant query API（结果缓存 24h，仅缓存成功值），
+  两者都不可用回退 legacy `feishu.cn`。域名查找失败只告警不抛错——
+  文档已创建，URL 域名属于装饰性信息，fail-open 不影响导出成功语义。
+- **[修复 2] 根节点写入去掉不必要 read**：原先先 `GET /documents/{id}/blocks`
+  取 page block id，读取失败会让已创建成功的文档导出整体失败。按飞书
+  DocX 契约 `block_id == document_id` 即页面根块，改为直接以
+  `document_id` 作为父块写入 children；删除不再使用的
+  `_get_document_blocks`。API 响应契约（success/document_url/
+  document_token/title）不变，`api/main.py` 无改动。
+- **测试**：`tests/test_b003_feishu_export.py` 47 → **58 passed**（新增
+  TestBuildDocumentUrl 8 项：env 优先/归一化/tenant query/网络失败/
+  API 错误/空域名/缓存；TestRootNodeWrite 3 项：父块==document_id、
+  全程零 GET 请求、无 read 依赖仍成功）；任务指定回归
+  `pytest tests/test_api_smoke.py tests/test_runtime_tier_contract.py`
+  **157 passed**。全程 mock/fixture，无 live 飞书调用、无生产 DB 写入。
+- **状态**：2026-09-15 Codex 独立 review PASS；隔离工作树 215 tests
+  passed，进入收口提交。
+
 ## 2026-09-14 | SCORE-005 修复轮 5 按新验收标准复核（Z Code `/tasks run` 链第 1 项）
 
 - **领取**：任务池更新（7087d6d，写入第五轮 2×P1 + 回归缺口的详细
@@ -16891,3 +16984,12 @@ tests/test_v007_tradeflow_trial_e2e.py:   50 passed
   生产数据库、知识库/海瑞仓库，不调用 live LLM、付费数据或真实飞书。
   `PLAYBOOK-002` 与 `SCORE-006` 继续分别等待真实交易日回放和正式研究快照，
   fixture 验收不得冒充生产验收。
+
+## 2026-09-14 | AUTO-002 Auto Dev Loop
+
+- **Task**: B-003-R1 - 飞书文档链接与根节点写入补修（P2）
+- **Priority**: P2
+- **Rounds**: 1 (max)
+- **Status**: FAIL NEEDS_HUMAN
+- **Reason**: Codex unavailable (token/auth), review is mandatory
+- **Run archive**: docs/task_runs/B-003-R1-20260914-190004/
