@@ -374,3 +374,45 @@ d277cc1 入库（81 个测试函数），本轮新增 4 项门禁保留测试一
 - 七轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
   163ab9c → 112e9f5 → c410b2c → 本轮 → 待第十轮复审。
 - B-003-R1 未提交改动（非本执行器产生）仍未触碰。
+
+## 修复轮 9（第九轮 review 详细验收标准执行，2026-09-15）
+
+按 5a9835e 写入的四条验收标准执行（`d277cc1` 已实现标准 1-3 主体，
+本轮补齐标准 4 的穷举回归）：
+
+1. **标准 1（未知≠退化）** ✅：confirm/retreat 畸形值不再在解析
+   CORE_THESIS_FALSIFIED 前早退——risk + CORE_THESIS + confirm="false"
+   → exit+EXIT（双原因码，含 INVALID 审计事实）；已知阶段全部冻结
+   不触发 STAGE_DOWNGRADED。
+2. **标准 2（安全阶段统一规范化）** ✅：移除 `stage == preserved &&
+   action == HOLD` 早退——安全不变量总是重建原因码/条件；
+   exit + timing=False → 升级条件清空（不再残留"入场时机触发价
+   确认后重新评估"）、原因码含 SAFETY_STAGE_PRESERVED +
+   CURRENT_STAGE_EXIT；exit + score_down → exit+HOLD 不再残留
+   RISK_STAGE_REDUCE/"进入风控减仓"（条件一致性矩阵测试覆盖）。
+3. **标准 3（veto code 结构化保留）** ✅：包装器从 veto_result 提取
+   全部命中 veto_code 合并进最终原因码（弃用 VETO_ 前缀猜测与固定
+   白名单）；EVIDENCE_COVERAGE_LOW / CASH_INSUFFICIENT /
+   POSITION_MAJOR_RISK 等全部可审计，不只 VETO_ACTIVE。
+4. **标准 4（穷举回归）** ✅ 新增 30 项：
+   - 全量 veto code 遍历 ×3 路径（score_down 规则 5 / 普通门禁 /
+     多 veto 并存）：8 code × 3 = 24 断言，零丢失；
+   - risk/exit 条件一致性矩阵：gates × {risk, exit} 保留 + 迁移条件
+     清空 + score_down 事实码 + CORE_THESIS risk→exit 安全升级；
+   - 套件 **139 passed**；交叉回归（契约 + SCORE-004）**300 passed**；
+     `git diff --check` 干净。
+
+### 测试命令与退出码（标准 4）
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_score005_playbook_stage_mapper.py -q` | 139 passed | 0 |
+| `pytest tests/test_playbook001_lifecycle_contract.py tests/test_score004_unified_veto_gate.py -q` | 300 passed（合并执行） | 0 |
+| `git diff --check` | 干净 | 0 |
+
+### 状态
+
+- SCORE-005 维持 **in_progress / awaiting_review**——按卡面要求
+  不自行标记 done、不释放 SCORE-005A，等待第十轮独立复审。
+- B-003-R1 未提交改动（非本执行器产生）未触碰；DEVLOG 待提交变更
+  留待用户处置。

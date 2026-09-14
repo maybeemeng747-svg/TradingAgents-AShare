@@ -1114,3 +1114,98 @@ class TestFixRound10VetoCodePreservation:
         codes = _codes(result)
         assert "EVIDENCE_COVERAGE_LOW" in codes
         assert "CASH_INSUFFICIENT" in codes
+
+
+# ── [SCORE-005 修复轮 9] 全量 veto code 遍历 + risk/exit 条件一致性矩阵 ──────
+
+
+SCORE004_VETO_INVENTORY = [
+    # (veto_code, 代表性 blocked_actions)——与 SCORE-004 契约一致
+    ("CORE_THESIS_FALSIFIED",
+     ["ENTER", "TRIAL", "CONFIRM", "ATTACK", "ADD_RISK"]),
+    ("POSITION_MAJOR_RISK", ["ATTACK"]),
+    ("ACCOUNT_BUY_FORBIDDEN", ["ENTER", "TRIAL", "CONFIRM", "ATTACK"]),
+    ("POSITION_OVER_CONCENTRATION",
+     ["ENTER", "TRIAL", "CONFIRM", "ATTACK", "ADD_RISK"]),
+    ("CASH_INSUFFICIENT", ["TRIAL"]),
+    ("EVIDENCE_COVERAGE_LOW",
+     ["ENTER", "TRIAL", "CONFIRM", "ATTACK", "BUY_LEVEL_4", "RISK_LEVEL_4"]),
+    ("LEVEL4_EVIDENCE_INSUFFICIENT", ["BUY_LEVEL_4", "RISK_LEVEL_4"]),
+    ("RUMOR_WEAK_SOURCE_ONLY", ["CONFIRM"]),
+]
+
+
+class TestFixRound9FullVetoTraversal:
+    """[修复轮 9 标准 3/4] 遍历 SCORE-004 全部 veto code：
+    安全包装前后 veto code 集合不丢失。"""
+
+    @pytest.mark.parametrize("code,actions", SCORE004_VETO_INVENTORY)
+    def test_every_code_survives_safety_wrapper_on_score_down(self, code, actions):
+        # 持仓 risk + score_down（规则 5 → 安全不变量路径）
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       score_change="down",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": code, "blocked_actions": list(actions)}]})
+        assert code in _codes(result), f"{code} 经安全包装后丢失"
+
+    @pytest.mark.parametrize("code,actions", SCORE004_VETO_INVENTORY)
+    def test_every_code_survives_gates_path(self, code, actions):
+        # timing 未就绪（普通门禁 → _frozen_held_stage 路径）
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       score_change="flat", entry_timing_ok=False,
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": code, "blocked_actions": list(actions)}]})
+        assert code in _codes(result), f"{code} 经门禁路径丢失"
+
+    def test_multiple_vetoes_all_codes_preserved_together(self):
+        # 全部 veto code 同时命中：逐个断言不丢失
+        vetoes = [
+            {"veto_code": code, "blocked_actions": list(actions)}
+            for code, actions in SCORE004_VETO_INVENTORY
+        ]
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       score_change="down",
+                       veto_result={"blocked": True, "vetoes": vetoes})
+        for code, _ in SCORE004_VETO_INVENTORY:
+            assert code in _codes(result), f"{code} 在多 veto 并存时丢失"
+
+
+class TestFixRound9RiskExitConditionMatrix:
+    """[修复轮 9 标准 2] risk/exit 的原因码与升级/降级/失效条件一致性矩阵。"""
+
+    @pytest.mark.parametrize("stage", ["risk", "exit"])
+    @pytest.mark.parametrize("gate", [
+        {"entry_timing_ok": False},
+        {"portfolio_allowed": False},
+    ])
+    def test_gates_preserve_stage_and_clear_transition_conditions(
+        self, stage, gate,
+    ):
+        result = _base(has_position=True, current_playbook_stage=stage, **gate)
+        assert result["playbook_stage"] == stage
+        assert result["execution_action"] == "HOLD"
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+        # 迁移条件清空：不得残留"入场时机…重新评估"/"进入风控减仓"
+        joined_upgrade = "".join(result["upgrade_conditions"])
+        joined_downgrade = "".join(result["downgrade_conditions"])
+        assert "入场时机" not in joined_upgrade
+        assert "进入风控减仓" not in joined_downgrade
+
+    @pytest.mark.parametrize("stage", ["risk", "exit"])
+    def test_score_down_keeps_stage_with_factual_codes(self, stage):
+        result = _base(has_position=True, current_playbook_stage=stage,
+                       score_change="down")
+        assert result["playbook_stage"] == stage
+        assert "SCORE_DOWN" in _codes(result)
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+
+    def test_core_thesis_escalates_risk_to_exit(self):
+        # CORE_THESIS 明确证伪：risk → exit 属安全升级，允许
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "CORE_THESIS_FALSIFIED",
+                            "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
+                                                "ATTACK", "ADD_RISK"]}]})
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "EXIT"
+        assert "VETO_CORE_THESIS_FALSIFIED" in _codes(result)
