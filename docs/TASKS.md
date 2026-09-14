@@ -58,7 +58,7 @@
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
-| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（第八轮 Codex review 补修：2×P1 + 1×P2）** | 40-60 |
+| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（第九轮 Codex review 补修：3×P1）** | 40-60 |
 | 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **blocked-auto（等待 SCORE-005 review PASS）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
@@ -6564,7 +6564,7 @@
 ### SCORE-005: 四卡结果到七阶段与动作语义的确定性映射（P1）
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
-- **状态**：ready（2026-09-15 第八轮 Codex review 发现 2×P1 + 1×P2；修复轮 7 提交 `112e9f5` 保留，按下列验收标准补修后重新 review）
+- **状态**：ready（2026-09-15 第九轮 Codex review 发现 3×P1；修复轮 8 提交 `c410b2c` 保留，按下列验收标准补修后重新 review）
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true
@@ -6597,6 +6597,11 @@
     2. 安全阶段包装器改写 `playbook_stage/action_label/execution_action` 时必须同步保持原因和条件语义一致。`current=exit + score_down/score_low` 不能输出 `exit+HOLD`，同时还保留 `RISK_STAGE_REDUCE` 和“进入风控减仓”的条件；应从源分支直接保留安全阶段，或由包装器清除/重建与最终动作冲突的派生字段。
     3. 明确撤退条件失效导致 `attack→confirm` 时必须输出独立、稳定的原因码（建议 `RETREAT_CONDITION_LOST`）；INVALID 命名应与既有 `RETREAT_CONDITION_UNKNOWN` 及任务契约统一，不能仅改变阶段而没有可审计原因。
     4. 新增跨入口对抗矩阵：持仓三态 × confirm/retreat 的 True/False/None/字符串/数字；结构提前返回与安全包装器；`exit + score_down/score_low/veto` 的最终字段一致性；confirm loss 与 retreat loss 分别断言原因码。继续执行 3 套 263 项交叉回归及 `git diff --check`，通过后停止等待第九轮 review。
+  - **修复轮 9 必须完成（2026-09-15 Codex 独立复审）**：
+    1. 核心假设证伪保持最高优先级。confirm/retreat 畸形值不得在解析 CORE_THESIS_FALSIFIED 前直接返回；例如 `current=risk + CORE_THESIS_FALSIFIED + has_confirm_status="false"` 必须进入 `exit+EXIT`，同时可以保留输入异常作为审计事实，不能停在 `risk+HOLD`。
+    2. 安全阶段必须统一规范化完整结果，不得因 `stage == preserved && action == HOLD` 提前返回而保留不兼容条件。`current=exit + timing=False` 不得携带“入场时机触发后重新评估”等阶段升级条件；对 risk/exit 的原因码、upgrade/downgrade/invalidation 条件做一致性矩阵断言。
+    3. 安全包装后必须完整保留结构化 veto 的实际 `veto_code`。禁止依赖 `VETO_` 字符串前缀或固定白名单猜测；`EVIDENCE_COVERAGE_LOW`、`CASH_INSUFFICIENT`、`POSITION_MAJOR_RISK` 等 SCORE-004 代码都必须可审计，且不得只剩 `VETO_ACTIVE`。
+    4. 新增三组真实失败路径回归：畸形 confirm/retreat 与核心证伪并存；risk/exit 同阶段 HOLD 但携带不兼容条件；遍历 SCORE-004 所有 veto code，证明安全包装前后代码集合不丢失。运行 SCORE-005 专项、PLAYBOOK-001、SCORE-004 交叉回归及 `git diff --check`，通过后停止等待第十轮 review。
 - **代码标注要求**：`# [SCORE-005] four_card_stage_resolver`
 
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）

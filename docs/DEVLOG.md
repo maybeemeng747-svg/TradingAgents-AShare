@@ -1,5 +1,34 @@
 # 修改日志
 
+## 2026-09-15 | SCORE-005 第九轮 findings 入池并解除脏树阻塞
+
+- 将第九轮独立复审的 3×P1 写入 SCORE-005 修复轮 9：核心证伪不得被
+  畸形辅助字段屏蔽；risk/exit 同阶段结果也必须清理冲突条件；安全包装
+  必须从结构化 veto 输入保留真实代码，不能按字符串前缀猜测。
+- 一并收口 Z Code 修复轮 8 的未提交 DEVLOG，避免自动领取因文档脏树
+  停止。SCORE-005 保持唯一 ready；SCORE-005A~D 继续等待直接依赖的
+  独立 review PASS。
+
+## 2026-09-14 | SCORE-005 修复轮 8：复审 2×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 三态校验入口化**：confirm/retreat 严格校验从已持仓状态机
+  上移到 `_map_playbook_stage_inner` 入口——未持仓与 timing/portfolio
+  提前返回路径不再绕过（flat + 脏 confirm 曾输出 confirm+ENTER）。
+  fail-closed 落点：未持仓 observe+WAIT；已持仓保留合法当前阶段。
+- **[P1] 安全包装原因码重建**：不变量覆盖时剔除 RISK_STAGE_REDUCE 等
+  动作/迁移原因与迁移条件，保留事实性输入信号与 veto code（
+  `_FACTUAL_KEEP_CODES` + VETO_ 前缀），追加 SAFETY_STAGE_PRESERVED +
+  CURRENT_STAGE_*；`stage == preserved` 但动作非 HOLD 时同样重建
+  （risk + score_down 曾输出 risk+REDUCE 矛盾结果）。
+- **[P2] 撤退失效独立码**：attack 因 retreat 明确 False 降级 confirm
+  时追加 RETREAT_CONDITION_LOST；命名统一为 RETREAT_CONDITION_*
+  （INVALID/UNKNOWN/LOST）。
+- **测试**：新增 7 项，套件 **109 passed**；交叉回归 **270 passed**；
+  审核三条复现探针全 OK。
+- SCORE-005 维持 awaiting_fix 待第九轮复审；SCORE-005A 不释放；
+  B-003-R1 未提交改动未触碰。
+
+
 ## 2026-09-15 | SCORE-005 第八轮独立复审未通过
 
 - 在隔离工作树复跑 SCORE-005、PLAYBOOK-001、SCORE-004 三套测试，结果
