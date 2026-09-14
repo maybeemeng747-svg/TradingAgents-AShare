@@ -494,16 +494,17 @@ class TestFixRound2LifecycleProgression:
         assert result["execution_action"] == "HOLD"
         assert "ALREADY_POSITION_STAGE_UNKNOWN" in _codes(result)
 
-    def test_trial_progresses_to_confirm_with_two_evidence(self):
-        # [修复轮 5] 确认标志未知 → 冻结当前 trial 阶段（不升级不降级）
+    def test_trial_to_confirm_with_unknown_attack_signals(self):
+        # [修复轮 6] confirm 只需证据明确（≥2）：confirm/retreat 未知
+        # 只影响 attack 候选，不阻断 trial→confirm
         result = _base(
             has_position=True,
             current_playbook_stage="trial",
             confirm_evidence_count=2,
         )
-        assert result["playbook_stage"] == "trial"
-        assert result["execution_action"] == "HOLD"
-        assert "CONFIRM_STATUS_UNKNOWN" in _codes(result)
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "ENTER"
+        assert "STAGE_DOWNGRADED" not in _codes(result)
 
     def test_trial_progresses_to_confirm_with_explicit_flag(self):
         # 确认标志明确 True + 两类证据 → 前进一步到 confirm
@@ -751,13 +752,24 @@ class TestFixRound5UnknownFreeze:
         assert "STAGE_DOWNGRADED" not in _codes(result)
         assert "EVIDENCE_COUNT_UNKNOWN" in _codes(result)
 
-    def test_attack_with_unknown_confirm_status_freezes_not_downgrades(self):
+    def test_attack_unknown_confirm_with_explicit_decline_downgrades(self):
+        # [修复轮 6 finding 3] 明确证据退化（ev=0）优先于未知字段：
+        # attack + ev0 + confirm=None → 降级 trial（不再"保持 attack"）
         result = _base(has_position=True, current_playbook_stage="attack",
                        has_confirm_status=None)
+        assert result["playbook_stage"] == "trial"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_DOWNGRADED" in _codes(result)
+        assert "CONFIRM_EVIDENCE_INSUFFICIENT" in _codes(result)
+
+    def test_attack_unknown_confirm_without_decline_freezes_at_attack(self):
+        # 对照：证据明确 ≥2 且仅 confirm 未知 → 冻结 attack（不降级）
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status=None, confirm_evidence_count=2)
         assert result["playbook_stage"] == "attack"
         assert result["execution_action"] == "HOLD"
-        assert "STAGE_DOWNGRADED" not in _codes(result)
         assert "CONFIRM_STATUS_UNKNOWN" in _codes(result)
+        assert "STAGE_DOWNGRADED" not in _codes(result)
 
     def test_attack_with_unknown_retreat_freezes_not_downgrades(self):
         result = _base(has_position=True, current_playbook_stage="attack",

@@ -506,18 +506,23 @@ def _progression_for_held(
     has_retreat_condition: Any,
     evidence_count: Optional[int],
 ) -> Dict[str, Any]:
-    """已持仓：阶段升级/降级状态机（[SCORE-005 修复轮 5] 最终语义）。
+    """已持仓：阶段升级/降级状态机（[SCORE-005 修复轮 6] 最终语义）。
 
     - current 未知 → hold（不得无据升级/重复建仓），veto 仅备注；
-    - **证据明确退化**（evidence_count 明确 0/1）且无其他未知 →
-      STAGE_DOWNGRADED 降级到 trial；
-    - **confirmed 明确 False**（无其他未知）→ 降级/稳态 confirm；
-    - **任何未知信号**（evidence/confirm/retreat 为 None）→ 冻结当前
-      阶段 + HOLD，记录对应 *_UNKNOWN 原因码（绝不当作退化、绝不改写
-      risk/exit 等安全状态）；
-    - 全部明确且无退化：confirmed+retreat 均 True → attack；否则
-      confirm；与 current 比较后 升级（仅前进一步）/ 稳态；
-    - 晋升必须通过累计前置 veto 核对（全部命中 code 记入原因）。
+    - **证据未知**（evidence_count=None）→ 冻结当前阶段（含 attack 与
+      risk/exit 安全状态）+ EVIDENCE_COUNT_UNKNOWN——证据未知时无法
+      区分升级/维持/降级；
+    - **明确证据退化**（evidence_count 明确 0/1）→ 目标 trial，
+      STAGE_DOWNGRADED（明确退化优先于任何其他未知字段）；
+    - confirmed/retreat 明确 True → attack 候选；
+    - **confirmed 明确 False**（无证据退化）→ confirm（attack 因确认
+      状态明确失效而降级）；
+    - confirmed 或 retreat **未知**（无证据退化）→ 冻结当前阶段 +
+      CONFIRM/RETREAT_STATUS_UNKNOWN（attack 可得性未定，不升降）；
+    - 其余全明确：confirmed True 但 retreat False → confirm（attack
+      前提明确不满足）。
+    - 晋升只前进一步（SEQUENTIAL_CLAMP）且必须通过累计前置 veto 核对
+      （全部命中 veto code 记入原因）；稳态保留 current_stage。
     """
     reason_codes: List[str] = []
     if current_stage is None:
@@ -532,45 +537,56 @@ def _progression_for_held(
         )
     current_rank = _LADDER_ORDER.get(current_stage)
     if current_rank is None:
-        # hold/risk/exit 等非梯子阶段：无风险时维持原阶段
+        # [SCORE-005 修复轮 6] hold/risk/exit 等非梯子安全阶段原样保留：
+        # 完整数据路径不得把 risk/exit 自动恢复成 hold；恢复梯子必须有
+        # 明确的风险解除/重新验证事件
         reason_codes.append("HOLD_NO_RISK")
         reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
         return _build(
-            STAGE_HOLD, "HOLD", reason_codes, [], [], [],
+            current_stage, "HOLD", reason_codes, [], [], [],
         )
 
     evidence_unknown = evidence_count is None
+    evidence_declined = evidence_count is not None and evidence_count < 2
+    confirmed = has_confirm_status is True
+    retreat_ready = has_retreat_condition is True
+    explicit_confirm_loss = has_confirm_status is False
     confirm_unknown = has_confirm_status is None
     retreat_unknown = has_retreat_condition is None
-    evidence_declined = (
-        evidence_count is not None and evidence_count < 2
-    )
-    explicit_confirm_loss = has_confirm_status is False
-    attack_possible = has_confirm_status is True and has_retreat_condition is True
-    any_unknown = evidence_unknown or confirm_unknown or retreat_unknown
 
-    if evidence_declined and not any_unknown:
-        # 明确证据退化：降级 trial（STAGE_DOWNGRADED）
-        target = STAGE_TRIAL
-    elif any_unknown:
-        # 未知信号：冻结当前已知阶段，绝不当作证据退化降级
-        if evidence_unknown:
-            reason_codes.append("EVIDENCE_COUNT_UNKNOWN")
-        if confirm_unknown:
-            reason_codes.append("CONFIRM_STATUS_UNKNOWN")
-        if retreat_unknown:
-            reason_codes.append("RETREAT_CONDITION_UNKNOWN")
+    # ── 1. 证据未知：冻结当前阶段（无法区分升级/维持/降级）──────────
+    if evidence_unknown:
         return _build(
-            current_stage, "HOLD", reason_codes,
+            current_stage, "HOLD", ["EVIDENCE_COUNT_UNKNOWN"],
             ["取得完整四卡信号后重新评估升级/降级"], [], [],
         )
+
+    # ── 2. 明确证据退化：优先于其他未知字段（修复轮 6）───────────────
+    if evidence_declined:
+        target = STAGE_TRIAL
+        reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
+    elif confirmed and retreat_ready:
+        target = STAGE_ATTACK
     elif explicit_confirm_loss:
         target = STAGE_CONFIRM
-    elif attack_possible:
-        target = STAGE_ATTACK
+    elif confirm_unknown or retreat_unknown:
+        # [SCORE-005 修复轮 6] attack 可得性未知且证据无退化、无明确
+        # 退化：按当前阶段分层——已处于 confirm 及以上则冻结当前阶段
+        # （attack 待信号补齐）；仍在 trial 则证据明确即可升 confirm
+        if current_rank >= 2:
+            unknown_codes = (
+                ["CONFIRM_STATUS_UNKNOWN"] if confirm_unknown else []
+            ) + (["RETREAT_CONDITION_UNKNOWN"] if retreat_unknown else [])
+            return _build(
+                current_stage, "HOLD", unknown_codes,
+                ["取得完整确认/撤退信号后重新评估"], [], [],
+            )
+        target = STAGE_CONFIRM
     else:
+        # confirmed/retreat 明确非 True → attack 前提明确不满足
         target = STAGE_CONFIRM
 
+    # ── 3. 单一目标-现阶段比较 ──────────────────────────────────────
     target_rank = _LADDER_ORDER[target]
     if target_rank < current_rank:
         reason_codes.append("STAGE_DOWNGRADED")

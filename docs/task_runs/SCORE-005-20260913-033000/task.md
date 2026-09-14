@@ -261,3 +261,33 @@ d277cc1 入库（81 个测试函数），本轮新增 4 项门禁保留测试一
 
 - SCORE-005 维持 **in_progress / awaiting_review**——按卡面要求
   不自行标记 done、不释放 SCORE-005A，等待第六轮独立复审。
+
+## 修复轮 6（第六轮 review：3×P1，2026-09-14）
+
+1. **[P1] 完整数据路径清除安全阶段**：`_progression_for_held` 非梯子
+   分支原来一律返回 hold——risk/exit 进入完整数据路径会被改写。修复：
+   非梯子安全阶段**原样保留**（hold 维持 hold），恢复梯子必须有明确
+   的风险解除/重新验证事件。
+2. **[P1] attack 可得性未知误冻结 confirm 进阶**：unknown 判断改为
+   **按目标阶段分层**——evidence 未知冻结所有梯子目标；confirm/retreat
+   未知只影响 attack 候选：current ≥ confirm 时冻结当前阶段
+   （CONFIRM/RETREAT_STATUS_UNKNOWN），仍在 trial 时证据明确即可升
+   confirm（不再被 retreat=None 阻断）。
+3. **[P1] 明确退化被未知掩盖**：evidence_declined 分支移到 unknown
+   判定**之前**——ev 明确 0/1 优先降级 trial，不被 confirm/retreat
+   的未知抵消（attack+ev0+retreat=None → trial；confirm+ev0+confirm
+   None → trial，均含测试）。
+
+新增回归：非梯子保留（risk/exit/hold）、分层未知（trial→confirm
+不受 retreat 未知阻断、attack 冻结保留、对照 ev2 无退化不降级）、
+明确退化优先（2 项审核复现）。清理一条修复轮 5 时代的旧断言。
+
+**测试**：套件 **90 passed**；交叉回归（契约 + SCORE-004）**251 passed**。
+
+## Review 状态
+
+- 五轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
+  本轮提交；第六轮待复审。
+- 另：主工作区存在 B-003-R1 未提交改动（非本执行器产生，状态已被
+  标为 NEEDS_HUMAN），本任务未触碰；DEVLOG/TASKS 的待提交变更一并
+  保留给用户处置。
