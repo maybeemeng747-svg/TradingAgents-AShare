@@ -312,11 +312,10 @@ class TestExportHappyPath:
         "FEISHU_APP_SECRET": "secret_test",
     })
     @patch("api.services.feishu_export_service._batch_create_blocks")
-    @patch("api.services.feishu_export_service._get_document_blocks")
     @patch("api.services.feishu_export_service._create_document")
     @patch("api.services.feishu_export_service._fetch_tenant_access_token")
     def test_success_returns_url(
-        self, mock_token, mock_create, mock_get_blocks, mock_batch
+        self, mock_token, mock_create, mock_batch
     ):
         from api.services.feishu_export_service import export_report_to_feishu
 
@@ -325,7 +324,6 @@ class TestExportHappyPath:
             "document_id": "doc_abc123",
             "url": "https://feishu.cn/docx/doc_abc123",
         }
-        mock_get_blocks.return_value = [{"block_id": "page_block"}]
         mock_batch.return_value = None
 
         result = export_report_to_feishu(_make_report())
@@ -343,11 +341,10 @@ class TestExportHappyPath:
         "FEISHU_FOLDER_TOKEN": "fld_xyz",
     })
     @patch("api.services.feishu_export_service._batch_create_blocks")
-    @patch("api.services.feishu_export_service._get_document_blocks")
     @patch("api.services.feishu_export_service._create_document")
     @patch("api.services.feishu_export_service._fetch_tenant_access_token")
     def test_passes_folder_token(
-        self, mock_token, mock_create, mock_get_blocks, mock_batch
+        self, mock_token, mock_create, mock_batch
     ):
         from api.services.feishu_export_service import export_report_to_feishu
 
@@ -356,7 +353,6 @@ class TestExportHappyPath:
             "document_id": "doc_abc",
             "url": "https://feishu.cn/docx/doc_abc",
         }
-        mock_get_blocks.return_value = [{"block_id": "page"}]
         mock_batch.return_value = None
 
         export_report_to_feishu(_make_report())
@@ -468,6 +464,7 @@ class TestTokenCache:
 # ---------------------------------------------------------------------------
 
 class TestCreateDocument:
+    @patch.dict("os.environ", {"FEISHU_DOC_DOMAIN": "myco.feishu.cn"})
     @patch("api.services.feishu_export_service._feishu_headers")
     @patch("api.services.feishu_export_service.requests.post")
     def test_returns_document_info(self, mock_post, mock_headers):
@@ -489,7 +486,8 @@ class TestCreateDocument:
 
         result = _create_document("Test Title", "fld_abc")
         assert result["document_id"] == "doc_123"
-        assert "doc_123" in result["url"]
+        # [B-003-R1] URL must be tenant-aware, built from the configured domain
+        assert result["url"] == "https://myco.feishu.cn/docx/doc_123"
 
     @patch("api.services.feishu_export_service._feishu_headers")
     @patch("api.services.feishu_export_service.requests.post")
@@ -570,11 +568,10 @@ class TestChunkedInsertion:
         "FEISHU_APP_SECRET": "secret_test",
     })
     @patch("api.services.feishu_export_service._batch_create_blocks")
-    @patch("api.services.feishu_export_service._get_document_blocks")
     @patch("api.services.feishu_export_service._create_document")
     @patch("api.services.feishu_export_service._fetch_tenant_access_token")
     def test_large_report_chunks_blocks(
-        self, mock_token, mock_create, mock_get_blocks, mock_batch
+        self, mock_token, mock_create, mock_batch
     ):
         from api.services.feishu_export_service import export_report_to_feishu
 
@@ -589,7 +586,6 @@ class TestChunkedInsertion:
             "document_id": "doc_big",
             "url": "https://feishu.cn/docx/doc_big",
         }
-        mock_get_blocks.return_value = [{"block_id": "page"}]
         mock_batch.return_value = None
 
         result = export_report_to_feishu(report)
@@ -615,3 +611,221 @@ class TestAsyncExport:
         result = asyncio.run(export_report_to_feishu_async(_make_report()))
         assert result["success"] is True
         mock_sync.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# [B-003-R1] tenant-aware document URL
+# ---------------------------------------------------------------------------
+
+class TestBuildDocumentUrl:
+    def setup_method(self):
+        from api.services.feishu_export_service import _tenant_domain_cache
+
+        _tenant_domain_cache["domain"] = None
+        _tenant_domain_cache["expires_at"] = 0.0
+
+    @patch.dict("os.environ", {"FEISHU_DOC_DOMAIN": "myco.feishu.cn"})
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_env_domain_takes_priority_without_api_call(self, mock_get):
+        from api.services.feishu_export_service import _build_document_url
+
+        url = _build_document_url("doc_1")
+        assert url == "https://myco.feishu.cn/docx/doc_1"
+        mock_get.assert_not_called()  # no tenant query when explicitly configured
+
+    @patch.dict("os.environ", {"FEISHU_DOC_DOMAIN": "https://MyCo.Feishu.CN/"})
+    def test_env_domain_normalizes_scheme_and_path(self):
+        from api.services.feishu_export_service import _build_document_url
+
+        url = _build_document_url("doc_1")
+        assert url == "https://MyCo.Feishu.CN/docx/doc_1"
+
+    @patch.dict("os.environ", {"FEISHU_DOC_DOMAIN": "   "})
+    @patch("api.services.feishu_export_service._feishu_headers")
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_blank_env_falls_through_to_tenant_query(self, mock_get, mock_headers):
+        from api.services.feishu_export_service import _build_document_url
+
+        mock_headers.return_value = {"Authorization": "Bearer t"}
+        resp = MagicMock()
+        resp.json.return_value = {
+            "code": 0,
+            "data": {"tenant": {"domain": "tenant.feishu.cn"}},
+        }
+        resp.raise_for_status = MagicMock()
+        mock_get.return_value = resp
+
+        url = _build_document_url("doc_2")
+        assert url == "https://tenant.feishu.cn/docx/doc_2"
+
+    @patch.dict("os.environ", {}, clear=True)
+    @patch("api.services.feishu_export_service._feishu_headers")
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_uses_tenant_query_domain(self, mock_get, mock_headers):
+        from api.services.feishu_export_service import _build_document_url
+
+        mock_headers.return_value = {"Authorization": "Bearer t"}
+        resp = MagicMock()
+        resp.json.return_value = {
+            "code": 0,
+            "data": {"tenant": {"domain": "tenant.feishu.cn"}},
+        }
+        resp.raise_for_status = MagicMock()
+        mock_get.return_value = resp
+
+        url = _build_document_url("doc_2")
+        assert url == "https://tenant.feishu.cn/docx/doc_2"
+
+    @patch.dict("os.environ", {}, clear=True)
+    @patch("api.services.feishu_export_service._feishu_headers")
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_falls_back_when_tenant_query_fails(self, mock_get, mock_headers):
+        import requests as _req
+
+        from api.services.feishu_export_service import _build_document_url
+
+        mock_headers.return_value = {"Authorization": "Bearer t"}
+        mock_get.side_effect = _req.ConnectionError("network down")
+
+        # Lookup failure must not raise — the doc already exists at this point
+        url = _build_document_url("doc_3")
+        assert url == "https://feishu.cn/docx/doc_3"
+
+    @patch.dict("os.environ", {}, clear=True)
+    @patch("api.services.feishu_export_service._feishu_headers")
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_falls_back_when_api_returns_error(self, mock_get, mock_headers):
+        from api.services.feishu_export_service import _build_document_url
+
+        mock_headers.return_value = {"Authorization": "Bearer t"}
+        resp = MagicMock()
+        resp.json.return_value = {"code": 99991, "msg": "permission denied"}
+        resp.raise_for_status = MagicMock()
+        mock_get.return_value = resp
+
+        url = _build_document_url("doc_4")
+        assert url == "https://feishu.cn/docx/doc_4"
+
+    @patch.dict("os.environ", {}, clear=True)
+    @patch("api.services.feishu_export_service._feishu_headers")
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_falls_back_when_domain_missing(self, mock_get, mock_headers):
+        from api.services.feishu_export_service import _build_document_url
+
+        mock_headers.return_value = {"Authorization": "Bearer t"}
+        resp = MagicMock()
+        resp.json.return_value = {"code": 0, "data": {"tenant": {"domain": ""}}}
+        resp.raise_for_status = MagicMock()
+        mock_get.return_value = resp
+
+        url = _build_document_url("doc_5")
+        assert url == "https://feishu.cn/docx/doc_5"
+
+    @patch.dict("os.environ", {}, clear=True)
+    @patch("api.services.feishu_export_service._feishu_headers")
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_caches_tenant_domain(self, mock_get, mock_headers):
+        from api.services.feishu_export_service import _build_document_url
+
+        mock_headers.return_value = {"Authorization": "Bearer t"}
+        resp = MagicMock()
+        resp.json.return_value = {
+            "code": 0,
+            "data": {"tenant": {"domain": "tenant.feishu.cn"}},
+        }
+        resp.raise_for_status = MagicMock()
+        mock_get.return_value = resp
+
+        url1 = _build_document_url("doc_6")
+        url2 = _build_document_url("doc_7")
+
+        assert url1 == "https://tenant.feishu.cn/docx/doc_6"
+        assert url2 == "https://tenant.feishu.cn/docx/doc_7"
+        assert mock_get.call_count == 1  # only one HTTP lookup
+
+
+# ---------------------------------------------------------------------------
+# [B-003-R1] root-node write without a prior block-list read
+# ---------------------------------------------------------------------------
+
+class TestRootNodeWrite:
+    @patch.dict("os.environ", {
+        "FEISHU_APP_ID": "cli_test",
+        "FEISHU_APP_SECRET": "secret_test",
+    })
+    @patch("api.services.feishu_export_service._batch_create_blocks")
+    @patch("api.services.feishu_export_service._create_document")
+    @patch("api.services.feishu_export_service._fetch_tenant_access_token")
+    def test_writes_children_under_document_id(
+        self, mock_token, mock_create, mock_batch
+    ):
+        from api.services.feishu_export_service import export_report_to_feishu
+
+        mock_token.return_value = "t-fake"
+        mock_create.return_value = {
+            "document_id": "doc_root",
+            "url": "https://myco.feishu.cn/docx/doc_root",
+        }
+        mock_batch.return_value = None
+
+        result = export_report_to_feishu(_make_report())
+
+        assert result["success"] is True
+        assert mock_batch.call_count >= 1
+        for call in mock_batch.call_args_list:
+            # Parent block is the document_id itself (page root block)
+            assert call[0][0] == "doc_root"
+            assert call[0][1] == "doc_root"
+
+    @patch.dict("os.environ", {
+        "FEISHU_APP_ID": "cli_test",
+        "FEISHU_APP_SECRET": "secret_test",
+    })
+    @patch("api.services.feishu_export_service._batch_create_blocks")
+    @patch("api.services.feishu_export_service._create_document")
+    @patch("api.services.feishu_export_service._fetch_tenant_access_token")
+    @patch("api.services.feishu_export_service.requests.get")
+    def test_no_block_list_read_before_write(
+        self, mock_get, mock_token, mock_create, mock_batch
+    ):
+        from api.services.feishu_export_service import export_report_to_feishu
+
+        mock_token.return_value = "t-fake"
+        mock_create.return_value = {
+            "document_id": "doc_root",
+            "url": "https://feishu.cn/docx/doc_root",
+        }
+        mock_batch.return_value = None
+
+        result = export_report_to_feishu(_make_report())
+
+        assert result["success"] is True
+        # No GET may happen — the export must not depend on a block-list read
+        mock_get.assert_not_called()
+
+    @patch.dict("os.environ", {
+        "FEISHU_APP_ID": "cli_test",
+        "FEISHU_APP_SECRET": "secret_test",
+    })
+    @patch("api.services.feishu_export_service._batch_create_blocks")
+    @patch("api.services.feishu_export_service._create_document")
+    @patch("api.services.feishu_export_service._fetch_tenant_access_token")
+    def test_export_succeeds_without_any_read_step(
+        self, mock_token, mock_create, mock_batch
+    ):
+        """Regression: previously a failed blocks read failed the whole export
+        even though the document had already been created."""
+        from api.services.feishu_export_service import export_report_to_feishu
+
+        mock_token.return_value = "t-fake"
+        mock_create.return_value = {
+            "document_id": "doc_root",
+            "url": "https://feishu.cn/docx/doc_root",
+        }
+        mock_batch.return_value = None
+
+        report = _make_minimal_report(final_trade_decision="Hold.")
+        result = export_report_to_feishu(report)
+
+        assert result["success"] is True
+        mock_batch.assert_called()

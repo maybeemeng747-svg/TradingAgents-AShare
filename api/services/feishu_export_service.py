@@ -10,6 +10,10 @@ Environment variables:
     FEISHU_APP_SECRET   – Feishu app secret (required)
     FEISHU_FOLDER_TOKEN – target folder token in Feishu Drive (optional;
                           if unset the doc is created in the app root)
+    FEISHU_DOC_DOMAIN   – tenant domain for document links (optional;
+                          e.g. "yourco.feishu.cn" or "yourco.larksuite.com";
+                          if unset the domain is looked up via the tenant
+                          query API, falling back to "feishu.cn")
 
 Usage::
 
@@ -41,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 _FEISHU_BASE = "https://open.feishu.cn/open-apis"
 _TOKEN_TTL = 9000  # seconds – token validity is 2h, refresh early
+_TENANT_DOMAIN_TTL = 86400  # seconds – tenant domain is stable, cache a day
 _VERDICT_RE = re.compile(r"<!--\s*VERDICT:\s*(\{[^>]+\})\s*-->")
 
 _DIRECTION_ALIAS = {
@@ -70,6 +75,8 @@ _RISK_LEVEL_LABEL = {"high": "高", "medium": "中", "low": "低"}
 # ---------------------------------------------------------------------------
 
 _token_cache: Dict[str, Any] = {"token": None, "expires_at": 0.0}
+# [B-003-R1] tenant_aware_doc_url
+_tenant_domain_cache: Dict[str, Any] = {"domain": None, "expires_at": 0.0}
 
 
 def _get_env(key: str, default: str = "") -> str:
@@ -108,6 +115,57 @@ def _feishu_headers() -> Dict[str, str]:
         "Authorization": f"Bearer {_fetch_tenant_access_token()}",
         "Content-Type": "application/json",
     }
+
+
+def _normalize_domain(value: str) -> Optional[str]:
+    """Normalize a domain value ("https://xxx.feishu.cn/" → "xxx.feishu.cn")."""
+    domain = value.strip()
+    domain = re.sub(r"^https?://", "", domain, flags=re.IGNORECASE)
+    domain = domain.split("/", 1)[0].strip()
+    return domain or None
+
+
+def _fetch_tenant_domain() -> Optional[str]:
+    """Fetch (and cache) the tenant URL domain via the tenant query API."""
+    now = time.time()
+    if _tenant_domain_cache["domain"] and now < _tenant_domain_cache["expires_at"]:
+        return _tenant_domain_cache["domain"]
+
+    url = f"{_FEISHU_BASE}/tenant/v2/tenant/query"
+    resp = requests.get(url, headers=_feishu_headers(), timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+    if data.get("code") != 0:
+        raise RuntimeError(f"Feishu tenant query failed: {data.get('msg', data)}")
+
+    domain = (data.get("data") or {}).get("tenant", {}).get("domain")
+    if domain:
+        _tenant_domain_cache["domain"] = str(domain).strip()
+        _tenant_domain_cache["expires_at"] = now + _TENANT_DOMAIN_TTL
+    return domain or None
+
+
+def _build_document_url(document_id: str) -> str:
+    """Build a tenant-aware document URL for *document_id*.
+
+    Priority: explicit FEISHU_DOC_DOMAIN env → domain from the tenant query
+    API → legacy "feishu.cn" fallback.  The document already exists at this
+    point, so a tenant-domain lookup failure must never fail the export.
+    """
+    configured = _normalize_domain(_get_env("FEISHU_DOC_DOMAIN"))
+    if configured:
+        return f"https://{configured}/docx/{document_id}"
+
+    try:
+        domain = _fetch_tenant_domain()
+    except Exception as exc:  # fail-open: URL domain is cosmetic, doc exists
+        logger.warning("Feishu tenant domain lookup failed, using fallback URL: %s", exc)
+        domain = None
+
+    domain = _normalize_domain(domain or "")
+    if domain:
+        return f"https://{domain}/docx/{document_id}"
+    return f"https://feishu.cn/docx/{document_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -290,19 +348,8 @@ def _create_document(title: str, folder_token: Optional[str] = None) -> Dict[str
     doc = data["data"]["document"]
     return {
         "document_id": doc["document_id"],
-        "url": f"https://feishu.cn/docx/{doc['document_id']}",
+        "url": _build_document_url(doc["document_id"]),
     }
-
-
-def _get_document_blocks(document_id: str) -> List[Dict[str, Any]]:
-    """Retrieve the block list of a document (page block + children)."""
-    url = f"{_FEISHU_BASE}/docx/v1/documents/{document_id}/blocks"
-    resp = requests.get(url, headers=_feishu_headers(), timeout=30)
-    resp.raise_for_status()
-    data = resp.json()
-    if data.get("code") != 0:
-        raise RuntimeError(f"Feishu get blocks failed: {data.get('msg', data)}")
-    return data["data"]["items"]
 
 
 def _batch_create_blocks(
@@ -528,13 +575,13 @@ def export_report_to_feishu(report: "ReportDB") -> Dict[str, Any]:
         # 3. Convert to blocks and insert
         blocks = markdown_to_blocks(md)
         if blocks:
-            # The page block is the first block returned by get_blocks
-            page_blocks = _get_document_blocks(document_id)
-            page_block_id = page_blocks[0]["block_id"] if page_blocks else document_id
-            # Feishu API has a limit of ~50 children per batch
+            # [B-003-R1] root_write_without_read: the Feishu DocX API treats
+            # block_id == document_id as the page root block, so children are
+            # written directly under the document — no prior block-list read
+            # whose failure would fail an export that already created the doc.
             for chunk_start in range(0, len(blocks), 50):
                 chunk = blocks[chunk_start : chunk_start + 50]
-                _batch_create_blocks(document_id, page_block_id, chunk)
+                _batch_create_blocks(document_id, document_id, chunk)
 
         return {
             "success": True,
