@@ -868,3 +868,97 @@ class TestFixRound5SafetyStatesPreserved:
                        has_confirm_status=True, has_retreat_condition=True)
         assert result["playbook_stage"] == "attack"
         assert result["execution_action"] == "HOLD"
+
+
+# ── [SCORE-005 修复轮 7] 全局安全不变量 / 严格三态 / 明确失效优先 ────────────
+
+
+class TestFixRound7GlobalSafetyInvariant:
+    """安全阶段保护是全局不变量：结构非法、veto 缺失、研究分缺失、
+    分数下降等所有普通分支都不得把 risk/exit 改写为 hold/observe/trial
+    （exit 亦不得降回 risk）。"""
+
+    def test_risk_survives_invalid_timing_type(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       entry_timing_ok="false")
+        assert result["playbook_stage"] == "risk"
+        assert result["execution_action"] == "HOLD"
+        assert "ENTRY_TIMING_INVALID" in _codes(result)
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+
+    def test_risk_survives_missing_veto_result(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       veto_result=None)
+        assert result["playbook_stage"] == "risk"
+
+    def test_risk_survives_missing_research_score(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       research_evidence_confidence=None, thesis_quality=None)
+        assert result["playbook_stage"] == "risk"
+        assert "RESEARCH_SCORE_UNKNOWN" in _codes(result)
+
+    def test_exit_survives_score_down_not_demoted_to_risk(self):
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       score_change="down")
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "HOLD"
+
+    def test_risk_survives_score_down(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       score_change="down")
+        assert result["playbook_stage"] == "risk"
+
+    def test_exit_survives_veto_missing(self):
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       veto_result=None)
+        assert result["playbook_stage"] == "exit"
+
+
+class TestFixRound7StrictTriState:
+    def test_attack_survives_string_confirm_status(self):
+        # [P1] 脏值不得当作 False 改变生命周期：冻结 attack + INVALID
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status="false")
+        assert result["playbook_stage"] == "attack"
+        assert result["execution_action"] == "HOLD"
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+
+    def test_attack_survives_string_retreat_condition(self):
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_retreat_condition="false")
+        assert result["playbook_stage"] == "attack"
+        assert "RETREAT_STATUS_INVALID" in _codes(result)
+
+    def test_confirm_stage_survives_string_confirm_status(self):
+        result = _base(has_position=True, current_playbook_stage="confirm",
+                       has_confirm_status="false")
+        assert result["playbook_stage"] == "confirm"
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+
+
+class TestFixRound7ExplicitLossBeatsUnknownEvidence:
+    def test_attack_explicit_confirm_loss_beats_unknown_evidence(self):
+        # [P1] confirmed 明确 False 是明确的攻击失效信号：
+        # 不得被 evidence_count=None 掩盖而维持 attack
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status=False, confirm_evidence_count=None)
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "HOLD"
+        assert "STAGE_DOWNGRADED" in _codes(result)
+        assert "CONFIRM_STATUS_LOST" in _codes(result)
+
+    def test_attack_explicit_retreat_loss_beats_unknown_evidence(self):
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status=True, has_retreat_condition=False,
+                       confirm_evidence_count=None)
+        assert result["playbook_stage"] == "confirm"
+        assert "STAGE_DOWNGRADED" in _codes(result)
+
+    def test_unknown_signals_without_explicit_loss_still_freeze(self):
+        # 对照：全未知（无明确失效）→ 冻结 attack，不升级也不降级
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       has_confirm_status=None, has_retreat_condition=None,
+                       confirm_evidence_count=None)
+        assert result["playbook_stage"] == "attack"
+        assert result["execution_action"] == "HOLD"
+        assert "EVIDENCE_COUNT_UNKNOWN" in _codes(result)

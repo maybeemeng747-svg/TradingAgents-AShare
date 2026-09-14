@@ -196,6 +196,82 @@ def map_playbook_stage(
     has_confirm_status: Any = None,
     has_retreat_condition: Any = None,
 ) -> Dict[str, Any]:
+    """确定性映射入口（详见模块 docstring 的约束与返回契约）。
+
+    [SCORE-005 修复轮 7] 出口统一施加全局安全状态不变量：已持仓且当前
+    处于 risk/exit 时，任何普通门禁/未知/缺失分支都不得把阶段改写为
+    hold/observe/trial（exit 亦不得降回 risk）。
+    """
+    result = _map_playbook_stage_inner(
+        research_evidence_confidence=research_evidence_confidence,
+        thesis_quality=thesis_quality,
+        entry_timing_ok=entry_timing_ok,
+        portfolio_allowed=portfolio_allowed,
+        score_change=score_change,
+        veto_result=veto_result,
+        has_position=has_position,
+        current_playbook_stage=current_playbook_stage,
+        confirm_evidence_count=confirm_evidence_count,
+        has_confirm_status=has_confirm_status,
+        has_retreat_condition=has_retreat_condition,
+    )
+    return _apply_safety_stage_invariant(
+        result, has_position=has_position, current_stage=current_playbook_stage,
+    )
+
+
+_SAFETY_STAGES = ("risk", "exit")
+
+
+def _apply_safety_stage_invariant(
+    result: Dict[str, Any],
+    *,
+    has_position: Any,
+    current_stage: Any,
+) -> Dict[str, Any]:
+    """[SCORE-005 修复轮 7] 全局安全状态不变量。
+
+    已持仓且当前阶段为 risk/exit 时，任何分支（结构非法、研究分未知、
+    证据退化/未知、普通门禁）都不得把阶段改写为 hold/observe/trial，
+    exit 亦不得降回 risk——恢复 hold/梯子必须有明确的风险解除/重新
+    验证事件（本任务不存在该事件）。CORE_THESIS 明确证伪 → exit 属于
+    安全升级，允许。
+    """
+    if has_position is not True:
+        return result
+    preserved = normalize_playbook_stage(current_stage)
+    if preserved not in _SAFETY_STAGES:
+        return result
+    stage = result.get("playbook_stage")
+    if stage == preserved:
+        return result
+    if preserved == "risk" and stage == STAGE_EXIT:
+        # 明确证伪信号驱动的安全升级（risk → exit 终态）
+        return result
+    guarded = dict(result)
+    guarded["playbook_stage"] = preserved
+    guarded["playbook_action_label"] = PLAYBOOK_STAGE_LABELS[preserved]
+    guarded["execution_action"] = "HOLD"
+    guarded["stage_reason_codes"] = list(
+        guarded.get("stage_reason_codes") or []
+    ) + ["SAFETY_STAGE_PRESERVED"]
+    return guarded
+
+
+def _map_playbook_stage_inner(
+    *,
+    research_evidence_confidence: Any = None,
+    thesis_quality: Any = None,
+    entry_timing_ok: Any = None,
+    portfolio_allowed: Any = None,
+    score_change: Any = None,
+    veto_result: Any = None,
+    has_position: Any = None,
+    current_playbook_stage: Any = None,
+    confirm_evidence_count: Any = None,
+    has_confirm_status: Any = None,
+    has_retreat_condition: Any = None,
+) -> Dict[str, Any]:
     """确定性映射（详见模块 docstring 的约束与返回契约）。"""
 
     # ── 0. 严格归一化（fail-closed）─────────────────────────────────
@@ -551,24 +627,49 @@ def _progression_for_held(
     confirmed = has_confirm_status is True
     retreat_ready = has_retreat_condition is True
     explicit_confirm_loss = has_confirm_status is False
+    explicit_retreat_loss = has_retreat_condition is False
     confirm_unknown = has_confirm_status is None
     retreat_unknown = has_retreat_condition is None
 
-    # ── 1. 证据未知：冻结当前阶段（无法区分升级/维持/降级）──────────
-    if evidence_unknown:
+    # ── 0. [SCORE-005 修复轮 7] confirm/retreat 严格三态校验：非
+    # True/False/None 的脏值（如字符串 "false"）→ *_INVALID 冻结当前
+    # 阶段，不得当作 False 改变生命周期 ──
+    confirm_invalid = (
+        has_confirm_status is not None
+        and not isinstance(has_confirm_status, bool)
+    )
+    retreat_invalid = (
+        has_retreat_condition is not None
+        and not isinstance(has_retreat_condition, bool)
+    )
+    if confirm_invalid or retreat_invalid:
+        codes = (
+            ["CONFIRM_STATUS_INVALID"] if confirm_invalid else []
+        ) + (["RETREAT_STATUS_INVALID"] if retreat_invalid else [])
+        return _build(
+            current_stage, "HOLD", codes,
+            ["修正确认/撤退字段类型后重新评估"], [], [],
+        )
+
+    # ── 1. [SCORE-005 修复轮 7] 明确失效信号优先于证据未知（修复轮 7
+    # P1-3）：confirm/retreat 明确 False → 目标 confirm/trial，即使
+    # evidence_count 未知也不得维持 attack ──
+    if explicit_confirm_loss or explicit_retreat_loss:
+        target = STAGE_TRIAL if evidence_declined else STAGE_CONFIRM
+
+    # ── 2. 证据未知（无明确失效）：冻结当前阶段（无法区分升级/维持/降
+    # 级）────────────────────────────────────────────────────────────
+    elif evidence_unknown:
         return _build(
             current_stage, "HOLD", ["EVIDENCE_COUNT_UNKNOWN"],
             ["取得完整四卡信号后重新评估升级/降级"], [], [],
         )
 
-    # ── 2. 明确证据退化：优先于其他未知字段（修复轮 6）───────────────
-    if evidence_declined:
+    # ── 3. 明确证据退化（无明确失效）：目标 trial ─────────────────────
+    elif evidence_declined:
         target = STAGE_TRIAL
-        reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
     elif confirmed and retreat_ready:
         target = STAGE_ATTACK
-    elif explicit_confirm_loss:
-        target = STAGE_CONFIRM
     elif confirm_unknown or retreat_unknown:
         # [SCORE-005 修复轮 6] attack 可得性未知且证据无退化、无明确
         # 退化：按当前阶段分层——已处于 confirm 及以上则冻结当前阶段

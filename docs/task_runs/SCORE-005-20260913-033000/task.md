@@ -291,3 +291,30 @@ d277cc1 入库（81 个测试函数），本轮新增 4 项门禁保留测试一
 - 另：主工作区存在 B-003-R1 未提交改动（非本执行器产生，状态已被
   标为 NEEDS_HUMAN），本任务未触碰；DEVLOG/TASKS 的待提交变更一并
   保留给用户处置。
+
+## 修复轮 7（第七轮 review：3×P1，2026-09-14）
+
+1. **[P1] 安全阶段保护升级为全局不变量**：`map_playbook_stage` 改为
+   包装器——内部实现计算后，出口统一施加
+   `_apply_safety_stage_invariant`：已持仓且 current ∈ {risk, exit}
+   时，任何分支（结构非法、veto 缺失、研究分未知、分数下降、证据
+   未知等）都不得把阶段改写为 hold/observe/trial，exit 亦不得降回
+   risk；CORE_THESIS 明确证伪 → exit 属安全升级，允许。
+2. **[P1] confirm/retreat 严格三态校验**：非 True/False/None 的脏值
+   （如字符串 "false"）→ CONFIRM_STATUS_INVALID / RETREAT_STATUS_INVALID
+   冻结当前阶段（fail-closed），不得当作 False 改变生命周期。
+3. **[P1] 明确失效优先于证据未知**：`_progression_for_held` 分支重排
+   ——explicit_confirm_loss / explicit_retreat_loss 分支移到
+   evidence_unknown 冻结之前：attack + confirm=False + ev=None →
+   confirm + STAGE_DOWNGRADED（不再维持 attack）；attack + retreat=
+   False + ev=None → confirm；对照全未知（无明确失效）仍冻结 attack。
+
+**测试**：新增 12 项（全局不变量 6、严格三态 3、明确失效优先 3），
+套件 **102 passed**；交叉回归（契约 + SCORE-004）**263 passed**；
+`git diff --check` 干净。
+
+## Review 状态
+
+- 六轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
+  163ab9c → 本轮 → 待第八轮复审。
+- B-003-R1 未提交改动（非本执行器产生）仍未触碰。
