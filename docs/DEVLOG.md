@@ -1,5 +1,44 @@
 # 修改日志
 
+## 2026-09-15 | SCORE-005 修复轮 9 按详细验收标准执行（Z Code `/tasks run` 链第 1 项）
+
+- **领取**：任务池更新（5a9835e，第九轮 3×P1 详细验收标准）后
+  `/tasks run` 领取 SCORE-005（带断言状态翻转 → in_progress/
+  awaiting_review；解析器确认不再可被重复领取）。
+- **标准 1-3 复核**：d277cc1 已实现——归一化先行（脏值不早退，
+  CORE_THESIS 优先裁决：risk+CORE_THESIS+confirm="false" → exit+
+  EXIT 双原因码）；安全阶段统一规范化（exit+timing=False 升级条件
+  清空、exit+score_down 不残留 RISK_STAGE_REDUCE）；veto code 从
+  结构化 veto_result 提取（弃用前缀猜测）。
+- **标准 4 补齐**：新增全量 veto code 遍历（8 code × 3 路径 +
+  多 veto 并存）与 risk/exit 条件一致性矩阵（gates × stage 迁移
+  条件清空、CORE_THESIS risk→exit 安全升级），**30 项**。
+- **测试**：套件 **139 passed**；交叉回归 **300 passed**；
+  diff-check 干净。
+- **状态**：按卡面要求不自行标记 done、不释放 SCORE-005A——
+  停止并等待第十轮独立复审。B-003-R1 未提交改动未触碰。
+
+
+## 2026-09-14 | SCORE-005 修复轮 10：复审 3×P1（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 归一化先行**：入口三态校验从早退改为归一化 + 标记——脏
+  confirm/retreat 归一化为 None 并记录 CONFIRM/RETREAT_STATUS_INVALID，
+  核心证伪门禁优先裁决（risk + CORE_THESIS + 脏 confirm → exit+EXIT
+  +双原因码，不再 risk+HOLD 只剩 INVALID）。
+- **[P1] 同阶段规范化**：安全不变量移除 `stage == preserved and
+  action == HOLD` 早退——exit + timing=False → 升级条件清空、原因码
+  重建（TIMING_NOT_READY 剔除、SAFETY_STAGE_PRESERVED/CURRENT_STAGE
+  追加），不再残留"入场时机触发价确认后重新评估"矛盾条件。
+- **[P1] veto code 结构化保留**：EVIDENCE_COVERAGE_LOW 等
+  SCORE-004 实际代码（不以 VETO_ 开头）从结构化 veto_result 提取后
+  全量合并——risk + score_down + 该 veto → 原因码完整保留；多 veto
+  并存全部保留。
+- **测试**：新增 9 项，套件 **115 passed**；交叉回归 **276 passed**；
+  diff-check 干净。
+- SCORE-005 维持 awaiting_fix 待第十轮复审；SCORE-005A 不释放；
+  B-003-R1 未提交改动未触碰。
+
+
 ## 2026-09-15 | SCORE-005 第九轮 findings 入池并解除脏树阻塞
 
 - 将第九轮独立复审的 3×P1 写入 SCORE-005 修复轮 9：核心证伪不得被
