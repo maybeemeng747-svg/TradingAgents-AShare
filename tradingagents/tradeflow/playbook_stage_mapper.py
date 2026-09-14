@@ -202,6 +202,24 @@ def map_playbook_stage(
     处于 risk/exit 时，任何普通门禁/未知/缺失分支都不得把阶段改写为
     hold/observe/trial（exit 亦不得降回 risk）。
     """
+    # [SCORE-005 修复轮 8] 入口统一严格三态校验：非 True/False/None 的
+    # confirm/retreat 脏值 → fail-closed（未持仓 observe+WAIT；已持仓
+    # 保留合法当前阶段并冻结 HOLD），任何后续路径都无法绕过
+    confirm_invalid = (
+        has_confirm_status is not None
+        and not isinstance(has_confirm_status, bool)
+    )
+    retreat_invalid = (
+        has_retreat_condition is not None
+        and not isinstance(has_retreat_condition, bool)
+    )
+    if confirm_invalid or retreat_invalid:
+        codes = (
+            ["CONFIRM_STATUS_INVALID"] if confirm_invalid else []
+        ) + (["RETREAT_CONDITION_INVALID"] if retreat_invalid else [])
+        stage, action = _frozen_held_stage(has_position, current_playbook_stage)
+        return _build(stage, action, codes, [], [], [])
+
     result = _map_playbook_stage_inner(
         research_evidence_confidence=research_evidence_confidence,
         thesis_quality=thesis_quality,
@@ -221,6 +239,29 @@ def map_playbook_stage(
 
 
 _SAFETY_STAGES = ("risk", "exit")
+
+
+# [SCORE-005 修复轮 8] 安全状态保留时可保留的事实性原因码（输入信号
+# 与 veto code）；动作/迁移类原因（RISK_STAGE_REDUCE、LADDER_*、
+# STAGE_PROGRESSION 等）在覆盖时剔除
+_FACTUAL_KEEP_CODES = frozenset({
+    "SCORE_DOWN", "RESEARCH_SCORE_LOW", "RESEARCH_SCORE_UNKNOWN",
+    "RESEARCH_SCORE_PARTIAL", "RESEARCH_SCORE_NOT_HIGH",
+    "EVIDENCE_COUNT_UNKNOWN", "CONFIRM_STATUS_UNKNOWN",
+    "RETREAT_CONDITION_UNKNOWN", "CONFIRM_STATUS_LOST",
+    "RETREAT_CONDITION_LOST", "CONFIRM_EVIDENCE_INSUFFICIENT",
+    "CONFIRM_STATUS_INVALID", "RETREAT_CONDITION_INVALID",
+    "ENTRY_TIMING_UNKNOWN", "ENTRY_TIMING_INVALID",
+    "PORTFOLIO_ALLOWED_UNKNOWN", "PORTFOLIO_ALLOWED_INVALID",
+    "VETO_RESULT_MISSING", "VETO_RESULT_NOT_A_DICT",
+    "VETO_BLOCKED_NOT_BOOL", "VETO_LIST_NOT_A_LIST",
+    "VETO_ITEM_MALFORMED", "VETO_BLOCKED_VETOTES_INCONSISTENT",
+    "VETO_STRUCTURE_CONFLICT", "VETO_ACTIVE", "VETO_NOTED",
+    "VETO_CORE_THESIS_FALSIFIED", "ENTRY_BLOCKED",
+    "HOLD_NO_RISK", "ALREADY_POSITION_STAGE_UNKNOWN",
+    "POSITION_UNKNOWN_NO_POSITION_ACTION", "POSITION_STATUS_INVALID",
+    "CURRENT_PLAYBOOK_STAGE_INVALID",
+})
 
 
 def _apply_safety_stage_invariant(
@@ -243,7 +284,7 @@ def _apply_safety_stage_invariant(
     if preserved not in _SAFETY_STAGES:
         return result
     stage = result.get("playbook_stage")
-    if stage == preserved:
+    if stage == preserved and result.get("execution_action") == "HOLD":
         return result
     if preserved == "risk" and stage == STAGE_EXIT:
         # 明确证伪信号驱动的安全升级（risk → exit 终态）
@@ -252,9 +293,15 @@ def _apply_safety_stage_invariant(
     guarded["playbook_stage"] = preserved
     guarded["playbook_action_label"] = PLAYBOOK_STAGE_LABELS[preserved]
     guarded["execution_action"] = "HOLD"
-    guarded["stage_reason_codes"] = list(
-        guarded.get("stage_reason_codes") or []
-    ) + ["SAFETY_STAGE_PRESERVED"]
+    # [SCORE-005 修复轮 8] 同步重建原因码与条件：剔除与保留阶段冲突的
+    # 动作/迁移原因（如 RISK_STAGE_REDUCE、"进入风控减仓"）与迁移条件，
+    # 保留事实性输入信号与 veto code
+    old_codes = list(guarded.get("stage_reason_codes") or [])
+    guarded["stage_reason_codes"] = [
+        c for c in old_codes if c in _FACTUAL_KEEP_CODES or c.startswith("VETO_")
+    ] + ["SAFETY_STAGE_PRESERVED", f"CURRENT_STAGE_{preserved.upper()}"]
+    guarded["upgrade_conditions"] = []
+    guarded["downgrade_conditions"] = []
     return guarded
 
 
@@ -631,29 +678,10 @@ def _progression_for_held(
     confirm_unknown = has_confirm_status is None
     retreat_unknown = has_retreat_condition is None
 
-    # ── 0. [SCORE-005 修复轮 7] confirm/retreat 严格三态校验：非
-    # True/False/None 的脏值（如字符串 "false"）→ *_INVALID 冻结当前
-    # 阶段，不得当作 False 改变生命周期 ──
-    confirm_invalid = (
-        has_confirm_status is not None
-        and not isinstance(has_confirm_status, bool)
-    )
-    retreat_invalid = (
-        has_retreat_condition is not None
-        and not isinstance(has_retreat_condition, bool)
-    )
-    if confirm_invalid or retreat_invalid:
-        codes = (
-            ["CONFIRM_STATUS_INVALID"] if confirm_invalid else []
-        ) + (["RETREAT_STATUS_INVALID"] if retreat_invalid else [])
-        return _build(
-            current_stage, "HOLD", codes,
-            ["修正确认/撤退字段类型后重新评估"], [], [],
-        )
-
-    # ── 1. [SCORE-005 修复轮 7] 明确失效信号优先于证据未知（修复轮 7
-    # P1-3）：confirm/retreat 明确 False → 目标 confirm/trial，即使
-    # evidence_count 未知也不得维持 attack ──
+    # ── 1. [SCORE-005 修复轮 7/8] 明确失效信号优先于证据未知：
+    # confirm/retreat 明确 False → 目标 confirm/trial，即使
+    # evidence_count 未知也不得维持 attack（严格三态校验已在入口
+    # 统一执行）──
     if explicit_confirm_loss or explicit_retreat_loss:
         target = STAGE_TRIAL if evidence_declined else STAGE_CONFIRM
 
@@ -695,6 +723,8 @@ def _progression_for_held(
             reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
         if explicit_confirm_loss:
             reason_codes.append("CONFIRM_STATUS_LOST")
+        if has_retreat_condition is False:
+            reason_codes.append("RETREAT_CONDITION_LOST")
         upgrade, downgrade = _ladder_conditions(target, [], [])
         return _build(target, "HOLD", reason_codes, upgrade, downgrade, [])
     if target_rank == current_rank:

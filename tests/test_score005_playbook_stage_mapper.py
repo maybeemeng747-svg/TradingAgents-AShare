@@ -927,7 +927,7 @@ class TestFixRound7StrictTriState:
         result = _base(has_position=True, current_playbook_stage="attack",
                        has_retreat_condition="false")
         assert result["playbook_stage"] == "attack"
-        assert "RETREAT_STATUS_INVALID" in _codes(result)
+        assert "RETREAT_CONDITION_INVALID" in _codes(result)
 
     def test_confirm_stage_survives_string_confirm_status(self):
         result = _base(has_position=True, current_playbook_stage="confirm",
@@ -962,3 +962,76 @@ class TestFixRound7ExplicitLossBeatsUnknownEvidence:
         assert result["playbook_stage"] == "attack"
         assert result["execution_action"] == "HOLD"
         assert "EVIDENCE_COUNT_UNKNOWN" in _codes(result)
+
+
+# ── [SCORE-005 修复轮 8] 入口三态校验覆盖 / 包装器原因码重建 / 撤退失效码 ────
+
+
+class TestFixRound8EntryTriStateCoverage:
+    def test_flat_position_with_string_confirm_status_fails_closed(self):
+        # [P1] 未持仓路径曾绕过三态校验：confirm+ENTER → 现在 fail-closed
+        result = _base(has_position=False, has_confirm_status="false")
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+
+    def test_flat_position_with_string_retreat_condition_fails_closed(self):
+        result = _base(has_position=False, has_retreat_condition="false")
+        assert result["playbook_stage"] == "observe"
+        assert result["execution_action"] == "WAIT"
+        assert "RETREAT_CONDITION_INVALID" in _codes(result)
+
+    def test_not_ready_gate_with_string_confirm_status_fails_closed(self):
+        # timing/portfolio 提前返回路径同样无法绕过入口校验
+        result = _base(has_position=True, current_playbook_stage="confirm",
+                       confirm_evidence_count=2, has_confirm_status="false",
+                       entry_timing_ok=False)
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "HOLD"
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+
+
+class TestFixRound8InvariantRebuildsReasons:
+    def test_exit_score_down_reasons_rebuilt_not_contradictory(self):
+        # [P1] current=exit + score_down：阶段保留 exit、动作冻结 HOLD，
+        # 原因码不得再携带 RISK_STAGE_REDUCE/进入风控减仓等矛盾语义
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       score_change="down")
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "HOLD"
+        assert "RISK_STAGE_REDUCE" not in _codes(result)
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+        assert "CURRENT_STAGE_EXIT" in _codes(result)
+        # 事实性输入信号保留（SCORE_DOWN 是真实输入）
+        assert "SCORE_DOWN" in _codes(result)
+        # 迁移条件同步清空（不再宣称"进入风控减仓"）
+        assert result["downgrade_conditions"] == []
+
+    def test_risk_score_down_reasons_rebuilt(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       score_change="down")
+        assert result["playbook_stage"] == "risk"
+        assert result["execution_action"] == "HOLD"
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+        assert "RISK_STAGE_REDUCE" not in _codes(result)
+
+
+class TestFixRound8RetreatLossCode:
+    def test_attack_retreat_loss_records_dedicated_code(self):
+        # [P2] 撤退条件明确失效：独立 RETREAT_CONDITION_LOST 原因码
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       confirm_evidence_count=2, has_confirm_status=True,
+                       has_retreat_condition=False)
+        assert result["playbook_stage"] == "confirm"
+        assert "STAGE_DOWNGRADED" in _codes(result)
+        assert "RETREAT_CONDITION_LOST" in _codes(result)
+        assert "CONFIRM_STATUS_LOST" not in _codes(result)
+
+    def test_retreat_loss_with_unknown_evidence_still_downgrades(self):
+        # 撤退明确失效优先于证据未知（修复轮 7 语义 + 独立原因码）
+        result = _base(has_position=True, current_playbook_stage="attack",
+                       confirm_evidence_count=None, has_confirm_status=True,
+                       has_retreat_condition=False)
+        assert result["playbook_stage"] == "confirm"
+        assert "STAGE_DOWNGRADED" in _codes(result)
+        assert "RETREAT_CONDITION_LOST" in _codes(result)

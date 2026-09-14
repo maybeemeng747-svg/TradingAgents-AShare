@@ -318,3 +318,31 @@ d277cc1 入库（81 个测试函数），本轮新增 4 项门禁保留测试一
 - 六轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
   163ab9c → 本轮 → 待第八轮复审。
 - B-003-R1 未提交改动（非本执行器产生）仍未触碰。
+
+## 修复轮 8（第八轮 review：2×P1 + 1×P2，2026-09-14）
+
+1. **[P1] 三态校验入口化**：confirm/retreat 严格三态校验从
+   `_progression_for_held` 上移到 `_map_playbook_stage_inner` 入口——
+   未持仓、timing/portfolio 提前返回等路径不再绕过（flat + 脏
+   confirm → observe+WAIT+CONFIRM_STATUS_INVALID，不再 confirm+ENTER）。
+   fail-closed 落点：未持仓 observe+WAIT；已持仓保留合法当前阶段并
+   冻结 HOLD。
+2. **[P1] 安全包装重建原因码与条件**：不变量覆盖时剔除与保留阶段
+   冲突的动作/迁移原因（RISK_STAGE_REDUCE 等），保留事实性输入信号
+   与 veto code（`_FACTUAL_KEEP_CODES` + VETO_ 前缀），追加
+   SAFETY_STAGE_PRESERVED + CURRENT_STAGE_*；upgrade/downgrade 条件
+   清空（不再残留"进入风控减仓"）。`stage == preserved` 但动作非
+   HOLD 时同样重建（risk + score_down → risk+HOLD 修复）。
+3. **[P2] 撤退失效独立原因码**：attack 因 has_retreat_condition=False
+   降级 confirm 时追加 RETREAT_CONDITION_LOST；命名家族统一为
+   RETREAT_CONDITION_*（INVALID/UNKNOWN/LOST）。
+
+**测试**：新增 7 项（入口覆盖 3、原因码重建 2、撤退失效码 2），套件
+**109 passed**；交叉回归（契约 + SCORE-004）**270 passed**；审核三条
+复现探针全 OK。
+
+## Review 状态
+
+- 七轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
+  163ab9c → 112e9f5 → 本轮 → 待第九轮复审。
+- B-003-R1 未提交改动（非本执行器产生）仍未触碰。
