@@ -198,13 +198,11 @@ def map_playbook_stage(
 ) -> Dict[str, Any]:
     """确定性映射入口（详见模块 docstring 的约束与返回契约）。
 
-    [SCORE-005 修复轮 7] 出口统一施加全局安全状态不变量：已持仓且当前
-    处于 risk/exit 时，任何普通门禁/未知/缺失分支都不得把阶段改写为
-    hold/observe/trial（exit 亦不得降回 risk）。
+    [SCORE-005 修复轮 7/10] 出口统一施加全局安全状态不变量；入口对
+    confirm/retreat 脏值**归一化为未知并记录 *_INVALID 标记**（不再
+    早退）——核心证伪门禁优先裁决，标记合并进最终原因码供审计。
     """
-    # [SCORE-005 修复轮 8] 入口统一严格三态校验：非 True/False/None 的
-    # confirm/retreat 脏值 → fail-closed（未持仓 observe+WAIT；已持仓
-    # 保留合法当前阶段并冻结 HOLD），任何后续路径都无法绕过
+    # [SCORE-005 修复轮 10] 入口归一化：脏值 → 未知 + INVALID 标记
     confirm_invalid = (
         has_confirm_status is not None
         and not isinstance(has_confirm_status, bool)
@@ -213,12 +211,11 @@ def map_playbook_stage(
         has_retreat_condition is not None
         and not isinstance(has_retreat_condition, bool)
     )
-    if confirm_invalid or retreat_invalid:
-        codes = (
-            ["CONFIRM_STATUS_INVALID"] if confirm_invalid else []
-        ) + (["RETREAT_CONDITION_INVALID"] if retreat_invalid else [])
-        stage, action = _frozen_held_stage(has_position, current_playbook_stage)
-        return _build(stage, action, codes, [], [], [])
+    invalid_markers = (
+        ["CONFIRM_STATUS_INVALID"] if confirm_invalid else []
+    ) + (["RETREAT_CONDITION_INVALID"] if retreat_invalid else [])
+    norm_confirm = None if confirm_invalid else has_confirm_status
+    norm_retreat = None if retreat_invalid else has_retreat_condition
 
     result = _map_playbook_stage_inner(
         research_evidence_confidence=research_evidence_confidence,
@@ -230,12 +227,49 @@ def map_playbook_stage(
         has_position=has_position,
         current_playbook_stage=current_playbook_stage,
         confirm_evidence_count=confirm_evidence_count,
-        has_confirm_status=has_confirm_status,
-        has_retreat_condition=has_retreat_condition,
+        has_confirm_status=norm_confirm,
+        has_retreat_condition=norm_retreat,
     )
-    return _apply_safety_stage_invariant(
+
+    # [SCORE-005 修复轮 10] 全局安全状态不变量（risk/exit 保留）
+    result = _apply_safety_stage_invariant(
         result, has_position=has_position, current_stage=current_playbook_stage,
     )
+
+    # [SCORE-005 修复轮 10] 标记与全部命中 veto code 合并进最终原因码
+    # （安全包装的白名单过滤不会丢失真实否决原因）
+    if invalid_markers:
+        if has_position is True and result.get("playbook_stage") == STAGE_EXIT:
+            # 核心证伪裁决优先：exit 结果保留，标记并入原因码
+            codes = list(result.get("stage_reason_codes") or [])
+            for marker in invalid_markers:
+                if marker not in codes:
+                    codes.append(marker)
+        else:
+            # 非证伪路径：脏字段 fail-closed——未持仓 observe+WAIT；
+            # 已持仓保留合法当前阶段并冻结 HOLD
+            stage, action = _frozen_held_stage(has_position, current_playbook_stage)
+            kept = [c for c in result["stage_reason_codes"]
+                    if c in _FACTUAL_KEEP_CODES or c.startswith("VETO_")]
+            codes = list(invalid_markers)
+            for c in kept:
+                if c not in codes:
+                    codes.append(c)
+            if has_position is True:
+                codes.append("SAFETY_STAGE_PRESERVED")
+            return _build(stage, action, codes, [], [], [])
+    codes = list(result.get("stage_reason_codes") or [])
+    for marker in invalid_markers:
+        if marker not in codes:
+            codes.append(marker)
+    if isinstance(veto_result, dict):
+        for v in veto_result.get("vetoes") or []:
+            if isinstance(v, dict) and v.get("veto_code"):
+                code = str(v["veto_code"])
+                if code not in codes:
+                    codes.append(code)
+    result["stage_reason_codes"] = codes
+    return result
 
 
 _SAFETY_STAGES = ("risk", "exit")
@@ -250,6 +284,7 @@ _FACTUAL_KEEP_CODES = frozenset({
     "EVIDENCE_COUNT_UNKNOWN", "CONFIRM_STATUS_UNKNOWN",
     "RETREAT_CONDITION_UNKNOWN", "CONFIRM_STATUS_LOST",
     "RETREAT_CONDITION_LOST", "CONFIRM_EVIDENCE_INSUFFICIENT",
+    "CONFIRM_EVIDENCE_COUNT_UNKNOWN", "CONFIRM_EVIDENCE_COUNT_INVALID",
     "CONFIRM_STATUS_INVALID", "RETREAT_CONDITION_INVALID",
     "ENTRY_TIMING_UNKNOWN", "ENTRY_TIMING_INVALID",
     "PORTFOLIO_ALLOWED_UNKNOWN", "PORTFOLIO_ALLOWED_INVALID",
@@ -284,8 +319,6 @@ def _apply_safety_stage_invariant(
     if preserved not in _SAFETY_STAGES:
         return result
     stage = result.get("playbook_stage")
-    if stage == preserved and result.get("execution_action") == "HOLD":
-        return result
     if preserved == "risk" and stage == STAGE_EXIT:
         # 明确证伪信号驱动的安全升级（risk → exit 终态）
         return result

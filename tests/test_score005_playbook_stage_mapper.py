@@ -1035,3 +1035,82 @@ class TestFixRound8RetreatLossCode:
         assert result["playbook_stage"] == "confirm"
         assert "STAGE_DOWNGRADED" in _codes(result)
         assert "RETREAT_CONDITION_LOST" in _codes(result)
+
+
+# ── [SCORE-005 修复轮 10] 归一化先行/同阶段规范化/veto code 全保留 ────────────
+
+
+class TestFixRound10NormalizationBeforeThesis:
+    def test_risk_core_thesis_with_dirty_confirm_adjudicates_exit(self):
+        # [P1] 畸形 confirm 字段不得吞掉最高优先级的证伪 EXIT：
+        # 归一化先行，核心证伪门禁优先裁决 → exit + EXIT + 双原因码
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       has_confirm_status="false",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "CORE_THESIS_FALSIFIED",
+                            "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
+                                                "ATTACK", "ADD_RISK"]}]})
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "EXIT"
+        assert "VETO_CORE_THESIS_FALSIFIED" in _codes(result)
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+
+    def test_exit_core_thesis_with_dirty_fields_keeps_exit(self):
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       has_confirm_status="false",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "CORE_THESIS_FALSIFIED",
+                            "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
+                                                "ATTACK", "ADD_RISK"]}]})
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "HOLD"
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+
+
+class TestFixRound10SameStageNormalization:
+    def test_exit_timing_false_rebuilds_contradictory_conditions(self):
+        # [P1] 同阶段早退不得保留矛盾迁移条件：
+        # exit+timing=False → 升级条件不再含"入场时机触发价确认后重新评估"
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       entry_timing_ok=False)
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "HOLD"
+        joined_upgrade = "".join(result["upgrade_conditions"])
+        assert "入场时机" not in joined_upgrade
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+        assert "CURRENT_STAGE_EXIT" in _codes(result)
+
+    def test_risk_timing_false_rebuilds_reasons(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       entry_timing_ok=False)
+        assert result["playbook_stage"] == "risk"
+        assert result["execution_action"] == "HOLD"
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+        assert "TIMING_NOT_READY" not in _codes(result)
+
+
+class TestFixRound10VetoCodePreservation:
+    def test_risk_score_down_keeps_structured_veto_code(self):
+        # [P1] SCORE-004 真实 veto code 不以 VETO_ 开头也必须完整保留
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       score_change="down",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "EVIDENCE_COVERAGE_LOW",
+                            "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
+                                                "ATTACK", "BUY_LEVEL_4",
+                                                "RISK_LEVEL_4"]}]})
+        assert result["playbook_stage"] == "risk"
+        assert "EVIDENCE_COVERAGE_LOW" in _codes(result)
+        assert "SAFETY_STAGE_PRESERVED" in _codes(result)
+
+    def test_risk_multiple_vetoes_all_preserved(self):
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       score_change="down",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "EVIDENCE_COVERAGE_LOW",
+                            "blocked_actions": ["ENTER"]},
+                           {"veto_code": "CASH_INSUFFICIENT",
+                            "blocked_actions": ["TRIAL"]}]})
+        codes = _codes(result)
+        assert "EVIDENCE_COVERAGE_LOW" in codes
+        assert "CASH_INSUFFICIENT" in codes

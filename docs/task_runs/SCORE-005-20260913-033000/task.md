@@ -346,3 +346,31 @@ d277cc1 入库（81 个测试函数），本轮新增 4 项门禁保留测试一
 - 七轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
   163ab9c → 112e9f5 → 本轮 → 待第九轮复审。
 - B-003-R1 未提交改动（非本执行器产生）仍未触碰。
+
+## 修复轮 10（第九轮 review：3×P1，2026-09-14）
+
+1. **[P1] 畸形字段吞掉核心证伪**：入口三态校验从"早退"改为"归一化 +
+   标记"——脏 confirm/retreat 归一化为 None 并记录
+   CONFIRM/RETREAT_STATUS_INVALID，随后核心证伪门禁**优先裁决**：
+   risk + CORE_THESIS + 脏 confirm → exit + EXIT + 双原因码
+   （不再 risk+HOLD 只剩 INVALID）。
+2. **[P1] 同阶段早退残留矛盾条件**：安全不变量改为**总是规范化**——
+   移除 `stage == preserved and action == HOLD` 早退；exit + timing
+   False → 升级条件清空（"入场时机触发价确认后重新评估"不再残留），
+   原因码重建（TIMING_NOT_READY 剔除、SAFETY_STAGE_PRESERVED +
+   CURRENT_STAGE_EXIT 追加）。
+3. **[P1] 白名单丢真实 veto code**：EVIDENCE_COVERAGE_LOW、
+   CASH_INSUFFICIENT 等不以 VETO_ 开头的 SCORE-004 实际代码改由
+   **结构化 veto_result 提取**后全量合并进最终原因码——不再按前缀
+   猜测。risk + score_down + EVIDENCE_COVERAGE_LOW → 原因码完整保留
+   （多 veto 并存全部保留）。
+
+**测试**：新增 9 项（归一化+证伪并存 2、同阶段规范化 2、veto code
+保留 2、既有对照 3），套件 **115 passed**；交叉回归（契约 + SCORE-004）
+**276 passed**；`git diff --check` 干净。
+
+## Review 状态
+
+- 七轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
+  163ab9c → 112e9f5 → c410b2c → 本轮 → 待第十轮复审。
+- B-003-R1 未提交改动（非本执行器产生）仍未触碰。
