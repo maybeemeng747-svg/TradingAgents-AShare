@@ -19,14 +19,14 @@ python scripts/audit_llm_config.py
 
 ## 当前本机主配置快照
 
-最后审计时间：2026-05-15
+最后审计时间：2026-09-15
 
 | 字段 | 当前值 |
 |------|--------|
 | provider | `openai` |
-| base_url | `https://open.bigmodel.cn/api/coding/paas/v4` |
-| quick_model | `glm-4.5-air` |
-| deep_model | `glm-5-turbo` |
+| base_url | `https://api.deepseek.com/v1` |
+| quick_model | `deepseek-flash` |
+| deep_model | `deepseek-flash` |
 | max_debate_rounds | `2` |
 | max_risk_discuss_rounds | `1` |
 
@@ -36,8 +36,8 @@ python scripts/audit_llm_config.py
 |-----------|------|------|
 | `openai:https://open.bigmodel.cn/api/coding/paas/v4` | `HAS_KEY` | 默认推荐，智谱 Coding Plan |
 | `openai:https://token-plan-cn.xiaomimimo.com/v1` | `HAS_KEY` | 小米 MiMo Token Plan |
-| `openai:https://api.deepseek.com` | `HAS_KEY` | DeepSeek，余额紧张时不要默认使用 |
-| `openai:https://api.deepseek.com/v1` | `HAS_KEY` | DeepSeek v1，余额紧张时不要默认使用 |
+| `openai:https://api.deepseek.com` | `HAS_KEY` | DeepSeek 旧端点 scope，保留兼容 |
+| `openai:https://api.deepseek.com/v1` | `HAS_KEY` | DeepSeek 当前 TA 配置 scope |
 
 ## 使用边界
 
@@ -50,13 +50,13 @@ python scripts/audit_llm_config.py
 
 ## 推荐默认
 
-当前建议默认用智谱 Coding Plan：
+当前 TA 日常分析建议使用 DeepSeek V4.1 Flash：
 
 ```text
 provider=openai
-base_url=https://open.bigmodel.cn/api/coding/paas/v4
-quick_model=glm-4.5-air
-deep_model=glm-5-turbo
+base_url=https://api.deepseek.com/v1
+quick_model=deepseek-flash
+deep_model=deepseek-flash
 ```
 
-如果这个端点不可用，先问用户要不要临时切到小米 MiMo Token Plan；不要自动切 DeepSeek。
+旧 `deepseek-v4-flash` / `deepseek-v4-pro` 配置仍由官方兼容，但新配置统一使用 `deepseek-flash`。切换模型名时使用 `warmup=false`，避免仅为配置迁移产生一次额外调用。

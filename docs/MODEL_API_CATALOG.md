@@ -16,15 +16,15 @@ python scripts/audit_llm_config.py
 
 ## 推荐默认
 
-当前本地默认建议优先用 **智谱 Coding Plan**：
+TA 日常分析建议使用 **DeepSeek V4.1 Flash**；代码执行器仍可优先使用智谱 Coding Plan，两者用途分开：
 
 | 字段 | 值 |
 |------|----|
 | provider | `openai` |
-| base_url | `https://open.bigmodel.cn/api/coding/paas/v4` |
-| quick_model | `glm-4.5-air` |
-| deep_model | `glm-5-turbo` |
-| key_scope | `openai:https://open.bigmodel.cn/api/coding/paas/v4` |
+| base_url | `https://api.deepseek.com/v1` |
+| quick_model | `deepseek-flash` |
+| deep_model | `deepseek-flash` |
+| key_scope | `openai:https://api.deepseek.com/v1` |
 
 ## 已整理端点
 
@@ -33,7 +33,7 @@ python scripts/audit_llm_config.py
 | `openai` | OpenAI | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | `gpt-4o` | 官方 OpenAI |
 | `zhipu` | Zhipu AI | `openai` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.5-air` | `glm-4.5` | 标准智谱 |
 | `zhipu-coding` | Zhipu Coding Plan | `openai` | `https://open.bigmodel.cn/api/coding/paas/v4` | `glm-4.5-air` | `glm-5-turbo` | 建议本地默认 |
-| `deepseek` | DeepSeek | `openai` | `https://api.deepseek.com/v1` | `deepseek-chat` | `deepseek-reasoner` | 余额低时避免默认使用 |
+| `deepseek` | DeepSeek V4.1 Flash | `openai` | `https://api.deepseek.com/v1` | `deepseek-flash` | `deepseek-flash` | 官方当前低成本模型；优先空闲时段运行 |
 | `moonshot` | Moonshot AI (Kimi) | `openai` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | `moonshot-v1-32k` | Kimi |
 | `xiaomi-mimo` | Xiaomi MiMo | `mimo` | `https://api.xiaomimimo.com/v1` | `mimo-v2.5` | `mimo-v2.5-pro` | MiMo 专用适配器 |
 | `xiaomi-token-plan` | Xiaomi MiMo Token Plan | `mimo` | `https://token-plan-cn.xiaomimimo.com/v1` | `mimo-v2.5` | `mimo-v2.5-pro` | Token Plan，MiMo 专用适配器 |
@@ -56,4 +56,4 @@ python scripts/audit_llm_config.py
 
 - 改模型配置时，如果不想自动 warmup，前端或 API 请求传 `warmup=false`。
 - 定时任务使用 `docs/SCHEDULER_TOKEN_GUARD.md` 里的开关。
-- DeepSeek 余额紧张时，不要把 `backend_url` 设置为 `https://api.deepseek.com/v1` 或 `https://api.deepseek.com`。
+- DeepSeek 使用峰谷定价；批量分析优先安排在北京时间工作日 `09:00-12:00`、`14:00-18:00` 之外或周末。

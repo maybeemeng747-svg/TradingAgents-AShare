@@ -2035,6 +2035,23 @@ def _user_config_overrides(user_id: Optional[str], db: Optional[Session] = None)
         return _query(own_db)
 
 
+def _canonicalize_runtime_model_aliases(config: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize retired model aliases without rewriting persisted user config."""
+    from tradingagents.llm_clients.model_catalog import canonicalize_deepseek_model
+
+    for key in (
+        "quick_think_llm",
+        "deep_think_llm",
+        "mid_think_llm",
+        "ultra_think_llm",
+    ):
+        config[key] = canonicalize_deepseek_model(
+            config.get(key),
+            config.get("backend_url"),
+        )
+    return config
+
+
 def _build_runtime_config(overrides: Dict[str, Any], user_id: Optional[str] = None, db: Optional[Session] = None) -> Dict[str, Any]:
     config = deepcopy(DEFAULT_CONFIG)
     server_fallback_enabled = os.getenv("ALLOW_SERVER_LLM_FALLBACK", "1").strip().lower() in ("1", "true", "yes", "on")
@@ -2081,6 +2098,8 @@ def _build_runtime_config(overrides: Dict[str, Any], user_id: Optional[str] = No
     if filtered_user_overrides or filtered_request_overrides:
         config["mid_think_llm"] = config.get("deep_think_llm") or config.get("quick_think_llm")
         config["ultra_think_llm"] = config.get("deep_think_llm") or config.get("quick_think_llm")
+
+    _canonicalize_runtime_model_aliases(config)
 
     if user_id and db is not None and auth_service.has_user_provider_keys(db, user_id):
         config["api_key"] = auth_service.get_user_provider_api_key(
@@ -6582,6 +6601,8 @@ def _build_pending_runtime_config(
         config["deep_think_llm"] = quick
     if not quick and deep:
         config["quick_think_llm"] = deep
+
+    _canonicalize_runtime_model_aliases(config)
 
     if updates.clear_api_key:
         config["api_key"] = ""

@@ -17092,3 +17092,9 @@ tests/test_v007_tradeflow_trial_e2e.py:   50 passed
 - **Status**: FAIL NEEDS_HUMAN
 - **Reason**: Codex unavailable (token/auth), review is mandatory
 - **Run archive**: docs/task_runs/B-003-R1-20260914-190004/
+
+## 2026-09-15 | DeepSeek V4.1 Flash 运行配置升级
+
+- TA 的 DeepSeek 模型目录与设置页统一为 `deepseek-flash`，quick/deep 两层使用同一低成本模型；保留官方旧模型名兼容，不改 API key scope。
+- `UnifiedChatOpenAI` 将 `deepseek-flash` 与旧 `deepseek-v4-*` 识别为思考模型，不再发送无效的 temperature/top_p 参数。
+- 更新模型 API 使用文档与回归测试；现有用户配置中的旧模型名在读取时按 DeepSeek 官方地址规范为 `deepseek-flash`，覆盖 API、scheduler 与直接客户端调用，不改生产数据库、不触发 live LLM。

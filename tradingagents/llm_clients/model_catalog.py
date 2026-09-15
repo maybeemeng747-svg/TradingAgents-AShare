@@ -11,7 +11,18 @@ from copy import deepcopy
 from typing import Any
 
 
-MODEL_API_CATALOG_VERSION = "2026-05-15"
+MODEL_API_CATALOG_VERSION = "2026-09-15"
+
+_DEEPSEEK_OFFICIAL_BASE_URLS = {
+    "https://api.deepseek.com",
+    "https://api.deepseek.com/v1",
+}
+_DEEPSEEK_LEGACY_MODEL_NAMES = {
+    "deepseek-chat",
+    "deepseek-reasoner",
+    "deepseek-v4-flash",
+    "deepseek-v4-pro",
+}
 
 
 MODEL_API_CATALOG: list[dict[str, Any]] = [
@@ -53,15 +64,15 @@ MODEL_API_CATALOG: list[dict[str, Any]] = [
     },
     {
         "id": "deepseek",
-        "label": "DeepSeek V4",
+        "label": "DeepSeek V4.1 Flash",
         "provider": "openai",
         "protocol": "OpenAI-compatible",
         "base_url": "https://api.deepseek.com/v1",
-        "quick_model": "deepseek-v4-flash",
-        "deep_model": "deepseek-v4-pro",
+        "quick_model": "deepseek-flash",
+        "deep_model": "deepseek-flash",
         "key_scope": "openai:https://api.deepseek.com/v1",
-        "status": "supported",
-        "cost_note": "DeepSeek V4: flash=1元/M in 2元/M out(1M ctx), pro=2.5折优惠至5/31.",
+        "status": "recommended",
+        "cost_note": "V4.1 Flash; off-peak pricing is half of peak pricing. Prefer off-peak runs.",
     },
     {
         "id": "moonshot",
@@ -180,3 +191,15 @@ def get_model_api_catalog() -> dict[str, Any]:
         "version": MODEL_API_CATALOG_VERSION,
         "items": deepcopy(MODEL_API_CATALOG),
     }
+
+
+def canonicalize_deepseek_model(model: Any, base_url: Any) -> Any:
+    """Map retired DeepSeek aliases to the current model on official endpoints."""
+    normalized_url = str(base_url or "").strip().rstrip("/").lower()
+    normalized_model = str(model or "").strip()
+    if (
+        normalized_url in _DEEPSEEK_OFFICIAL_BASE_URLS
+        and normalized_model.lower() in _DEEPSEEK_LEGACY_MODEL_NAMES
+    ):
+        return "deepseek-flash"
+    return model

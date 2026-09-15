@@ -9,6 +9,7 @@ from langchain_openai import ChatOpenAI
 _logger = logging.getLogger(__name__)
 
 from .base_client import BaseLLMClient
+from .model_catalog import canonicalize_deepseek_model
 from .rate_limiter import invoke_with_retry, ainvoke_with_retry
 from .validators import validate_model
 
@@ -66,7 +67,8 @@ class UnifiedChatOpenAI(ChatOpenAI):
             or "-r1" in model_lower
             or "thinking" in model_lower
             or "reasoning" in model_lower
-            or "deepseek-v4-pro" in model_lower
+            or model_lower == "deepseek-flash"
+            or model_lower.startswith("deepseek-v4-")
             or "reasoner" in model_lower  # deepseek-reasoner
         )
 
@@ -88,6 +90,7 @@ class OpenAIClient(BaseLLMClient):
         provider: str = "openai",
         **kwargs,
     ):
+        model = canonicalize_deepseek_model(model, base_url)
         super().__init__(model, base_url, **kwargs)
         self.provider = provider.lower()
 

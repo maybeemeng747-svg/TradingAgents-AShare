@@ -20,7 +20,7 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     { id: 'anthropic', label: 'Anthropic', provider: 'anthropic', baseUrl: '', protocol: 'Anthropic' },
     { id: 'google', label: 'Google Gemini', provider: 'google', baseUrl: '', protocol: 'Google' },
     { id: 'dashscope', label: '阿里云百炼（DashScope）', provider: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', protocol: 'OpenAI 兼容', defaultQuickModel: 'qwen-plus', defaultDeepModel: 'qwen-max' },
-    { id: 'deepseek', label: 'DeepSeek', provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', protocol: 'OpenAI 兼容', defaultQuickModel: 'deepseek-chat', defaultDeepModel: 'deepseek-reasoner' },
+    { id: 'deepseek', label: 'DeepSeek V4.1 Flash', provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', protocol: 'OpenAI 兼容', defaultQuickModel: 'deepseek-flash', defaultDeepModel: 'deepseek-flash' },
     { id: 'moonshot', label: 'Moonshot AI（Kimi）', provider: 'openai', baseUrl: 'https://api.moonshot.cn/v1', protocol: 'OpenAI 兼容', defaultQuickModel: 'moonshot-v1-8k', defaultDeepModel: 'moonshot-v1-32k' },
     { id: 'zhipu', label: '智谱 AI', provider: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', protocol: 'OpenAI 兼容', defaultQuickModel: 'glm-4.5-air', defaultDeepModel: 'glm-4.5' },
     { id: 'zhipu-coding', label: '智谱 Coding Plan', provider: 'openai', baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4', protocol: 'OpenAI 兼容', defaultQuickModel: 'glm-4.5-air', defaultDeepModel: 'glm-5-turbo' },
@@ -509,7 +509,7 @@ export default function Settings() {
                             value={quickThinkLlm}
                             onChange={e => setQuickThinkLlm(e.target.value)}
                             className="input w-full"
-                            placeholder={selectedPreset.defaultQuickModel || '例如：gpt-4.1-mini / deepseek-chat / moonshot-v1-8k'}
+                            placeholder={selectedPreset.defaultQuickModel || '例如：gpt-4.1-mini / deepseek-flash / moonshot-v1-8k'}
                             disabled={configLoading}
                         />
                     </div>
@@ -524,7 +524,7 @@ export default function Settings() {
                             value={deepThinkLlm}
                             onChange={e => setDeepThinkLlm(e.target.value)}
                             className="input w-full"
-                            placeholder={selectedPreset.defaultDeepModel || '例如：gpt-4.1 / deepseek-reasoner / kimi-k2-0905-preview'}
+                            placeholder={selectedPreset.defaultDeepModel || '例如：gpt-4.1 / deepseek-flash / kimi-k2-0905-preview'}
                             disabled={configLoading}
                         />
                     </div>
