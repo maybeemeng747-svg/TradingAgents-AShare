@@ -1212,3 +1212,48 @@ class TestFixRound9RiskExitConditionMatrix:
         assert result["playbook_stage"] == "exit"
         assert result["execution_action"] == "EXIT"
         assert "VETO_CORE_THESIS_FALSIFIED" in _codes(result)
+
+
+# ── [SCORE-005 修复轮 12] 未持仓证伪保留 + SAFETY 去重 ───────────────────────
+
+
+class TestFixRound12FlatThesisExitPreserved:
+    def test_flat_thesis_with_dirty_confirm_keeps_exit_wait(self):
+        # [P1] 未持仓证伪：exit + WAIT + 移出候选原因保留，
+        # 不得被脏字段冻结改写为 observe（阶段与原因矛盾）
+        result = _base(has_position=False, current_playbook_stage="trial",
+                       has_confirm_status="false",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "CORE_THESIS_FALSIFIED",
+                            "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
+                                                "ATTACK", "ADD_RISK"]}]})
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "WAIT"
+        assert "EXIT_MAPPED_TO_WAIT_NO_POSITION" in _codes(result)
+        assert "REMOVED_FROM_RESEARCH_CANDIDATES" in _codes(result)
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+
+    def test_flat_thesis_clean_signals_also_preserved(self):
+        # 对照：无脏字段时未持仓证伪同样 exit + WAIT
+        result = _base(has_position=False, current_playbook_stage="observe",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "CORE_THESIS_FALSIFIED",
+                            "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
+                                                "ATTACK", "ADD_RISK"]}]})
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "WAIT"
+
+
+class TestFixRound12SafetyCodeDeduplicated:
+    def test_safety_code_appears_exactly_once(self):
+        # [P2] risk + 畸形三态 + veto：SAFETY_STAGE_PRESERVED 只出现一次
+        result = _base(has_position=True, current_playbook_stage="risk",
+                       has_confirm_status="false",
+                       veto_result={"blocked": True, "vetoes": [
+                           {"veto_code": "EVIDENCE_COVERAGE_LOW",
+                            "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
+                                                "ATTACK", "BUY_LEVEL_4",
+                                                "RISK_LEVEL_4"]}]})
+        codes = _codes(result)
+        assert codes.count("SAFETY_STAGE_PRESERVED") == 1
+        assert "EVIDENCE_COVERAGE_LOW" in codes

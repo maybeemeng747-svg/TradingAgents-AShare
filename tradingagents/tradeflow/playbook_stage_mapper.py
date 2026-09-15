@@ -253,16 +253,17 @@ def map_playbook_stage(
     result["stage_reason_codes"] = codes
 
     if invalid_markers:
-        # [SCORE-005 修复轮 11] CORE_THESIS 证伪裁决优先：exit 结果保留
-        # （任务卡规则 4：已持仓 exit + EXIT），标记作为审计事实并入
-        if has_position is True and result.get("playbook_stage") == STAGE_EXIT:
-            result["stage_reason_codes"] = list(codes)
+        # [SCORE-005 修复轮 12] CORE_THESIS 证伪裁决优先：inner 产出的
+        # exit 阶段保留（已持仓 EXIT / 未持仓 WAIT + 移出候选，任务卡
+        # 规则 4），标记已并入原因码——不被 _frozen_held_stage 覆盖成
+        # observe 造成阶段与原因矛盾
+        if result.get("playbook_stage") == STAGE_EXIT:
             return result
         # 脏字段 fail-closed：未持仓 observe+WAIT；已持仓保留合法当前
         # 阶段并冻结 HOLD；SAFETY_STAGE_PRESERVED 仅用于 risk/exit
-        # 安全阶段（trial/confirm/attack 冻结不冒充安全保留）
+        # 安全阶段（trial/confirm/attack 冻结不冒充安全保留），且去重
         stage, action = _frozen_held_stage(has_position, current_playbook_stage)
-        if stage in ("risk", "exit"):
+        if stage in ("risk", "exit") and "SAFETY_STAGE_PRESERVED" not in codes:
             codes.append("SAFETY_STAGE_PRESERVED")
         return _build(stage, action, codes, [], [], [])
     return result

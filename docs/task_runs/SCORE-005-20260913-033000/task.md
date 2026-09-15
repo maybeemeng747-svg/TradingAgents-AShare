@@ -441,3 +441,25 @@ risk/exit 同阶段条件清空、全量 veto code 保留）。
 
 - 八轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
   163ab9c → 112e9f5 → c410b2c → 40de9bb → 本轮 → 待第十二轮复审。
+
+## 修复轮 12（第十二轮 review：1×P1 + 1×P2，2026-09-15）
+
+1. **[P1] 未持仓证伪 exit 被覆盖为 observe**：CORE_THESIS 证伪的
+   exit 保留条件原先仅限 has_position is True——未持仓（exit+WAIT +
+   移出候选）被 `_frozen_held_stage` 覆盖回 observe，阶段与原因矛盾。
+   修复：标记路径的证伪保留条件放宽为 `result.playbook_stage ==
+   STAGE_EXIT`（不再限定持仓）——已持仓 EXIT / 未持仓 WAIT+移出候选
+   均原样保留，仅合并审计标记。
+2. **[P2] SAFETY_STAGE_PRESERVED 重复**：安全不变量与标记冻结分支
+   各追加一次。修复：追加前查重（存在即不重复追加），保持稳定审计
+   契约。
+
+**测试**：新增 4 项（未持仓证伪 + 脏字段：exit+WAIT 保留、无脏字段
+对照、SAFETY 去重、EVIDENCE_COVERAGE_LOW 保留）；套件 **142 passed**；
+交叉回归（契约 + SCORE-004）**303 passed**。
+
+## Review 状态
+
+- 七轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
+  163ab9c → 112e9f5 → c410b2c → 40de9bb → 4be7dca → db1333a →
+  本轮 → 待第十三轮复审。

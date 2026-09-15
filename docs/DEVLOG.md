@@ -1,5 +1,18 @@
 # 修改日志
 
+## 2026-09-15 | SCORE-005 修复轮 12：复审 1×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 未持仓证伪 exit 被覆盖**：CORE_THESIS 证伪的 exit 保留条件
+  原先仅限 has_position is True——未持仓（exit+WAIT+移出候选）被
+  `_frozen_held_stage` 覆盖回 observe，阶段与原因矛盾。修复：标记
+  路径的证伪保留放宽为 `result.playbook_stage == STAGE_EXIT`（已持仓
+  EXIT / 未持仓 WAIT+移出候选均保留），标记并入原因码。
+- **[P2] SAFETY_STAGE_PRESERVED 重复**：不变量与标记冻结分支各追加
+  一次。修复：追加前查重。
+- **测试**：新增 4 项；套件 **142 passed**；交叉回归 **303 passed**。
+- SCORE-005 维持 awaiting_fix 待第十三轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-15 | SCORE-005 修复轮 11：复审 2×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] 证伪 EXIT 保留**：安全不变量新增 exit+EXIT 保留分支——
