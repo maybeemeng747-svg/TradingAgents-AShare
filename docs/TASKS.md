@@ -58,7 +58,7 @@
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
-| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **ready（第九轮 Codex review 补修：3×P1）** | 40-60 |
+| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **blocked-review（修复轮9~12 已提交，等第十轮 Codex 独立复审）** | 40-60 |
 | 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **blocked-auto（等待 SCORE-005 review PASS）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
@@ -887,7 +887,7 @@
 176. `SCORE-002`：复用 TradeFlow 现有因子生成 `entry_timing` 评分卡（P1，done，SCORE-002-20260723-023857）。
 177. `SCORE-003`：账户上下文 `portfolio_fit` 评分卡（P1，blocked-auto，依赖 SCORE-001）。
 178. `SCORE-004`：八类硬性否决统一门禁（P0，done — Codex review PASS 2026-09-13 三轮复审收口；实现与档案见 `docs/task_runs/SCORE-004-20260913-025704/`，旧 NEEDS_HUMAN 空运行档案保留）。
-179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，ready，SCORE-004 review PASS 后已释放）。
+179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，blocked-review，修复轮 9~12 已提交：40de9bb/4be7dca/db1333a/0f6e70c，待第十轮 Codex 独立复审）。
 179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，blocked-auto，依赖 SCORE-005）。
 179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，blocked-auto，依赖 SCORE-005A）。
 179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，blocked-auto，依赖 SCORE-005B）。
@@ -6564,7 +6564,7 @@
 ### SCORE-005: 四卡结果到七阶段与动作语义的确定性映射（P1）
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
-- **状态**：in_progress / awaiting_review（Z Code 2026-09-15 `/tasks run` 领取修复轮 9；d277cc1 已实现归一化先行/同阶段规范化/veto code 结构化保留，本轮补齐全量 veto code 遍历与 risk/exit 条件一致性矩阵，完成后停止等待第十轮独立复审）
+- **状态**：blocked-review（修复轮 9~12 已全部提交：40de9bb 归一化先行 / 4be7dca 全量 veto 遍历与一致性矩阵 / db1333a 证伪 EXIT 保留 / 0f6e70c 未持仓证伪 exit 保留与 SAFETY 码去重；2026-09-15 19:00 主控核验专项+交叉回归 303 passed、git diff --check 干净；第十轮独立复审因 Codex usage limit 中断（22:44 恢复）；cron 无权建定时重试，续跑指令见 logs/auto_dev/CONTINUE.md，2026-09-16 19:00 cron 接续；PASS 前不标 done、不释放 SCORE-005A）
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true
