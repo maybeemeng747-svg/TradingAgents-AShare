@@ -1,6 +1,6 @@
 # 任务池
 
-> 最后更新：2026-09-15
+> 最后更新：2026-09-16
 
 ---
 
@@ -58,14 +58,14 @@
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
-| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **blocked-review（修复轮9~12 已提交，等第十轮 Codex 独立复审）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **blocked-auto（等待 SCORE-005 review PASS）** | 45-65 |
+| 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **ready（SCORE-005 review PASS 后释放）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
 | 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **done（Codex 独立 review PASS，commit 4df042f，215 passed）** | 20-40 |
 
-> **2026-09-15 续航更新**：B-003-R1 已独立复审收口。剩余 SCORE-005 修复轮 7 与 SCORE-005A~005D 的实现工时约 190-275 分钟；计入每个依赖节点的独立 Codex review、修复缓冲和状态收口，预计约 245-360 分钟（约 4.1-6 小时）。均可使用 fixture/mock 完成，不需要 live LLM、付费接口、生产数据库或真实飞书发送。当前只允许 Z Code 领取 `SCORE-005` 修复轮 7；`SCORE-005A~005D` 必须等待各自直接依赖通过独立 Codex review 后逐项释放，不能因用户要求“连续开发”而跳过门禁。UNKNOWN、超时、测试失败或来源不明脏树一律停止。`PLAYBOOK-002` 虽已解除战略暂停，但其“至少一次真实交易日回放”前置尚无可核验证据，因此继续 blocked-human；本批 SCORE-005A~005D 不实现计划仓位百分比、三笔法数量或观察仓生命周期，避免与 PLAYBOOK-002~005 越界重叠。
+> **2026-09-16 五小时执行包**：SCORE-005 已在第十五轮 Codex 独立复审中通过，直接下游 `SCORE-005A` 释放为 ready；`SCORE-005B~005D` 继续按 A→B→C→D 串行依赖自动释放。剩余实现工时约 150-215 分钟；计入每节点独立 review、修复缓冲和状态收口，预计约 245-360 分钟（约 4.1-6 小时）。均使用 fixture/mock，不需要 live LLM、付费接口、生产数据库或真实飞书发送。每项 review PASS 后才可释放下一项；UNKNOWN、超时、测试失败或来源不明脏树立即停止。`PLAYBOOK-002` 的真实交易日回放前置仍未满足，继续 blocked-human；本批不实现计划仓位百分比、三笔法数量或观察仓生命周期。
 
 > **2026-09-12 调度治理（主控AI全机核查）**：OpenClaw automations（gateway API 权威视图，含 disabled）、用户 crontab、/etc/crontab、用户/系统 LaunchAgents、launchctl、TA scheduler、`~/.openclaw/cron` 存储全部核查——**当前不存在任何存活的 19:00 自动开发 cron**（此前「两个同名 19:00 cron」为过时信息，仅 `jobs.json.bak` 历史备份残留 `0 18 * * *` 自动开发推进与禁用的 `0 19 * * 1-5` 盘后任务）；auto_dev_loop 无进程、无锁。**自动开发保持停摆**：本批次任务不得被任何定时器自动领取，只能由孟手动触发或经其批准恢复调度后领取；任何执行器领取前必须确认工作树干净且同一工作树只有一个执行者。
 
@@ -887,8 +887,8 @@
 176. `SCORE-002`：复用 TradeFlow 现有因子生成 `entry_timing` 评分卡（P1，done，SCORE-002-20260723-023857）。
 177. `SCORE-003`：账户上下文 `portfolio_fit` 评分卡（P1，blocked-auto，依赖 SCORE-001）。
 178. `SCORE-004`：八类硬性否决统一门禁（P0，done — Codex review PASS 2026-09-13 三轮复审收口；实现与档案见 `docs/task_runs/SCORE-004-20260913-025704/`，旧 NEEDS_HUMAN 空运行档案保留）。
-179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，blocked-review，修复轮 9~12 已提交：40de9bb/4be7dca/db1333a/0f6e70c，待第十轮 Codex 独立复审）。
-179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，blocked-auto，依赖 SCORE-005）。
+179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，done — 第十五轮 Codex 独立 review PASS，最终修复 commit `7821393`，专项 148 passed、交叉回归 309 passed）。
+179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，ready，SCORE-005 review PASS 后释放）。
 179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，blocked-auto，依赖 SCORE-005A）。
 179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，blocked-auto，依赖 SCORE-005B）。
 179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，blocked-auto，依赖 SCORE-005C；fixture-only）。
@@ -6564,7 +6564,7 @@
 ### SCORE-005: 四卡结果到七阶段与动作语义的确定性映射（P1）
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
-- **状态**：blocked-review（修复轮 9~12 已全部提交：40de9bb 归一化先行 / 4be7dca 全量 veto 遍历与一致性矩阵 / db1333a 证伪 EXIT 保留 / 0f6e70c 未持仓证伪 exit 保留与 SAFETY 码去重；2026-09-15 19:00 主控核验专项+交叉回归 303 passed、git diff --check 干净；第十轮独立复审因 Codex usage limit 中断（22:44 恢复）；cron 无权建定时重试，续跑指令见 logs/auto_dev/CONTINUE.md，2026-09-16 19:00 cron 接续；PASS 前不标 done、不释放 SCORE-005A）
+- **状态**：done（2026-09-16 第十五轮 Codex 独立 review PASS；最终修复 commit `7821393`；专项 148 passed、PLAYBOOK-001/SCORE-004 交叉回归 309 passed、`git diff --check` 通过）
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true
@@ -6607,7 +6607,7 @@
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：blocked-auto — 等待 SCORE-005 独立 Codex review PASS
+- **状态**：ready — SCORE-005 已于 2026-09-16 第十五轮 Codex 独立 review PASS
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
