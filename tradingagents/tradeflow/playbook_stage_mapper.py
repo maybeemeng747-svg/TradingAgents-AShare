@@ -236,39 +236,35 @@ def map_playbook_stage(
         result, has_position=has_position, current_stage=current_playbook_stage,
     )
 
-    # [SCORE-005 修复轮 10] 标记与全部命中 veto code 合并进最终原因码
-    # （安全包装的白名单过滤不会丢失真实否决原因）
-    if invalid_markers:
-        if has_position is True and result.get("playbook_stage") == STAGE_EXIT:
-            # 核心证伪裁决优先：exit 结果保留，标记并入原因码
-            codes = list(result.get("stage_reason_codes") or [])
-            for marker in invalid_markers:
-                if marker not in codes:
-                    codes.append(marker)
-        else:
-            # 非证伪路径：脏字段 fail-closed——未持仓 observe+WAIT；
-            # 已持仓保留合法当前阶段并冻结 HOLD
-            stage, action = _frozen_held_stage(has_position, current_playbook_stage)
-            kept = [c for c in result["stage_reason_codes"]
-                    if c in _FACTUAL_KEEP_CODES or c.startswith("VETO_")]
-            codes = list(invalid_markers)
-            for c in kept:
-                if c not in codes:
-                    codes.append(c)
-            if has_position is True:
-                codes.append("SAFETY_STAGE_PRESERVED")
-            return _build(stage, action, codes, [], [], [])
-    codes = list(result.get("stage_reason_codes") or [])
-    for marker in invalid_markers:
-        if marker not in codes:
-            codes.append(marker)
+    # [SCORE-005 修复轮 11] 统一合并：INVALID 标记 + 全部命中 veto code
+    # ——先于任何 fail-closed 返回执行，确保所有路径（含脏字段冻结）
+    # 都保留真实否决原因，不再依赖 VETO_ 前缀或固定白名单猜测
+    veto_codes: List[str] = []
     if isinstance(veto_result, dict):
         for v in veto_result.get("vetoes") or []:
             if isinstance(v, dict) and v.get("veto_code"):
-                code = str(v["veto_code"])
-                if code not in codes:
-                    codes.append(code)
+                veto_codes.append(str(v["veto_code"]))
+    veto_codes = sorted(set(veto_codes))
+
+    codes = list(result.get("stage_reason_codes") or [])
+    for c in invalid_markers + veto_codes:
+        if c not in codes:
+            codes.append(c)
     result["stage_reason_codes"] = codes
+
+    if invalid_markers:
+        # [SCORE-005 修复轮 11] CORE_THESIS 证伪裁决优先：exit 结果保留
+        # （任务卡规则 4：已持仓 exit + EXIT），标记作为审计事实并入
+        if has_position is True and result.get("playbook_stage") == STAGE_EXIT:
+            result["stage_reason_codes"] = list(codes)
+            return result
+        # 脏字段 fail-closed：未持仓 observe+WAIT；已持仓保留合法当前
+        # 阶段并冻结 HOLD；SAFETY_STAGE_PRESERVED 仅用于 risk/exit
+        # 安全阶段（trial/confirm/attack 冻结不冒充安全保留）
+        stage, action = _frozen_held_stage(has_position, current_playbook_stage)
+        if stage in ("risk", "exit"):
+            codes.append("SAFETY_STAGE_PRESERVED")
+        return _build(stage, action, codes, [], [], [])
     return result
 
 
@@ -319,6 +315,11 @@ def _apply_safety_stage_invariant(
     if preserved not in _SAFETY_STAGES:
         return result
     stage = result.get("playbook_stage")
+    # [SCORE-005 修复轮 11] CORE_THESIS 驱动的 exit+EXIT 保留（任务卡
+    # 规则 4：已持仓 exit + EXIT）——证伪不得被改写成 HOLD
+    if preserved == STAGE_EXIT and stage == STAGE_EXIT \
+            and result.get("execution_action") == "EXIT":
+        return result
     if preserved == "risk" and stage == STAGE_EXIT:
         # 明确证伪信号驱动的安全升级（risk → exit 终态）
         return result

@@ -1,5 +1,23 @@
 # 修改日志
 
+## 2026-09-15 | SCORE-005 修复轮 11：复审 2×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 证伪 EXIT 保留**：安全不变量新增 exit+EXIT 保留分支——
+  CORE_THESIS 驱动的 exit+EXIT（已持仓 exit 契约，任务卡规则 4）
+  不再被改写为 HOLD；risk→exit 升级与 exit 稳态分别保留。固化错误
+  预期的旧测试更正。
+- **[P1] veto code 全路径保留**：INVALID 标记与全部命中 veto code
+  的统一合并移到任何 fail-closed 返回之前——脏字段冻结路径不再丢失
+  EVIDENCE_COVERAGE_LOW 等真实 SCORE-004 代码（弃用 VETO_ 前缀与
+  白名单猜测，直接从结构化 veto_result 提取）。
+- **[P2] 命名统一与独立原因码**：RETREAT_STATUS_INVALID →
+  RETREAT_CONDITION_INVALID；撤退条件明确失效降级追加
+  RETREAT_CONDITION_LOST。
+- **测试**：新增 3 项 + 更正 1 项；套件 **139 passed**；交叉回归
+  **300 passed**；diff-check 干净；全部复现探针复核通过。
+- SCORE-005 维持 awaiting_fix 待第十二轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-15 | SCORE-005 修复轮 9 按详细验收标准执行（Z Code `/tasks run` 链第 1 项）
 
 - **领取**：任务池更新（5a9835e，第九轮 3×P1 详细验收标准）后

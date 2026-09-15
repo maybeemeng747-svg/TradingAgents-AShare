@@ -1056,6 +1056,8 @@ class TestFixRound10NormalizationBeforeThesis:
         assert "CONFIRM_STATUS_INVALID" in _codes(result)
 
     def test_exit_core_thesis_with_dirty_fields_keeps_exit(self):
+        # [修复轮 11] 已持仓 exit 契约：CORE_THESIS + current=exit →
+        # exit + EXIT（脏字段归一化为 INVALID 审计事实，不改写动作）
         result = _base(has_position=True, current_playbook_stage="exit",
                        has_confirm_status="false",
                        veto_result={"blocked": True, "vetoes": [
@@ -1063,7 +1065,8 @@ class TestFixRound10NormalizationBeforeThesis:
                             "blocked_actions": ["ENTER", "TRIAL", "CONFIRM",
                                                 "ATTACK", "ADD_RISK"]}]})
         assert result["playbook_stage"] == "exit"
-        assert result["execution_action"] == "HOLD"
+        assert result["execution_action"] == "EXIT"
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
         assert "CONFIRM_STATUS_INVALID" in _codes(result)
 
 

@@ -416,3 +416,28 @@ d277cc1 入库（81 个测试函数），本轮新增 4 项门禁保留测试一
   不自行标记 done、不释放 SCORE-005A，等待第十轮独立复审。
 - B-003-R1 未提交改动（非本执行器产生）未触碰；DEVLOG 待提交变更
   留待用户处置。
+
+## 修复轮 11（第十一轮 review：2×P1 + 1×P2，2026-09-15）
+
+1. **[P1] 证伪 EXIT 不再被安全包装覆盖**：`_apply_safety_stage_invariant`
+   新增 exit+EXIT 保留分支——CORE_THESIS 驱动的 exit+EXIT（已持仓
+   exit 契约，任务卡规则 4）不再被改写为 HOLD；risk→exit 升级与
+   exit 稳态分别保留。固化错误预期的旧测试已更正为 exit+EXIT。
+2. **[P1] veto code 统一合并前移**：INVALID 标记与全部命中 veto code
+   的合并移到**任何 fail-closed 返回之前**——脏字段冻结路径不再丢失
+   EVIDENCE_COVERAGE_LOW 等真实 SCORE-004 代码（弃用 VETO_ 前缀与
+   白名单猜测，直接从结构化 veto_result 提取）。
+3. **[P2] 撤退失效命名与原因码**：RETREAT_STATUS_INVALID →
+   RETREAT_CONDITION_INVALID（与 RETREAT_CONDITION_UNKNOWN/LOST 家族
+   统一）；attack 因撤退条件明确 False 降级 confirm 时追加独立
+   RETREAT_CONDITION_LOST 原因码。
+
+**测试**：新增 3 项回归 + 更正 1 项固化错误预期的旧测试；套件
+**139 passed**；交叉回归（契约 + SCORE-004）**300 passed**；
+`git diff --check` 干净。全部复现探针复核通过（畸形+证伪并存、
+risk/exit 同阶段条件清空、全量 veto code 保留）。
+
+## Review 状态
+
+- 八轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
+  163ab9c → 112e9f5 → c410b2c → 40de9bb → 本轮 → 待第十二轮复审。
