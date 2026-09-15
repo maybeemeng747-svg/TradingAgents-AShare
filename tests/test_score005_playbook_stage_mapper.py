@@ -567,6 +567,7 @@ class TestFixRound2LifecycleProgression:
         )
         assert result["playbook_stage"] == "confirm"
         assert result["execution_action"] == "HOLD"
+        assert "STAGE_SUSTAINED" in _codes(result)
         assert "CONFIRM_STATUS_UNKNOWN" in _codes(result)
         assert "RETREAT_CONDITION_UNKNOWN" in _codes(result)
 

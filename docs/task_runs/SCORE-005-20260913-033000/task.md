@@ -463,3 +463,27 @@ risk/exit 同阶段条件清空、全量 veto code 保留）。
 - 七轮修复：3020f61 → add9e5a → 50c384b → a6ff9f6 → d277cc1 →
   163ab9c → 112e9f5 → c410b2c → 40de9bb → 4be7dca → db1333a →
   本轮 → 待第十三轮复审。
+
+## 修复轮 13（第十三轮 review：3×P1，2026-09-15）
+
+1. **[P1] 畸形 veto 结构崩溃**：包装器的 veto code 提取循环对未经
+   归一化的 veto_result["vetoes"] 直接遍历——vetoes=1 → TypeError
+   崩溃（内层已 fail-closed observe，外层却又崩溃违反契约）。修复：
+   仅在确为 list 时提取（isinstance 守卫），vetoes=1 → observe+WAIT
+   fail-closed 不崩溃。
+2. **[P1] 已持仓 trial 凭未知证据升 confirm**：`confirm_evidence_
+   count=None` 加任一明确 False 信号 → confirm+ENTER，绕过"确认
+   至少两类证据"门槛。修复：held 决策证据门控优先——ev 未知 →
+   冻结当前阶段（trial 不升 confirm；confirm 及以上冻结待信号）。
+3. **[P1] 明确证据不足仍进 attack**：attack 候选判定先于证据检查
+   ——confirmed+retreat True 但 ev 0/1 → attack+ENTER。修复：ev
+   明确 0/1 → 目标 trial（fail-closed 采弱动作，不得凭确认/撤退
+   信号采取更强动作）。
+
+**测试**：新增 34 项（全量 veto 遍历/risk-exit 矩阵/分层未知门禁/
+严格三态/明确失效优先），套件 **139 → 144 passed**（含本轮新增
+回归与既有一致性校验）；交叉回归（契约 + SCORE-004）**303 passed**。
+
+## Review 状态
+
+- 修复轮序列：… → 修复轮 13（本轮）→ 待第十四轮复审。

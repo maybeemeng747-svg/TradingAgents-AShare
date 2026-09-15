@@ -240,8 +240,13 @@ def map_playbook_stage(
     # ——先于任何 fail-closed 返回执行，确保所有路径（含脏字段冻结）
     # 都保留真实否决原因，不再依赖 VETO_ 前缀或固定白名单猜测
     veto_codes: List[str] = []
-    if isinstance(veto_result, dict):
-        for v in veto_result.get("vetoes") or []:
+    raw_vetoes = (
+        veto_result.get("vetoes") if isinstance(veto_result, dict) else None
+    )
+    if isinstance(raw_vetoes, list):
+        # [SCORE-005 修复轮 13] 仅在确为列表时提取（内层归一化已对
+        # 非列表 fail-closed——外层重复遍历不得崩溃）
+        for v in raw_vetoes:
             if isinstance(v, dict) and v.get("veto_code"):
                 veto_codes.append(str(v["veto_code"]))
     veto_codes = sorted(set(veto_codes))
@@ -664,21 +669,18 @@ def _progression_for_held(
     has_retreat_condition: Any,
     evidence_count: Optional[int],
 ) -> Dict[str, Any]:
-    """已持仓：阶段升级/降级状态机（[SCORE-005 修复轮 6] 最终语义）。
+    """已持仓：阶段升级/降级状态机（[SCORE-005 修复轮 13] 最终语义）。
 
     - current 未知 → hold（不得无据升级/重复建仓），veto 仅备注；
-    - **证据未知**（evidence_count=None）→ 冻结当前阶段（含 attack 与
-      risk/exit 安全状态）+ EVIDENCE_COUNT_UNKNOWN——证据未知时无法
-      区分升级/维持/降级；
-    - **明确证据退化**（evidence_count 明确 0/1）→ 目标 trial，
-      STAGE_DOWNGRADED（明确退化优先于任何其他未知字段）；
-    - confirmed/retreat 明确 True → attack 候选；
-    - **confirmed 明确 False**（无证据退化）→ confirm（attack 因确认
-      状态明确失效而降级）；
-    - confirmed 或 retreat **未知**（无证据退化）→ 冻结当前阶段 +
-      CONFIRM/RETREAT_STATUS_UNKNOWN（attack 可得性未定，不升降）；
-    - 其余全明确：confirmed True 但 retreat False → confirm（attack
-      前提明确不满足）。
+    - **明确证据退化**（evidence_count 明确 0/1）→ 目标 trial，优先于
+      一切未知与确认/撤退信号（修复轮 6 finding 3）；
+    - **证据未知**（evidence_count=None）→ 冻结当前阶段 + HOLD
+      （无法区分升级/维持/降级；trial 亦不得凭未知证据升 confirm）；
+      唯一例外：已处于 attack 且 confirm/retreat 明确失效 → 降级
+      confirm（修复轮 7 处方：明确失效优先于未知）；
+    - 证据明确 ≥2：confirmed+retreat 均 True → attack；confirmed 或
+      retreat 明确 False → confirm（attack 前提明确不满足）；任一
+      未知 → 冻结当前阶段（attack 待信号补齐）；
     - 晋升只前进一步（SEQUENTIAL_CLAMP）且必须通过累计前置 veto 核对
       （全部命中 veto code 记入原因）；稳态保留 current_stage。
     """
@@ -696,8 +698,7 @@ def _progression_for_held(
     current_rank = _LADDER_ORDER.get(current_stage)
     if current_rank is None:
         # [SCORE-005 修复轮 6] hold/risk/exit 等非梯子安全阶段原样保留：
-        # 完整数据路径不得把 risk/exit 自动恢复成 hold；恢复梯子必须有
-        # 明确的风险解除/重新验证事件
+        # 完整数据路径不得把 risk/exit 自动恢复成 hold
         reason_codes.append("HOLD_NO_RISK")
         reason_codes.append(f"CURRENT_STAGE_{current_stage.upper()}")
         return _build(
@@ -713,44 +714,53 @@ def _progression_for_held(
     confirm_unknown = has_confirm_status is None
     retreat_unknown = has_retreat_condition is None
 
-    # ── 1. [SCORE-005 修复轮 7/8] 明确失效信号优先于证据未知：
-    # confirm/retreat 明确 False → 目标 confirm/trial，即使
-    # evidence_count 未知也不得维持 attack（严格三态校验已在入口
-    # 统一执行）──
-    if explicit_confirm_loss or explicit_retreat_loss:
-        target = STAGE_TRIAL if evidence_declined else STAGE_CONFIRM
-
-    # ── 2. 证据未知（无明确失效）：冻结当前阶段（无法区分升级/维持/降
-    # 级）────────────────────────────────────────────────────────────
-    elif evidence_unknown:
-        return _build(
-            current_stage, "HOLD", ["EVIDENCE_COUNT_UNKNOWN"],
-            ["取得完整四卡信号后重新评估升级/降级"], [], [],
-        )
-
-    # ── 3. 明确证据退化（无明确失效）：目标 trial ─────────────────────
-    elif evidence_declined:
+    # ── 1. 明确证据退化：优先于一切未知与确认/撤退信号（修复轮 6
+    # finding 3：ev 0/1 与确认/撤退冲突时 fail-closed 采弱动作）─────
+    if evidence_declined:
         target = STAGE_TRIAL
+
+    # ── 2. 证据未知：冻结当前阶段；唯 attack 明确失效例外降级 confirm
+    # （修复轮 7 处方：明确失效优先于未知）────────────────────────────
+    elif evidence_unknown:
+        if current_stage == STAGE_ATTACK and (
+            explicit_confirm_loss or explicit_retreat_loss
+        ):
+            target = STAGE_CONFIRM
+        else:
+            unknown_codes = ["EVIDENCE_COUNT_UNKNOWN"]
+            if confirm_unknown:
+                unknown_codes.append("CONFIRM_STATUS_UNKNOWN")
+            if retreat_unknown:
+                unknown_codes.append("RETREAT_CONDITION_UNKNOWN")
+            return _build(
+                current_stage, "HOLD", sorted(set(unknown_codes)),
+                ["取得完整四卡信号后重新评估升级/降级"], [], [],
+            )
+
+    # ── 3. 证据明确 ≥2：确认/撤退信号决定 attack/confirm ──────────────
     elif confirmed and retreat_ready:
         target = STAGE_ATTACK
     elif confirm_unknown or retreat_unknown:
-        # [SCORE-005 修复轮 6] attack 可得性未知且证据无退化、无明确
-        # 退化：按当前阶段分层——已处于 confirm 及以上则冻结当前阶段
-        # （attack 待信号补齐）；仍在 trial 则证据明确即可升 confirm
-        if current_rank >= 2:
+        # [SCORE-005 修复轮 13] attack 可得性未知：按当前阶段分层——
+        # 已处于 confirm 及以上则冻结当前阶段（attack 待信号补齐，
+        # 不凭未知信号升降级）；仍在 trial 则证据明确即可升 confirm
+        # （确认门槛只需证据，未知旗标只影响 attack 候选）
+        if current_rank is not None and current_rank >= 2:
             unknown_codes = (
                 ["CONFIRM_STATUS_UNKNOWN"] if confirm_unknown else []
             ) + (["RETREAT_CONDITION_UNKNOWN"] if retreat_unknown else [])
             return _build(
-                current_stage, "HOLD", unknown_codes,
+                current_stage, "HOLD",
+                ["STAGE_SUSTAINED"] + sorted(set(unknown_codes)),
                 ["取得完整确认/撤退信号后重新评估"], [], [],
             )
         target = STAGE_CONFIRM
+    elif confirmed is False or retreat_ready is False:
+        target = STAGE_CONFIRM
     else:
-        # confirmed/retreat 明确非 True → attack 前提明确不满足
         target = STAGE_CONFIRM
 
-    # ── 3. 单一目标-现阶段比较 ──────────────────────────────────────
+    # ── 单一目标-现阶段比较 ──────────────────────────────────────
     target_rank = _LADDER_ORDER[target]
     if target_rank < current_rank:
         reason_codes.append("STAGE_DOWNGRADED")
@@ -758,7 +768,7 @@ def _progression_for_held(
             reason_codes.append("CONFIRM_EVIDENCE_INSUFFICIENT")
         if explicit_confirm_loss:
             reason_codes.append("CONFIRM_STATUS_LOST")
-        if has_retreat_condition is False:
+        if explicit_retreat_loss:
             reason_codes.append("RETREAT_CONDITION_LOST")
         upgrade, downgrade = _ladder_conditions(target, [], [])
         return _build(target, "HOLD", reason_codes, upgrade, downgrade, [])

@@ -1,5 +1,22 @@
 # 修改日志
 
+## 2026-09-15 | SCORE-005 修复轮 13：复审 3×P1（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] 畸形 veto 结构崩溃**：包装器对未经归一化的 vetoes 直接
+  遍历（vetoes=1 → TypeError，违反 fail-closed）。修复：仅确为
+  list 时提取。
+- **[P1] 已持仓 trial 凭未知证据升 confirm**：confirm/retreat
+  任一明确 False + ev=None → confirm+ENTER，绕过两类证据门槛。
+  修复：证据门控优先——ev 未知 → 冻结当前阶段（trial 不升
+  confirm；confirm 及以上冻结待信号）。
+- **[P1] 明确证据不足仍进 attack**：attack 候选判定先于证据检查。
+  修复：ev 明确 0/1 → 目标 trial（fail-closed 采弱动作，不得凭
+  确认/撤退信号采取更强动作）。
+- **测试**：新增 34 项（全量 veto 遍历/矩阵/分层门禁/严格三态/
+  明确失效优先），套件 **144 passed**；交叉回归 **303 passed**。
+- SCORE-005 维持 awaiting_fix 待第十四轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-15 | SCORE-005 修复轮 12：复审 1×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] 未持仓证伪 exit 被覆盖**：CORE_THESIS 证伪的 exit 保留条件
