@@ -270,6 +270,16 @@ def map_playbook_stage(
         stage, action = _frozen_held_stage(has_position, current_playbook_stage)
         if stage in ("risk", "exit") and "SAFETY_STAGE_PRESERVED" not in codes:
             codes.append("SAFETY_STAGE_PRESERVED")
+        # [SCORE-005 修复轮 14] 冻结时清理动作派生原因（RISK_STAGE_REDUCE
+        # 等），保留事实码、安全保留码、当前阶段码与结构化 veto code
+        codes = [
+            c for c in codes
+            if c in _FACTUAL_KEEP_CODES
+            or c.startswith("VETO_")
+            or c == "SAFETY_STAGE_PRESERVED"
+            or c.startswith("CURRENT_STAGE_")
+            or c in veto_codes
+        ]
         return _build(stage, action, codes, [], [], [])
     return result
 
@@ -620,7 +630,9 @@ def _entry_ladder(
     """未持仓：首次建仓梯子（含动作级 + 累计前置 veto 降级链）。"""
     reason_codes: List[str] = []
     candidate = STAGE_TRIAL
-    if confirmed and retreat_ready:
+    # [SCORE-005 修复轮 14] attack 候选需证据明确 ≥2：确认/撤退满足但
+    # 证据明确不足（0/1）时采弱动作 trial，不得 attack+ENTER
+    if confirmed and retreat_ready and evidence_count is not None and evidence_count >= 2:
         candidate = STAGE_ATTACK
     elif evidence_count is not None and evidence_count >= 2:
         candidate = STAGE_CONFIRM

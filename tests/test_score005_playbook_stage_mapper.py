@@ -1258,3 +1258,63 @@ class TestFixRound12SafetyCodeDeduplicated:
         codes = _codes(result)
         assert codes.count("SAFETY_STAGE_PRESERVED") == 1
         assert "EVIDENCE_COVERAGE_LOW" in codes
+
+
+# ── [SCORE-005 修复轮 14] attack 证据门槛 / 冻结原因码过滤 ───────────────────
+
+
+class TestFixRound14AttackEvidenceGate:
+    def test_flat_insufficient_evidence_never_enters_attack(self):
+        # [P1] ev 0 + 确认/撤退满足：不得 attack+ENTER（采弱动作 trial）
+        result = _base(has_position=False, current_playbook_stage="observe",
+                       confirm_evidence_count=0, has_confirm_status=True,
+                       has_retreat_condition=True)
+        assert result["playbook_stage"] == "trial"
+        assert result["execution_action"] == "ENTER"
+
+    def test_flat_one_evidence_never_enters_attack(self):
+        result = _base(has_position=False, current_playbook_stage="observe",
+                       confirm_evidence_count=1, has_confirm_status=True,
+                       has_retreat_condition=True)
+        assert result["playbook_stage"] == "trial"
+        assert result["execution_action"] == "ENTER"
+
+    def test_flat_sufficient_evidence_still_enters_attack(self):
+        # 对照：ev ≥2 + 确认/撤退满足 → attack 照常
+        result = _base(has_position=False, current_playbook_stage="observe",
+                       confirm_evidence_count=2, has_confirm_status=True,
+                       has_retreat_condition=True)
+        assert result["playbook_stage"] == "attack"
+        assert result["execution_action"] == "ENTER"
+
+    def test_held_attack_gate_consistent_with_flat(self):
+        # 已持仓从 observe 起步受 SEQUENTIAL_CLAMP 约束：第一步只能到
+        # trial；后续证据补齐再逐步升级（trial→confirm→attack）
+        for ev, want in ((0, "trial"), (1, "trial"), (2, "trial"), (3, "trial")):
+            result = _base(has_position=True, current_playbook_stage="observe",
+                           confirm_evidence_count=ev, has_confirm_status=True,
+                           has_retreat_condition=True)
+            assert result["playbook_stage"] == want, ev
+
+
+class TestFixRound14FrozenReasonFilter:
+    def test_frozen_confirm_drops_action_derived_reasons(self):
+        # [P2] confirm + score_down + 脏 confirm → 冻结 confirm+HOLD，
+        # 原因码只保留事实码（SCORE_DOWN/INVALID），剔除
+        # RISK_STAGE_REDUCE 与"进入风控减仓"条件
+        result = _base(has_position=True, current_playbook_stage="confirm",
+                       score_change="down", has_confirm_status="false")
+        assert result["playbook_stage"] == "confirm"
+        assert result["execution_action"] == "HOLD"
+        assert "RISK_STAGE_REDUCE" not in _codes(result)
+        assert "SCORE_DOWN" in _codes(result)
+        assert "CONFIRM_STATUS_INVALID" in _codes(result)
+        assert result["downgrade_conditions"] == []
+
+    def test_frozen_exit_drops_action_derived_reasons(self):
+        result = _base(has_position=True, current_playbook_stage="exit",
+                       score_change="down", has_confirm_status="false")
+        assert result["playbook_stage"] == "exit"
+        assert result["execution_action"] == "HOLD"
+        assert "RISK_STAGE_REDUCE" not in _codes(result)
+        assert "SCORE_DOWN" in _codes(result)

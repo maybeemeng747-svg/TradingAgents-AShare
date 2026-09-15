@@ -487,3 +487,22 @@ risk/exit 同阶段条件清空、全量 veto code 保留）。
 ## Review 状态
 
 - 修复轮序列：… → 修复轮 13（本轮）→ 待第十四轮复审。
+
+## 修复轮 14（第十四轮 review：1×P1 + 1×P2，2026-09-15）
+
+1. **[P1] attack 候选证据门槛**：`_entry_ladder` attack 候选要求
+   confirmed + retreat_ready + **evidence_count 明确 ≥2** 三者齐备；
+   ev 0/1 + 确认/撤退满足 → 弱动作 trial+ENTER（不再 attack+ENTER）。
+   对照：ev ≥2 → attack 照常。
+2. **[P2] 冻结结果原因码过滤**：标记冻结分支在合并 veto code 后，
+   按事实白名单 + VETO_ 前缀过滤——RISK_STAGE_REDUCE 等动作派生原因
+   不再残留（confirm + score_down + 脏 confirm → confirm+HOLD +
+   [SCORE_DOWN, CONFIRM_STATUS_INVALID]，downgrade 条件清空）。
+
+**测试**：新增 6 项（ev 0/1/2 × 已持仓/未持仓门槛一致性、冻结原因
+过滤），套件 **148 passed**；交叉回归（契约 + SCORE-004 veto）
+**309 passed**；`git diff --check` 干净。
+
+## Review 状态
+
+- 修复轮序列：… → 修复轮 14（本轮）→ 待第十五轮复审。

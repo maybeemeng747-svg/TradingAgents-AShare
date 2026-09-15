@@ -1,5 +1,20 @@
 # 修改日志
 
+## 2026-09-15 | SCORE-005 修复轮 14：复审 1×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
+
+- **[P1] attack 候选证据门槛**：`_entry_ladder` attack 候选要求
+  confirmed + retreat_ready + evidence_count 明确 ≥2 三者齐备——
+  ev 0/1 + 确认/撤退满足 → 弱动作 trial+ENTER（不再 attack+ENTER）；
+  ev ≥2 → attack 照常（含已持仓/未持仓门槛一致性测试）。
+- **[P2] 冻结结果原因码过滤**：标记冻结分支按事实白名单 + VETO_ 前缀
+  过滤——RISK_STAGE_REDUCE 等动作派生原因不再残留于冻结结果
+  （confirm + score_down + 脏 confirm → confirm+HOLD +
+  [SCORE_DOWN, CONFIRM_STATUS_INVALID]，downgrade 条件清空）。
+- **测试**：新增 6 项；套件 **148 passed**；交叉回归 **309 passed**；
+  diff-check 干净。
+- SCORE-005 维持 awaiting_fix 待第十五轮复审；SCORE-005A 不释放。
+
+
 ## 2026-09-15 | SCORE-005 修复轮 13：复审 3×P1（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] 畸形 veto 结构崩溃**：包装器对未经归一化的 vetoes 直接
