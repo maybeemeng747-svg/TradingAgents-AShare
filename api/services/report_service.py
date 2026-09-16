@@ -938,6 +938,63 @@ def attach_report_research_score_snapshot(
         return result_data
 
 
+    except Exception as exc:
+        logger.warning("SCORE-001B research_score_snapshot attachment failed: %s", exc)
+        return result_data
+
+
+# [SCORE-005A] stage_service_adapter — 七阶段裁决只读 enrichment。
+def attach_report_stage_adjudication(
+    result_data: Optional[Dict[str, Any]],
+    symbol: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Attach [SCORE-005A] playbook stage adjudication to report result_data.
+
+    Strictly read-only with respect to the strong action gate: this function
+    MUST NOT alter ``decision`` / ``execution_action`` / ``action_label`` /
+    ``research_direction`` / ``wait_reason_codes`` / ``data_blockers``.
+
+    Reuses the already-attached ``research_score_snapshot`` (SCORE-001B);
+    entry_timing_card / portfolio_fit_card / veto_result are not present in
+    the report chain and are passed as None (fail-closed frozen per the
+    mapper's own semantics).
+
+    Output keys (backward-compatible; old reports simply lack the key):
+      - ``playbook_stage_adjudication``: dict with stage / action_label /
+        execution_action / stage_reason_codes / stage_data_status /
+        input_status.
+    """
+    if not isinstance(result_data, dict):
+        return result_data
+    try:
+        from api.services.stage_service_adapter import (
+            build_stage_adjudication as _build_adjudication,
+        )
+
+        snap = result_data.get("research_score_snapshot")
+        adjudication = _build_adjudication(
+            research_score_snapshot=snap,
+            entry_timing_card=None,      # 报告链无时机卡
+            portfolio_fit_card=None,     # 报告链无组合卡
+            veto_result=None,            # 报告链无 veto（fail-closed 冻结）
+            has_position=None,           # 报告链无持仓上下文
+            current_playbook_stage=None,  # 无已知阶段
+        )
+        if not isinstance(adjudication, dict) or not adjudication.get(
+            "stage_reason_codes"
+        ):
+            return result_data
+
+        enriched = dict(result_data)
+        enriched["playbook_stage_adjudication"] = adjudication
+        return enriched
+    except Exception as exc:
+        logger.warning(
+            "SCORE-005A stage adjudication attachment failed: %s", exc
+        )
+        return result_data
+
+
 def _resolve_report_analysis_time(trade_date: Optional[str]) -> datetime:
     """[SCORE-001B-R1] 从 trade_date 解析 analysis_time。
 
@@ -1525,6 +1582,14 @@ def create_report(
     # [SCORE-001B-R1] 传入 trade_date，历史报告按其交易日查询快照。
     result_data = attach_report_research_score_snapshot(
         result_data, symbol=symbol, trade_date=trade_date,
+    )
+
+    # [SCORE-005A] stage_service_adapter — 七阶段裁决只读 enrichment。
+    # Background evidence only — must NOT alter the strong action gate.
+    # 调用同文件的 attach_report_stage_adjudication（复用已挂载的
+    # research_score_snapshot 调用适配器构建七阶段载荷）。
+    result_data = attach_report_stage_adjudication(
+        result_data, symbol=symbol,
     )
 
     now = datetime.now(timezone.utc)

@@ -59,7 +59,7 @@
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **ready（SCORE-005 review PASS 后释放）** | 45-65 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
@@ -888,7 +888,7 @@
 177. `SCORE-003`：账户上下文 `portfolio_fit` 评分卡（P1，blocked-auto，依赖 SCORE-001）。
 178. `SCORE-004`：八类硬性否决统一门禁（P0，done — Codex review PASS 2026-09-13 三轮复审收口；实现与档案见 `docs/task_runs/SCORE-004-20260913-025704/`，旧 NEEDS_HUMAN 空运行档案保留）。
 179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，done — 第十五轮 Codex 独立 review PASS，最终修复 commit `7821393`，专项 148 passed、交叉回归 309 passed）。
-179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，ready，SCORE-005 review PASS 后释放）。
+179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，in_progress，SCORE-005 review PASS 后释放）。
 179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，blocked-auto，依赖 SCORE-005A）。
 179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，blocked-auto，依赖 SCORE-005B）。
 179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，blocked-auto，依赖 SCORE-005C；fixture-only）。
@@ -6607,7 +6607,7 @@
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：ready — SCORE-005 已于 2026-09-16 第十五轮 Codex 独立 review PASS
+- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；实现中）
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true

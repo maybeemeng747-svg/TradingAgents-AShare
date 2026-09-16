@@ -573,6 +573,44 @@ def _enrich_candidate_with_portfolio_fit(
     return item
 
 
+# [SCORE-005A] stage_service_adapter — 七阶段裁决只读 enrichment。
+def _enrich_candidate_with_stage_adjudication(item: dict) -> dict:
+    """候选详情注入七阶段裁决载荷（[SCORE-005A]）。
+
+    复用前置 enrichment 已产出的 entry_timing_card / portfolio_fit_card /
+    research_score_snapshot；调用共享 adapter 构建七阶段裁决载荷。
+    只读、不调用 LLM、不改变 tier / action 门禁。
+    """
+    try:
+        from api.services.stage_service_adapter import (
+            build_stage_adjudication as _build_adjudication,
+        )
+        snap = item.get("research_score_snapshot")
+        timing_card = item.get("entry_timing_card")
+        fit_card = item.get("portfolio_fit_card")
+        # 候选为入场侧标的：has_position 恒为 False（不在持仓上下文内）
+        adjudication = _build_adjudication(
+            research_score_snapshot=snap,
+            entry_timing_card=timing_card,
+            portfolio_fit_card=fit_card,
+            veto_result=None,
+            has_position=False,
+            current_playbook_stage=None,
+        )
+        item["playbook_stage_adjudication"] = adjudication
+    except Exception:
+        item.setdefault("playbook_stage_adjudication", None)
+    return item
+
+
+def _enrich_candidates_with_stage_adjudication(
+    items: List[dict],
+) -> List[dict]:
+    for item in items:
+        _enrich_candidate_with_stage_adjudication(item)
+    return items
+
+
 def _enrich_candidates_with_portfolio_fit(
     items: List[dict],
     **kwargs,
@@ -1417,6 +1455,10 @@ def get_candidate_detail(symbol: str, trade_date: str, tf_db_path: str = "") -> 
         # [SCORE-003] portfolio_fit_card — 候选详情注入账户适配评分卡。
         # 只读、不调用 LLM、不改变 tier / action 门禁。
         detail = _enrich_candidate_with_portfolio_fit(detail)
+
+        # [SCORE-005A] stage_service_adapter — 七阶段裁决只读 enrichment。
+        # 复用前置 enrichment 已产出的三卡数据；不改变 tier / action 门禁。
+        detail = _enrich_candidate_with_stage_adjudication(detail)
 
         return {
             "status": "ok",
