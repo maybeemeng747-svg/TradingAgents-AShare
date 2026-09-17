@@ -59,7 +59,7 @@
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取）** | 45-65 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；复审未通过 → 修复轮 2 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
@@ -6607,7 +6607,7 @@
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；实现中）
+- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；修复轮 2 已提交，`awaiting_fix` 待独立复审）
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
@@ -6623,6 +6623,11 @@
   - 断言报告与候选详情对同一输入输出一致；旧报告/旧候选无新字段时保持可读且不伪造阶段。
   - 运行相关 service、SCORE-001B/002/003/004/005 回归与 `git diff --check`。
 - **代码标注要求**：`# [SCORE-005A] stage_service_adapter`
+- **修复轮 2 复审发现与验收标准（2026-09-17，Codex 复审未通过 → 待独立复审）**：
+  1. [P1] 生产接线不得硬编码占位 None：报告链必须经 adapter 的 `extract_report_stage_context` 读取 PLAYBOOK-001 契约的现有显式上下文（`playbook_stage` 合法词表校验后透传、`current_position_pct`/三仓数量派生 `has_position`、`veto_result`/`entry_timing_card`/`portfolio_fit_card` read-if-present）；候选链不得编造 `has_position=False`（无显式持仓上下文时传 None + position 状态 unknown）。报告链今天确实没有 SCORE-004 veto 结果 → 允许 None，但必须显式标注 `input_status.veto_result="missing"`。
+  2. [P1] STALE/FAILED 高分坏数据不得驱动升级：SCORE-001B 快照顶层 `status ∈ {STALE, FAILED}` 时研究分数一律置 None（input_status=stale/failed），即使 scores 数值仍在；SCORE-002 卡 `data_status` 非 ok/partial 时时机判定置 None（高分不产生 entry_timing_ok=True）。回归断言：STALE+95 分快照经真实报告 helper 不得产出 attack/ENTER。
+  3. [P2] 状态归一化可靠：`_extract_portfolio_allowed` 返回字符串状态（missing/stale/failed/unknown/ok），不得返回未归一化列表；`stage_data_status` 在 veto 输入缺失/结构非法（mapper `VETO_STRUCTURE_CONFLICT`）时必须标 `veto_missing`，合法 veto 命中（`VETO_<CODE>` 前缀码）不得误标。
+  4. 测试必须覆盖两个生产 service helper 的真实接线路径：`attach_report_stage_adjudication`（真实报告 result_data 形状 + PLAYBOOK-001 契约 + 强动作门禁键不被触碰 + resolver 异常 fail-closed + 旧报告向后兼容）与 `get_candidate_detail` 真实 tf sqlite 路径（三卡真实消费 + position 不得伪造 + 脏输入静默降级）。
 
 ### SCORE-005B: 七阶段字段 API 与持久化往返契约（P1）
 - **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。

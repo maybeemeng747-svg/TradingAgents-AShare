@@ -954,10 +954,14 @@ def attach_report_stage_adjudication(
     MUST NOT alter ``decision`` / ``execution_action`` / ``action_label`` /
     ``research_direction`` / ``wait_reason_codes`` / ``data_blockers``.
 
-    Reuses the already-attached ``research_score_snapshot`` (SCORE-001B);
-    entry_timing_card / portfolio_fit_card / veto_result are not present in
-    the report chain and are passed as None (fail-closed frozen per the
-    mapper's own semantics).
+    Reuses the already-attached ``research_score_snapshot`` (SCORE-001B) and
+    reads the PLAYBOOK-001 contract context (current stage / explicit
+    position facts) plus read-if-present entry_timing_card /
+    portfolio_fit_card / veto_result via the adapter's
+    ``extract_report_stage_context`` — the service layer MUST NOT hardcode
+    placeholder Nones for inputs the payload actually carries. Inputs the
+    report chain genuinely lacks stay None and are labelled fail-closed
+    (veto_missing / unknown) by the adapter.
 
     Output keys (backward-compatible; old reports simply lack the key):
       - ``playbook_stage_adjudication``: dict with stage / action_label /
@@ -969,16 +973,18 @@ def attach_report_stage_adjudication(
     try:
         from api.services.stage_service_adapter import (
             build_stage_adjudication as _build_adjudication,
+            extract_report_stage_context as _extract_context,
         )
 
         snap = result_data.get("research_score_snapshot")
+        ctx = _extract_context(result_data)
         adjudication = _build_adjudication(
             research_score_snapshot=snap,
-            entry_timing_card=None,      # 报告链无时机卡
-            portfolio_fit_card=None,     # 报告链无组合卡
-            veto_result=None,            # 报告链无 veto（fail-closed 冻结）
-            has_position=None,           # 报告链无持仓上下文
-            current_playbook_stage=None,  # 无已知阶段
+            entry_timing_card=ctx["entry_timing_card"],
+            portfolio_fit_card=ctx["portfolio_fit_card"],
+            veto_result=ctx["veto_result"],
+            has_position=ctx["has_position"],
+            current_playbook_stage=ctx["current_playbook_stage"],
         )
         if not isinstance(adjudication, dict) or not adjudication.get(
             "stage_reason_codes"

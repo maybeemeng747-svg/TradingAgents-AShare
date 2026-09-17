@@ -580,6 +580,10 @@ def _enrich_candidate_with_stage_adjudication(item: dict) -> dict:
     复用前置 enrichment 已产出的 entry_timing_card / portfolio_fit_card /
     research_score_snapshot；调用共享 adapter 构建七阶段裁决载荷。
     只读、不调用 LLM、不改变 tier / action 门禁。
+
+    [SCORE-005A 修复] 候选详情链没有显式持仓上下文，不得编造
+    ``has_position=False``——传 None（未知）由 mapper 冻结持仓相关语义；
+    ``veto_result`` read-if-present（SCORE-004 未来接入时无需再改此处）。
     """
     try:
         from api.services.stage_service_adapter import (
@@ -588,13 +592,13 @@ def _enrich_candidate_with_stage_adjudication(item: dict) -> dict:
         snap = item.get("research_score_snapshot")
         timing_card = item.get("entry_timing_card")
         fit_card = item.get("portfolio_fit_card")
-        # 候选为入场侧标的：has_position 恒为 False（不在持仓上下文内）
+        veto = item.get("veto_result")
         adjudication = _build_adjudication(
             research_score_snapshot=snap,
             entry_timing_card=timing_card,
             portfolio_fit_card=fit_card,
-            veto_result=None,
-            has_position=False,
+            veto_result=veto if isinstance(veto, dict) else None,
+            has_position=None,
             current_playbook_stage=None,
         )
         item["playbook_stage_adjudication"] = adjudication
