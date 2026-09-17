@@ -985,6 +985,7 @@ def attach_report_stage_adjudication(
             veto_result=ctx["veto_result"],
             has_position=ctx["has_position"],
             current_playbook_stage=ctx["current_playbook_stage"],
+            position_fact_status=ctx.get("position_fact_status"),
         )
         if not isinstance(adjudication, dict) or not adjudication.get(
             "stage_reason_codes"

@@ -30,7 +30,13 @@ FULL_SNAP = {
         "research_evidence_confidence": 85, "thesis_quality": 75}},
 }
 FULL_TIMING = {"entry_timing": 80, "data_status": "ok"}
-FULL_PORTFOLIO = {"tradable_by_user": True, "data_status": "ok"}
+# [修复轮 3] 放行 True 需要账户关键事实全部明确无阻断
+FULL_PORTFOLIO = {
+    "tradable_by_user": True,
+    "position_overweight": False,
+    "insufficient_cash": False,
+    "data_status": "ok",
+}
 VETO_OK = {"blocked": False, "vetoes": []}
 
 
@@ -136,22 +142,49 @@ class TestFailedAndStaleResearchCard:
         assert r["playbook_stage"] == "observe"
         assert r["execution_action"] == "WAIT"
 
-    def test_stale_research_low_confidence_status_passthrough(self):
-        """LOW_CONFIDENCE 不在阻断词表：分数合法时照常参与裁决。"""
+    def test_stale_research_low_confidence_does_not_pass_through(self):
+        """[修复轮 3 P1] LOW_CONFIDENCE 不在 HAS_DATA 白名单：残留高分
+        不得消费，不得产生强动作。"""
         r = build_stage_adjudication(
             research_score_snapshot={
                 "status": "LOW_CONFIDENCE",
                 "snapshot": {"scores": {
-                    "research_evidence_confidence": 10,
-                    "thesis_quality": 10}},
+                    "research_evidence_confidence": 95,
+                    "thesis_quality": 90}},
             },
             entry_timing_card=FULL_TIMING,
             portfolio_fit_card=FULL_PORTFOLIO,
             veto_result=VETO_OK,
             has_position=False,
         )
-        assert r["input_status"]["research_card"] == "ok"
-        assert r["playbook_stage"] in ("observe", "trial")
+        assert r["input_status"]["research_card"] == "low_confidence"
+        assert r["playbook_stage"] != "attack"
+        assert r["execution_action"] != "ENTER"
+
+    def test_non_has_data_statuses_never_consume_scores(self):
+        """[修复轮 3 P1] 白名单制：NORMAL_NO_DATA/BROKEN/缺状态 + 高分
+        一律视为未知。"""
+        for status, label in (
+            ("NORMAL_NO_DATA", "normal_no_data"),
+            ("BROKEN", "broken"),
+            ("", "missing"),
+        ):
+            snap = {
+                "snapshot": {"scores": {
+                    "research_evidence_confidence": 95,
+                    "thesis_quality": 90}},
+            }
+            if status:
+                snap["status"] = status
+            r = build_stage_adjudication(
+                research_score_snapshot=snap,
+                entry_timing_card=FULL_TIMING,
+                portfolio_fit_card=FULL_PORTFOLIO,
+                veto_result=VETO_OK,
+                has_position=False,
+            )
+            assert r["input_status"]["research_card"] == label, status
+            assert r["execution_action"] != "ENTER", status
 
 
 class TestEntryTimingStatusGate:
@@ -176,6 +209,38 @@ class TestEntryTimingStatusGate:
         )
         assert r["input_status"]["entry_timing_card"] == "partial"
         assert r["playbook_stage"] == "trial"
+
+    def test_failed_status_without_score_keeps_failure_label(self):
+        """[修复轮 3 P2] 状态先行：failed 卡无分值也保留 failed，
+        不得降级成 missing。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"data_status": "failed"},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["entry_timing_card"] == "failed"
+
+    def test_stale_status_without_score_keeps_stale_label(self):
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"data_status": "stale"},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["entry_timing_card"] == "stale"
+
+    def test_usable_status_without_score_is_missing(self):
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"data_status": "ok"},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["entry_timing_card"] == "missing"
 
 
 class TestPortfolioStatusNormalization:
@@ -218,6 +283,73 @@ class TestPortfolioStatusNormalization:
             research_score_snapshot=FULL_SNAP,
             entry_timing_card=FULL_TIMING,
             portfolio_fit_card={"tradable_by_user": False,
+                                "data_status": "ok"},
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["portfolio_fit_card"] == "ok"
+
+    def test_unknown_status_with_tradable_true_yields_unknown(self):
+        """[修复轮 3 P1] data_status=unknown + tradable=True 不得放行。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card={"tradable_by_user": True,
+                                "data_status": "unknown"},
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["portfolio_fit_card"] == "unknown"
+        assert r["execution_action"] != "ENTER"
+
+    def test_invalid_status_with_tradable_true_yields_unknown(self):
+        """[修复轮 3 P1] 非法状态值 + tradable=True 不得放行。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card={"tradable_by_user": True,
+                                "data_status": "BROKEN"},
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["portfolio_fit_card"] == "broken"
+        assert r["execution_action"] != "ENTER"
+
+    def test_context_unknown_card_never_allows(self):
+        """[修复轮 3 P1] context_unknown=True 时 tradable=True 不得放行。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card={"tradable_by_user": True,
+                                "context_unknown": True,
+                                "data_status": "ok"},
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["portfolio_fit_card"] == "unknown"
+        assert r["execution_action"] != "ENTER"
+
+    def test_partial_clarity_facts_never_allow(self):
+        """[修复轮 3 P1] 关键事实未全部明确（超配未知）→ 不放行。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card={"tradable_by_user": True,
+                                "position_overweight": None,
+                                "insufficient_cash": False,
+                                "data_status": "ok"},
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["portfolio_fit_card"] == "unknown"
+
+    def test_explicit_block_beats_context_unknown(self):
+        """明确阻断事实是保守方向：context_unknown=True 仍生效。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card={"tradable_by_user": False,
+                                "context_unknown": True,
                                 "data_status": "ok"},
             veto_result=VETO_OK,
             has_position=False,
@@ -361,6 +493,39 @@ class TestReportContextExtraction:
         })
         assert ctx["has_position"] is True
 
+    def test_conflicting_position_facts_fail_closed(self):
+        """[修复轮 3 P1] pct=0 + 正数持仓数量互相矛盾 → unknown +
+        position_conflict，绝不择一采信。"""
+        from api.services.stage_service_adapter import (
+            extract_report_stage_context,
+        )
+        ctx = extract_report_stage_context({
+            "playbook_contract": {
+                "current_position_pct": 0,
+                "core_position_qty": 100, "tactical_position_qty": 0},
+        })
+        assert ctx["has_position"] is None
+        assert ctx["position_fact_status"] == "position_conflict"
+
+    def test_consistent_position_facts_are_ok(self):
+        from api.services.stage_service_adapter import (
+            extract_report_stage_context,
+        )
+        ctx = extract_report_stage_context({
+            "playbook_contract": {
+                "current_position_pct": 5,
+                "core_position_qty": 100, "tactical_position_qty": 0},
+        })
+        assert ctx["has_position"] is True
+        assert ctx["position_fact_status"] == "ok"
+        ctx = extract_report_stage_context({
+            "playbook_contract": {
+                "current_position_pct": 0,
+                "core_position_qty": 0, "tactical_position_qty": 0},
+        })
+        assert ctx["has_position"] is False
+        assert ctx["position_fact_status"] == "ok"
+
     def test_missing_facts_yield_none_never_false(self):
         from api.services.stage_service_adapter import (
             extract_report_stage_context,
@@ -436,6 +601,23 @@ class TestReportServiceWiring:
         assert adj["playbook_stage"] != "attack"
         assert adj["execution_action"] != "ENTER"
 
+    def test_conflicting_position_facts_fail_closed_through_report_path(
+        self,
+    ):
+        """[修复轮 3 P1] 冲突持仓事实经真实报告 helper：has_position
+        置 None + input_status.position=position_conflict 审计可见。"""
+        from api.services.report_service import attach_report_stage_adjudication
+        enriched = attach_report_stage_adjudication(self._report(
+            playbook_stage="trial",
+            playbook_contract={
+                "current_position_pct": 0,
+                "core_position_qty": 100, "tactical_position_qty": 0},
+        ))
+        adj = enriched["playbook_stage_adjudication"]
+        assert adj["input_status"]["position"] == "position_conflict"
+        assert adj["execution_action"] == "WAIT"
+        assert adj["playbook_stage"] == "observe"
+
     def test_strong_action_gate_keys_untouched(self):
         from api.services.report_service import attach_report_stage_adjudication
         payload = self._report(
@@ -476,7 +658,8 @@ class TestReportServiceWiring:
         assert adj["playbook_stage"] == "observe"
         assert adj["execution_action"] == "WAIT"
         assert adj["input_status"]["current_stage"] == "missing"
-        assert adj["input_status"]["position"] == "unknown"
+        # 无契约 → 持仓事实状态精确标 missing（区别于契约存在但事实不足的 unknown）
+        assert adj["input_status"]["position"] == "missing"
         assert adj["stage_data_status"] == "veto_missing"
 
     def test_non_dict_passthrough(self):
@@ -544,8 +727,9 @@ class TestCandidateDetailRealPath:
         assert adj["input_status"]["position"] == "unknown"
 
     def test_candidate_cards_flow_into_adjudication(self, tmp_path):
-        """前置 enrichment 的三卡被真实消费：portfolio_fit 卡的
-        data_status=partial + tradable=True → input_status ok。"""
+        """前置 enrichment 的三卡被真实消费：生产组合卡账户事实未知
+        （tradable=True 但超配/现金未明确）→ [修复轮 3] 不放行
+        （portfolio 状态 unknown，不得借未知上下文升级）。"""
         from api.services.tradeflow_service import get_candidate_detail
 
         db_path = self._seed(tmp_path)
@@ -567,7 +751,9 @@ class TestCandidateDetailRealPath:
         if isinstance(fit_card, dict) and fit_card.get(
             "tradable_by_user"
         ) is True:
-            assert adj["input_status"]["portfolio_fit_card"] == "ok"
+            # 生产卡片无显式超配/现金事实 → 不放行
+            assert adj["input_status"]["portfolio_fit_card"] == "unknown"
+            assert adj["execution_action"] != "ENTER"
 
     def test_candidate_enricher_never_raises(self):
         """enricher 对脏输入静默降级，不阻断候选详情主链。"""

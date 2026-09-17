@@ -59,7 +59,7 @@
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；复审未通过 → 修复轮 2 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；修复轮 3 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
@@ -6607,7 +6607,7 @@
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；修复轮 2 已提交，`awaiting_fix` 待独立复审）
+- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；修复轮 3 已提交，`awaiting_fix` 待独立复审）
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
@@ -6628,6 +6628,11 @@
   2. [P1] STALE/FAILED 高分坏数据不得驱动升级：SCORE-001B 快照顶层 `status ∈ {STALE, FAILED}` 时研究分数一律置 None（input_status=stale/failed），即使 scores 数值仍在；SCORE-002 卡 `data_status` 非 ok/partial 时时机判定置 None（高分不产生 entry_timing_ok=True）。回归断言：STALE+95 分快照经真实报告 helper 不得产出 attack/ENTER。
   3. [P2] 状态归一化可靠：`_extract_portfolio_allowed` 返回字符串状态（missing/stale/failed/unknown/ok），不得返回未归一化列表；`stage_data_status` 在 veto 输入缺失/结构非法（mapper `VETO_STRUCTURE_CONFLICT`）时必须标 `veto_missing`，合法 veto 命中（`VETO_<CODE>` 前缀码）不得误标。
   4. 测试必须覆盖两个生产 service helper 的真实接线路径：`attach_report_stage_adjudication`（真实报告 result_data 形状 + PLAYBOOK-001 契约 + 强动作门禁键不被触碰 + resolver 异常 fail-closed + 旧报告向后兼容）与 `get_candidate_detail` 真实 tf sqlite 路径（三卡真实消费 + position 不得伪造 + 脏输入静默降级）。
+- **修复轮 3 复审发现与验收标准（2026-09-17，Codex 复审未通过 → 待独立复审）**：
+  1. [P1] portfolio 放行 True 必须同时满足：卡片状态可用（ok/partial）、`context_unknown` 非 True、账户关键事实全部明确无阻断（`tradable_by_user=True` 且 `position_overweight=False` 且 `insufficient_cash=False`）；`data_status="unknown"`/非法值/context_unknown=True/事实不全 → 一律 None（unknown）。明确阻断事实（tradable=False/overweight=True/insufficient=True）仍直接 False（保守方向不依赖其余事实）。回归断言：三种坏状态 + tradable=True 经真实路径不得产出 ENTER。
+  2. [P1] 研究快照白名单制：仅顶层 `status == "HAS_DATA"` 允许消费分数；STALE/FAILED/NORMAL_NO_DATA/LOW_CONFIDENCE/BROKEN/缺失状态 + 残留高分一律置 None（input_status=小写状态标签），不得驱动升级。回归断言：NORMAL_NO_DATA/LOW_CONFIDENCE/BROKEN + 95 分不得产出 attack/ENTER。
+  3. [P1] 冲突持仓事实 fail-closed：`current_position_pct` 与三仓数量同时存在且矛盾（如 pct=0 + 正数数量）→ `has_position=None` + `position_fact_status="position_conflict"`，绝不择一采信；状态经报告接线透传为 `input_status.position` 审计可见。
+  4. [P2] timing 卡先归一化状态再校验分值：`data_status=stale/failed` 即使无分值也保留真实失败标签，不得降级 missing；状态可用但分值缺失才标 missing。
 
 ### SCORE-005B: 七阶段字段 API 与持久化往返契约（P1）
 - **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。

@@ -47,8 +47,35 @@
 
 ## Review 状态
 
-第一轮独立复审（2026-09-17）：**未通过**（2×P1 + 1×P2 + 测试覆盖不足）。
-修复轮 2 已执行，`awaiting_fix` 待独立复审。
+第一轮独立复审（2026-09-17）：**未通过**（2×P1 + 1×P2 + 测试覆盖不足）→ 修复轮 2。
+第二轮独立复审（2026-09-17）：**未通过**（3×P1 + 1×P2）→ 修复轮 3。
+当前 `awaiting_fix` 待独立复审。
+
+## 修复轮 3（2026-09-17）
+
+### 复审发现 → 修复对照
+
+| # | 级别 | 发现 | 修复 |
+|---|---|---|---|
+| 1 | P1 | portfolio 未知状态仍可触发 attack+ENTER：只拦截 missing/stale/failed；`data_status="unknown"`/非法值/`context_unknown=True` 时 tradable=True 即放行 True/ok | `_extract_portfolio_allowed` 改四重门控：状态可用（ok/partial）+ `context_unknown` 非 True + 三关键事实全部明确（tradable=True 且 overweight=False 且 insufficient=False）才返回 True；明确阻断事实仍直接 False（保守方向） |
+| 2 | P1 | 研究快照状态黑名单不足：NORMAL_NO_DATA/LOW_CONFIDENCE/BROKEN 携带 95 分全部输出 attack+ENTER | 改白名单制：仅 `status == "HAS_DATA"` 消费分数；其余状态（含缺失）一律置 None + 小写状态标签 |
+| 3 | P1 | 冲突持仓事实被判定为未持仓：pct=0 优先于正数持仓数量 | `extract_report_stage_context` 持仓推导改双事实一致性校验：pct 与数量同时存在且矛盾 → `has_position=None` + `position_fact_status="position_conflict"`；`build_stage_adjudication` 新增 `position_fact_status` 参数透传为 `input_status.position` 审计可见 |
+| 4 | P2 | timing 卡先查分值后查状态：`{"data_status":"failed"}` 无分值被标 missing | 状态归一化前置：stale/failed 先行返回保留真实失败标签；状态可用但分值缺失才标 missing |
+
+### 测试结果
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_score005a_stage_service_adapter.py -q` | 51 passed（新增 portfolio 五类门控/研究白名单四状态/持仓冲突 adapter+实路径/timing 状态先行共 12 项） | 0 |
+| `pytest tests/test_score005_playbook_stage_mapper.py tests/test_playbook001_lifecycle_contract.py tests/test_score004_unified_veto_gate.py tests/test_api_smoke.py tests/test_ui001_tradeflow_api.py -q` | 449 passed | 0 |
+| `pytest tests/test_data021_report_data_blockers.py tests/test_report_ux003_wait_reason_codes.py tests/test_report_recovery.py tests/test_f001_report_execution_fixes.py tests/test_perf005_tradeflow_perf_budget.py tests/test_tf_persist_001_split_score_persistence.py tests/test_ic_ta002_controller_context_tradeflow_report.py tests/test_score005a_stage_service_adapter.py -q` | 265 passed | 0 |
+| `git diff --check` | 干净 | 0 |
+
+### 行为变化说明（供复审核对）
+
+- 生产候选详情的组合卡（context 未知、tradable=True、超配/现金未明确）现判 **unknown** 不再放行——七阶段裁决在真实生产数据下保持 observe+WAIT + veto_missing，直到 SCORE-004 veto 与完整账户事实接入。
+- 研究快照非 HAS_DATA（含旧字典缺 status）不再消费分数。
+- 报告契约持仓事实冲突时 has_position=None（fail-closed），冲突状态 `position_conflict` 在 input_status 可审计。
 
 ## 修复轮 2（2026-09-17）
 

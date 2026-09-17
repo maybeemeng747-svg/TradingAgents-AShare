@@ -18,10 +18,13 @@ TradeFlow 候选详情的只读服务链：生产响应使用同一个七阶段�
 
 fail-closed 契约：resolver 异常 → observe+WAIT + STAGE_RESOLVER_ERROR；
 veto 输入缺失/结构非法 → observe+WAIT + veto_missing 状态；SCORE-001B
-快照 STALE/FAILED → 研究分数视为未知（高分坏数据不得驱动升级）；
-SCORE-002 卡片 data_status 非 ok/partial → 时机视为未知；证据未知 →
-冻结当前阶段 + EVIDENCE_COUNT_UNKNOWN；confirm/retreat 未知 → 冻结当前
-阶段（不升级）。只读：不写数据库、不调用 LLM。
+快照仅 ``HAS_DATA`` 白名单允许消费分数（[修复轮 3] 其余状态一律未知，
+残留高分不得驱动升级）；SCORE-002 卡 data_status 非 ok/partial → 时机
+视为未知（stale/failed 保留真实失败标签）；SCORE-003 卡放行 True 需要
+状态可用 + context_unknown=False + 账户关键事实全部明确无阻断；持仓
+显式事实互相矛盾 → None + position_conflict（[修复轮 3] 不择一采信）；
+证据未知 → 冻结当前阶段 + EVIDENCE_COUNT_UNKNOWN；confirm/retreat
+未知 → 冻结当前阶段（不升级）。只读：不写数据库、不调用 LLM。
 
 ``extract_report_stage_context`` 负责从报告 result_data 读取现有显式
 上下文（PLAYBOOK-001 契约阶段/持仓数值事实、SCORE-004 veto
@@ -47,10 +50,6 @@ STAGE_INPUT_VETO = "veto_result"
 STAGE_INPUT_POSITION = "position"
 STAGE_INPUT_STAGE = "current_stage"
 
-# [SCORE-005A 修复] SCORE-001B 快照声明这两类状态时，即使 scores 数值仍在，
-# 也必须视为坏数据（过期/非法）：不得让高分坏数据驱动 attack 升级。
-_SNAPSHOT_BLOCK_STATUSES = ("STALE", "FAILED")
-
 
 def _read_0_100(value: Any) -> Optional[float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -66,18 +65,19 @@ def _extract_research_scores(
 ) -> Tuple[Optional[float], Optional[float], str]:
     """从 SCORE-001B api dict 提取两独立研究慢变量（0-100）。
 
-    [SCORE-005A 修复] 顶层 ``status`` 为 STALE/FAILED 时，即使快照仍携带
-    数值分数也一律视为未知（返回 ``stale`` / ``failed``）——高分坏数据
-    不得驱动 attack 升级。
+    [SCORE-005A 修复轮 3] 白名单制：仅顶层 ``status == "HAS_DATA"`` 的
+    快照允许消费携带的分数；STALE / FAILED / NORMAL_NO_DATA /
+    LOW_CONFIDENCE / 未知或缺失状态下一律视为未知（返回小写状态标签），
+    残留高分不得驱动升级。
     """
     if not isinstance(research_score_snapshot, dict):
         return None, None, "missing"
     status = str(research_score_snapshot.get("status") or "")
-    if status in _SNAPSHOT_BLOCK_STATUSES:
-        return None, None, status.lower()
+    if status != "HAS_DATA":
+        return None, None, (status.lower() or "missing")
     snap = research_score_snapshot.get("snapshot")
     if not isinstance(snap, dict):
-        return None, None, "missing"
+        return None, None, "invalid"
     scores = snap.get("scores")
     if not isinstance(scores, dict):
         return None, None, "invalid"
@@ -95,21 +95,24 @@ def _extract_entry_timing_ok(
 ) -> Tuple[Optional[bool], str]:
     """从 SCORE-002 卡片提取入场时机三态。
 
-    [SCORE-005A 修复] 只有 ``data_status`` 明确为 ok/partial 的卡片才允许
-    产生 True/False 判定；missing/unknown/未知状态下一律 None（未知）——
-    未经验证数据来源的高分不得驱动升级。阈值 ENTRY_TIMING_OK_MIN 只在
-    此一处定义。
+    [SCORE-005A 修复轮 3] 先归一化卡片状态、再校验分值：``data_status``
+    为 stale/failed 时即使无分值也保留真实失败原因（不得降级成
+    missing）；只有 ok/partial 的卡片允许产生 True/False 判定。
+    阈值 ENTRY_TIMING_OK_MIN 只在此一处定义。
     """
     if not isinstance(entry_timing_card, dict):
         return None, "missing"
+    data_status = str(entry_timing_card.get("data_status") or "")
+    if data_status in ("stale", "failed"):
+        return None, data_status
+    if data_status == "missing":
+        return None, "missing"
+    if data_status not in ("ok", "partial"):
+        return None, data_status or "unknown"
     value = entry_timing_card.get("entry_timing")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None, "missing"
-    value = float(value)
-    data_status = str(entry_timing_card.get("data_status") or "")
-    if data_status not in ("ok", "partial"):
-        return None, data_status or "unknown"
-    return (value >= ENTRY_TIMING_OK_MIN), data_status
+    return (float(value) >= ENTRY_TIMING_OK_MIN), data_status
 
 
 def _extract_portfolio_allowed(
@@ -117,11 +120,13 @@ def _extract_portfolio_allowed(
 ) -> Tuple[Optional[bool], str]:
     """从 SCORE-003 卡片显式事实推导组合允许三态。
 
-    [SCORE-005A 修复] 返回状态归一化为字符串（missing/stale/failed/
-    unknown/ok），不再返回未归一化列表。tradable_by_user=False、
-    position_overweight=True、insufficient_cash=True 任一明确成立 →
-    False；tradable_by_user=True 且无其他明确 True 阻断 → True；
-    卡片缺失/状态坏/事实全 None → None（未知）。
+    [SCORE-005A 修复轮 3] ``True``（放行）必须同时满足：卡片状态可用
+    （ok/partial）、``context_unknown`` 非 True、账户关键事实全部明确
+    且无阻断（``tradable_by_user=True`` 且 ``position_overweight=False``
+    且 ``insufficient_cash=False``）。任一关键事实未知 → None（未知），
+    高分卡不得借未知上下文放行进攻动作。明确阻断事实
+    （tradable=False / overweight=True / insufficient=True）仍直接
+    → False（阻断是保守方向，不依赖其余事实）。
     """
     if not isinstance(portfolio_fit_card, dict):
         return None, "missing"
@@ -130,6 +135,8 @@ def _extract_portfolio_allowed(
         return None, "missing"
     if data_status in ("stale", "failed"):
         return None, data_status
+    if data_status not in ("ok", "partial"):
+        return None, (data_status.lower() or "unknown")
     tradable = portfolio_fit_card.get("tradable_by_user")
     overweight = portfolio_fit_card.get("position_overweight")
     insufficient = portfolio_fit_card.get("insufficient_cash")
@@ -137,7 +144,9 @@ def _extract_portfolio_allowed(
         return False, "ok"
     if overweight is True or insufficient is True:
         return False, "ok"
-    if tradable is True:
+    if portfolio_fit_card.get("context_unknown") is True:
+        return None, "unknown"
+    if tradable is True and overweight is False and insufficient is False:
         return True, "ok"
     return None, "unknown"
 
@@ -183,16 +192,23 @@ def extract_report_stage_context(
     SCORE-004 read-if-present）：
       - current_playbook_stage ← ``result_data["playbook_stage"]``
         （``is_valid_playbook_stage`` 校验，非法值不透传）；
-      - has_position ← 契约显式数值事实（``current_position_pct`` 或
-        ``core_position_qty``/``tactical_position_qty``），事实不足时
-        None（未知），绝不编造 False；
+      - has_position ← 契约显式数值事实（``current_position_pct`` 与
+        ``core_position_qty``/``tactical_position_qty``）。[修复轮 3]
+        两类事实同时存在且互相矛盾（如 pct=0 但正数持仓数量）→
+        None + ``position_fact_status="position_conflict"``（fail-closed，
+        绝不择一采信）；事实不足 → None（unknown）；
       - veto_result ← ``result_data["veto_result"]``（read-if-present，
         供 SCORE-004 未来接入生产链，今天缺省为 None 并如实标注）；
       - entry_timing_card / portfolio_fit_card ← 同名键 read-if-present。
+
+    返回 dict 含 ``position_fact_status``（missing/unknown/ok/
+    position_conflict），由报告接线透传给 ``build_stage_adjudication``
+    记入 input_status 供审计。
     """
     ctx: Dict[str, Any] = {
         "current_playbook_stage": None,
         "has_position": None,
+        "position_fact_status": "missing",
         "veto_result": None,
         "entry_timing_card": None,
         "portfolio_fit_card": None,
@@ -216,24 +232,39 @@ def extract_report_stage_context(
         ctx["portfolio_fit_card"] = fit_card
 
     contract = result_data.get("playbook_contract")
-    if isinstance(contract, dict):
-        pct = contract.get("current_position_pct")
-        if (
-            not isinstance(pct, bool)
-            and isinstance(pct, (int, float))
-            and float(pct) >= 0
-        ):
-            ctx["has_position"] = float(pct) > 0
+    if not isinstance(contract, dict):
+        return ctx
+
+    def _clean_non_negative(value: Any) -> Optional[float]:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        value = float(value)
+        return value if value >= 0 else None
+
+    pct = _clean_non_negative(contract.get("current_position_pct"))
+    core = _clean_non_negative(contract.get("core_position_qty"))
+    tactical = _clean_non_negative(contract.get("tactical_position_qty"))
+    qtys = (core, tactical)
+
+    if pct is not None and all(q is not None for q in qtys):
+        pct_has = pct > 0
+        qty_has = any(q > 0 for q in qtys)
+        if pct_has != qty_has:
+            # [修复轮 3] 显式事实互相矛盾 → fail-closed，不择一采信
+            ctx["has_position"] = None
+            ctx["position_fact_status"] = "position_conflict"
         else:
-            core = contract.get("core_position_qty")
-            tactical = contract.get("tactical_position_qty")
-            qtys = [
-                q
-                for q in (core, tactical)
-                if not isinstance(q, bool) and isinstance(q, (int, float))
-            ]
-            if qtys and len(qtys) == 2 and all(float(q) >= 0 for q in qtys):
-                ctx["has_position"] = any(float(q) > 0 for q in qtys)
+            ctx["has_position"] = pct_has
+            ctx["position_fact_status"] = "ok"
+    elif pct is not None:
+        ctx["has_position"] = pct > 0
+        ctx["position_fact_status"] = "ok"
+    elif all(q is not None for q in qtys):
+        ctx["has_position"] = any(q > 0 for q in qtys)
+        ctx["position_fact_status"] = "ok"
+    else:
+        ctx["has_position"] = None
+        ctx["position_fact_status"] = "unknown"
     return ctx
 
 
@@ -248,12 +279,17 @@ def build_stage_adjudication(
     confirm_evidence_count: Optional[int] = None,
     has_confirm_status: Any = None,
     has_retreat_condition: Any = None,
+    position_fact_status: Any = None,
 ) -> Dict[str, Any]:
     """[SCORE-005A] 调用七阶段裁决器并包装为可审计的服务载荷。
 
     返回契约：mapper 全字段 + ``stage_data_status``（ok / frozen_unknown
     / downgraded / fail_closed_resolver / veto_missing）+ ``input_status``
     （逐卡）。所有异常 fail-closed 为 observe+WAIT，绝不默认 HOLD。
+
+    ``position_fact_status``：调用方从显式持仓事实推导的状态
+    （ok/unknown/missing/position_conflict），非空字符串时覆盖
+    input_status.position 的默认 ok/unknown 推导，供冲突审计。
     """
     inputs, input_status = extract_stage_inputs(
         research_score_snapshot=research_score_snapshot,
@@ -272,9 +308,12 @@ def build_stage_adjudication(
     input_status[STAGE_INPUT_VETO] = (
         "ok" if isinstance(inputs["veto_result"], dict) else "missing"
     )
-    input_status[STAGE_INPUT_POSITION] = (
-        "ok" if has_position is not None else "unknown"
-    )
+    if isinstance(position_fact_status, str) and position_fact_status:
+        input_status[STAGE_INPUT_POSITION] = position_fact_status
+    else:
+        input_status[STAGE_INPUT_POSITION] = (
+            "ok" if has_position is not None else "unknown"
+        )
     if current_playbook_stage in (None, ""):
         input_status[STAGE_INPUT_STAGE] = "missing"
     elif is_valid_playbook_stage(current_playbook_stage):
