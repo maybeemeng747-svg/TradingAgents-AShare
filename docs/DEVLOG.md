@@ -1,5 +1,26 @@
 # 修改日志
 
+## 2026-09-17 | SCORE-005A 修复轮 3：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 3 项）
+
+- **[P1] portfolio 放行四重门控**：True 需状态可用（ok/partial）+
+  `context_unknown` 非 True + 三关键事实全部明确无阻断
+  （tradable=True 且 overweight=False 且 insufficient=False）；
+  unknown/非法状态/context_unknown=True/事实不全一律 None。
+  明确阻断事实仍直接 False（保守方向）。
+- **[P1] 研究快照白名单制**：仅 `status=="HAS_DATA"` 消费分数；
+  NORMAL_NO_DATA/LOW_CONFIDENCE/BROKEN/缺失状态 + 残留高分一律未知
+  （小写状态标签），不得驱动升级。
+- **[P1] 冲突持仓事实 fail-closed**：pct 与三仓数量矛盾（pct=0 +
+  正数数量）→ has_position=None + `position_fact_status=
+  "position_conflict"`，经 `build_stage_adjudication` 新参数透传为
+  `input_status.position` 审计可见，绝不择一采信。
+- **[P2] timing 状态归一化前置**：stale/failed 先行返回保留真实失败
+  标签（无分值不再降级 missing）；状态可用但分值缺失才标 missing。
+- **测试**：套件 51 passed（新增 12 项：portfolio 五类门控/研究白名单
+  四状态/持仓冲突 adapter+报告实路径/timing 状态先行）；交叉回归
+  **449 passed** + service 相关 **265 passed**；diff-check 干净。
+- SCORE-005A 维持 `awaiting_fix` 待独立复审；SCORE-005B 继续锁定。
+
 ## 2026-09-17 | SCORE-005A 修复轮 2：复审 2×P1 + 1×P2（Z Code `/tasks run` 链第 3 项）
 
 - **[P1] 生产接线去硬编码**：新增 adapter
