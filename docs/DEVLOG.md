@@ -1,5 +1,32 @@
 # 修改日志
 
+## 2026-09-17 | SCORE-005A 修复轮 2：复审 2×P1 + 1×P2（Z Code `/tasks run` 链第 3 项）
+
+- **[P1] 生产接线去硬编码**：新增 adapter
+  `extract_report_stage_context`——报告链读取 PLAYBOOK-001 契约
+  （`playbook_stage` 词表校验透传、`current_position_pct`/三仓数量
+  派生 `has_position`）、`veto_result`/entry_timing/portfolio_fit 三键
+  read-if-present；候选链删除编造的 `has_position=False` → None
+  （position=unknown，mapper 冻结持仓语义）。报告链无 SCORE-004 veto
+  结果 → 显式标注 `input_status.veto_result="missing"`。
+- **[P1] STALE/FAILED 高分坏数据阻断**：SCORE-001B 快照顶层
+  `status ∈ {STALE, FAILED}` → 研究分数置 None（stale/failed），即使
+  scores 数值仍在；SCORE-002 卡 `data_status` 非 ok/partial → 时机置
+  None。实测：STALE+95 分快照经真实报告 helper 不再产出升级
+  （修复前 trial/ENTER）。
+- **[P2] 状态归一化**：`_extract_portfolio_allowed` 返回字符串状态
+  （missing/stale/failed/unknown/ok），不再返回列表；
+  `stage_data_status` 在 mapper `VETO_STRUCTURE_CONFLICT` 时标
+  `veto_missing`（此前 docstring 承诺但未实现，误标 ok）；
+  合法 veto 命中的 `VETO_<CODE>` 前缀码不误标。
+- **测试**：套件重写为精确断言 + 39 项（含真实
+  `attach_report_stage_adjudication` 6 项、`get_candidate_detail`
+  真实 tf sqlite 4 项）；交叉回归 **449 passed**（mapper/契约/否决/
+  api_smoke/ui001）+ service 相关 **253 passed**；diff-check 干净。
+- SCORE-005A 维持 `awaiting_fix` 待独立复审；SCORE-005B 继续锁定。
+- 另：`docs/tradeflow_reviews/2026-06-15.md` 脏文件经溯源为 AUTO-002
+  盘后 Review 回填重写（非 Z Code），未触碰、未混入提交。
+
 ## 2026-09-15 | SCORE-005 修复轮 14：复审 1×P1 + 1×P2（Z Code `/tasks run` 链第 1 项）
 
 - **[P1] attack 候选证据门槛**：`_entry_ladder` attack 候选要求
