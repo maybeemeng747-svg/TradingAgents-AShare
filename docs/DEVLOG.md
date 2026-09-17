@@ -1,5 +1,24 @@
 # 修改日志
 
+## 2026-09-17 | SCORE-005A 修复轮 4：复审 1×P1 + 1×P2（Z Code `/tasks run` 链第 3 项）
+
+- **[P1] 持仓冲突绕过路径封堵**：(a) 冲突检测改"任一明确正数量
+  vs pct"——不要求两个数量字段同时存在（`pct=0, core=100,
+  tactical=None` 不再误判未持仓）；(b) `position_fact_status` 升级
+  为 mapper 输入门控：非 `ok`（position_conflict/unknown/missing）
+  强制 `has_position=None`，直接传 `False + position_conflict`
+  实测不再产出 attack/ENTER；仅 `ok` 放行调用方值。
+- **[P2] 降级输入状态汇总**：`stage_data_status` 按 `input_status`
+  汇总——健康集=ok/partial/missing；任一 `failed`→`failed`、任一
+  `stale`→`stale`、其余不健康→`input_degraded`；显式失败优先于
+  `veto_missing`（生产 veto 恒缺失，否则坏数据标签永远被掩盖；
+  veto 状态在 input_status 始终可见）。research STALE/FAILED/
+  LOW_CONFIDENCE、timing failed/stale、portfolio unknown 全部不再
+  误标 ok。
+- **测试**：套件 62 passed（新增 11 项）；交叉回归 **449 passed**
+  + service 相关 **276 passed**；diff-check 干净。
+- SCORE-005A 维持 `awaiting_fix` 待独立复审；SCORE-005B 继续锁定。
+
 ## 2026-09-17 | SCORE-005A 修复轮 3：复审 3×P1 + 1×P2（Z Code `/tasks run` 链第 3 项）
 
 - **[P1] portfolio 放行四重门控**：True 需状态可用（ok/partial）+
