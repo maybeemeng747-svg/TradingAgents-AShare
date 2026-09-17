@@ -49,7 +49,30 @@
 
 第一轮独立复审（2026-09-17）：**未通过**（2×P1 + 1×P2 + 测试覆盖不足）→ 修复轮 2。
 第二轮独立复审（2026-09-17）：**未通过**（3×P1 + 1×P2）→ 修复轮 3。
+第三轮独立复审（2026-09-17）：**未通过**（1×P1 + 1×P2）→ 修复轮 4。
 当前 `awaiting_fix` 待独立复审。
+
+## 修复轮 4（2026-09-17）
+
+### 复审发现 → 修复对照
+
+| # | 级别 | 发现 | 修复 |
+|---|---|---|---|
+| 1 | P1 | 持仓冲突两条绕过路径：(a) 冲突检测要求两个数量字段同时存在（`pct=0, core=100, tactical=None` 误判未持仓）；(b) `position_fact_status` 仅展示标签，直接传 `has_position=False + position_conflict` 仍 attack+ENTER | (a) 冲突检测改"任一明确正数量 vs pct"：`explicit_qtys` 收集任一非 None 数量参与一致性校验；(b) `build_stage_adjudication` 将 `position_fact_status` 升级为 mapper 输入门控——非 `ok` 时强制 `inputs["has_position"]=None`，仅 `ok` 放行调用方值；实测探针 `has_position=False + position_conflict` + 满卡 + ev3/确认/撤退全真 → observe/WAIT |
+| 2 | P2 | 坏卡降级后 `stage_data_status` 仍 ok：只识别证据数/confirm/retreat 未知码，research STALE/FAILED/LOW_CONFIDENCE、timing failed/stale、portfolio unknown 全部显示 ok | 新增按 `input_status` 汇总：健康集 = ok/partial/missing；任一 `failed` → `failed`，任一 `stale` → `stale`，其余不健康 → `input_degraded`；显式失败优先于 `veto_missing`（生产 veto 恒缺失，否则坏数据标签被掩盖；veto 状态在 `input_status.veto_result` 始终可见） |
+
+### 优先级顺序（stage_data_status）
+
+`fail_closed_resolver` > `failed` > `stale` > `veto_missing` > `frozen_unknown` > `downgraded` > `input_degraded` > `ok`
+
+### 测试结果
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_score005a_stage_service_adapter.py -q` | 62 passed（新增 11 项：单数量冲突/零数量一致/门控直传绕过×3/降级汇总×6） | 0 |
+| `pytest tests/test_score005_playbook_stage_mapper.py tests/test_playbook001_lifecycle_contract.py tests/test_score004_unified_veto_gate.py tests/test_api_smoke.py tests/test_ui001_tradeflow_api.py -q` | 449 passed | 0 |
+| `pytest tests/test_data021_report_data_blockers.py tests/test_report_ux003_wait_reason_codes.py tests/test_report_recovery.py tests/test_f001_report_execution_fixes.py tests/test_perf005_tradeflow_perf_budget.py tests/test_tf_persist_001_split_score_persistence.py tests/test_ic_ta002_controller_context_tradeflow_report.py tests/test_score005a_stage_service_adapter.py -q` | 276 passed | 0 |
+| `git diff --check` | 干净 | 0 |
 
 ## 修复轮 3（2026-09-17）
 

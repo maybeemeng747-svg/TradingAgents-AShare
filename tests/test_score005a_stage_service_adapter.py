@@ -385,6 +385,76 @@ class TestCurrentStageStatus:
         assert r["input_status"]["current_stage"] == "invalid"
 
 
+class TestDegradedInputStatusSummary:
+    """[修复轮 4 P2] 输入失败时 stage_data_status 绝不标 ok。"""
+
+    def test_stale_research_summarizes_stale(self):
+        r = build_stage_adjudication(
+            research_score_snapshot={
+                "status": "STALE",
+                "snapshot": {"scores": {
+                    "research_evidence_confidence": 95,
+                    "thesis_quality": 90}},
+            },
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["stage_data_status"] == "stale"
+        assert r["execution_action"] == "WAIT"
+
+    def test_failed_research_summarizes_failed(self):
+        r = build_stage_adjudication(
+            research_score_snapshot={"status": "FAILED"},
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["stage_data_status"] == "failed"
+
+    def test_low_confidence_research_summarizes_input_degraded(self):
+        r = build_stage_adjudication(
+            research_score_snapshot={
+                "status": "LOW_CONFIDENCE",
+                "snapshot": {"scores": {
+                    "research_evidence_confidence": 95,
+                    "thesis_quality": 90}},
+            },
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["stage_data_status"] == "input_degraded"
+
+    def test_failed_timing_summarizes_failed(self):
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"data_status": "failed"},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["stage_data_status"] == "failed"
+
+    def test_unknown_portfolio_summarizes_input_degraded(self):
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card={"tradable_by_user": True,
+                                "data_status": "unknown"},
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["stage_data_status"] == "input_degraded"
+
+    def test_healthy_inputs_summarize_ok(self):
+        r = _full(current_playbook_stage="confirm")
+        assert r["stage_data_status"] == "ok"
+
+
 class TestVetoMissingStatus:
     def test_missing_veto_is_labelled_veto_missing(self):
         """[修复轮 2 P2] veto 缺失时 stage_data_status 必须显式标注，
@@ -507,6 +577,69 @@ class TestReportContextExtraction:
         assert ctx["has_position"] is None
         assert ctx["position_fact_status"] == "position_conflict"
 
+    def test_single_positive_qty_conflicts_with_zero_pct(self):
+        """[修复轮 4 P1] 任一明确正数量都与 pct=0 构成冲突——不要求
+        两个数量字段同时存在。"""
+        from api.services.stage_service_adapter import (
+            extract_report_stage_context,
+        )
+        ctx = extract_report_stage_context({
+            "playbook_contract": {
+                "current_position_pct": 0,
+                "core_position_qty": 100, "tactical_position_qty": None},
+        })
+        assert ctx["has_position"] is None
+        assert ctx["position_fact_status"] == "position_conflict"
+
+    def test_single_zero_qty_consistent_with_zero_pct(self):
+        from api.services.stage_service_adapter import (
+            extract_report_stage_context,
+        )
+        ctx = extract_report_stage_context({
+            "playbook_contract": {
+                "current_position_pct": 0,
+                "core_position_qty": 0, "tactical_position_qty": None},
+        })
+        assert ctx["has_position"] is False
+        assert ctx["position_fact_status"] == "ok"
+
+    def test_position_fact_status_gates_mapper_input(self):
+        """[修复轮 4 P1] position_fact_status 是 mapper 输入门控：
+        直接传 has_position=False + position_conflict 不得绕过
+        fail-closed 生成入场动作。"""
+        r = _full(
+            has_position=False,
+            position_fact_status="position_conflict",
+            confirm_evidence_count=3,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert r["playbook_stage"] != "attack"
+        assert r["execution_action"] != "ENTER"
+        assert r["input_status"]["position"] == "position_conflict"
+
+    def test_non_ok_position_status_forces_none(self):
+        """[修复轮 4 P1] unknown/missing 状态同样强制 has_position=None。"""
+        for label in ("unknown", "missing"):
+            r = _full(
+                has_position=True,
+                position_fact_status=label,
+                confirm_evidence_count=3,
+                has_confirm_status=True,
+                has_retreat_condition=True,
+            )
+            assert r["execution_action"] == "WAIT", label
+
+    def test_ok_position_status_passes_value_through(self):
+        r = _full(
+            has_position=True,
+            position_fact_status="ok",
+            confirm_evidence_count=3,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert r["execution_action"] in ("HOLD", "ENTER", "ATTACK")
+
     def test_consistent_position_facts_are_ok(self):
         from api.services.stage_service_adapter import (
             extract_report_stage_context,
@@ -598,6 +731,7 @@ class TestReportServiceWiring:
         ))
         adj = enriched["playbook_stage_adjudication"]
         assert adj["input_status"]["research_card"] == "stale"
+        assert adj["stage_data_status"] == "stale"
         assert adj["playbook_stage"] != "attack"
         assert adj["execution_action"] != "ENTER"
 

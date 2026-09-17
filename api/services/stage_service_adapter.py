@@ -244,11 +244,14 @@ def extract_report_stage_context(
     pct = _clean_non_negative(contract.get("current_position_pct"))
     core = _clean_non_negative(contract.get("core_position_qty"))
     tactical = _clean_non_negative(contract.get("tactical_position_qty"))
-    qtys = (core, tactical)
+    explicit_qtys = [q for q in (core, tactical) if q is not None]
 
-    if pct is not None and all(q is not None for q in qtys):
+    if pct is not None and explicit_qtys:
+        # [修复轮 4] 任一明确正数量都与 pct=0 构成冲突——不要求
+        # 两个数量字段同时存在（pct=0 + core=100 + tactical=None
+        # 曾被误判为未持仓）
         pct_has = pct > 0
-        qty_has = any(q > 0 for q in qtys)
+        qty_has = any(q > 0 for q in explicit_qtys)
         if pct_has != qty_has:
             # [修复轮 3] 显式事实互相矛盾 → fail-closed，不择一采信
             ctx["has_position"] = None
@@ -259,8 +262,8 @@ def extract_report_stage_context(
     elif pct is not None:
         ctx["has_position"] = pct > 0
         ctx["position_fact_status"] = "ok"
-    elif all(q is not None for q in qtys):
-        ctx["has_position"] = any(q > 0 for q in qtys)
+    elif explicit_qtys:
+        ctx["has_position"] = any(q > 0 for q in explicit_qtys)
         ctx["position_fact_status"] = "ok"
     else:
         ctx["has_position"] = None
@@ -287,9 +290,16 @@ def build_stage_adjudication(
     / downgraded / fail_closed_resolver / veto_missing）+ ``input_status``
     （逐卡）。所有异常 fail-closed 为 observe+WAIT，绝不默认 HOLD。
 
-    ``position_fact_status``：调用方从显式持仓事实推导的状态
-    （ok/unknown/missing/position_conflict），非空字符串时覆盖
-    input_status.position 的默认 ok/unknown 推导，供冲突审计。
+    ``position_fact_status``：调用方从显式持仓事实推导的状态。
+    [修复轮 4] 它是 mapper 输入门控而非展示标签——非 "ok"（冲突/
+    未知/缺失等）时强制 mapper 使用 ``has_position=None``（fail-closed），
+    "ok" 时才放行调用方给的 ``has_position``；未传时保持旧推导。
+    同时作为 ``input_status.position`` 的审计标签。
+
+    ``stage_data_status`` 汇总（[修复轮 4] 含输入降级）：
+    fail_closed_resolver / veto_missing / failed / stale /
+    frozen_unknown / downgraded / input_degraded / ok——输入失败时
+    绝不标 ok。
     """
     inputs, input_status = extract_stage_inputs(
         research_score_snapshot=research_score_snapshot,
@@ -299,7 +309,20 @@ def build_stage_adjudication(
     inputs["veto_result"] = (
         veto_result if isinstance(veto_result, dict) else None
     )
-    inputs["has_position"] = has_position
+    # [SCORE-005A 修复轮 4] position_fact_status 是 mapper 输入门控而
+    # 非展示标签：调用方声明持仓事实不可用（冲突/未知/缺失）时强制
+    # mapper 使用 has_position=None——直接传入 has_position=False +
+    # position_conflict 不得绕过 fail-closed（否则已有持仓可能再收
+    # 到入场动作）。
+    position_status_label = (
+        position_fact_status
+        if isinstance(position_fact_status, str) and position_fact_status
+        else None
+    )
+    if position_status_label is not None and position_status_label != "ok":
+        inputs["has_position"] = None
+    else:
+        inputs["has_position"] = has_position
     inputs["current_playbook_stage"] = current_playbook_stage
     inputs["confirm_evidence_count"] = confirm_evidence_count
     inputs["has_confirm_status"] = has_confirm_status
@@ -308,8 +331,8 @@ def build_stage_adjudication(
     input_status[STAGE_INPUT_VETO] = (
         "ok" if isinstance(inputs["veto_result"], dict) else "missing"
     )
-    if isinstance(position_fact_status, str) and position_fact_status:
-        input_status[STAGE_INPUT_POSITION] = position_fact_status
+    if position_status_label is not None:
+        input_status[STAGE_INPUT_POSITION] = position_status_label
     else:
         input_status[STAGE_INPUT_POSITION] = (
             "ok" if has_position is not None else "unknown"
@@ -338,12 +361,22 @@ def build_stage_adjudication(
 
     codes_list = list(adjudication.get("stage_reason_codes") or [])
     # [SCORE-005A 修复] resolver 异常 → fail_closed（不得标 ok）；
-    # veto 输入缺失/结构非法 → veto_missing（mapper 的唯一结构冲突
-    # 标记是 VETO_STRUCTURE_CONFLICT；合法 veto 命中产生的 VETO_<CODE>
-    # 前缀码不算）；
-    # 未知信号触发冻结 → frozen_unknown；明确退化 → downgraded
+    # [修复轮 4] 再按 input_status 汇总输入降级——显式失败（failed/
+    # stale）优先于 veto_missing（生产 veto 恒缺失，否则坏数据标签
+    # 永远被掩盖；veto 状态在 input_status.veto_result 中始终可见），
+    # 其余不健康输入统一 input_degraded，杜绝"输入失败但裁决状态 ok"。
+    healthy = ("ok", "partial", "missing")
+    degraded = [
+        s
+        for s in input_status.values()
+        if isinstance(s, str) and s not in healthy
+    ]
     if any(c.startswith("STAGE_RESOLVER_ERROR:") for c in codes_list):
         stage_data_status = "fail_closed_resolver"
+    elif any(s == "failed" for s in degraded):
+        stage_data_status = "failed"
+    elif any(s == "stale" for s in degraded):
+        stage_data_status = "stale"
     elif "VETO_STRUCTURE_CONFLICT" in codes_list:
         stage_data_status = "veto_missing"
     elif any(
@@ -354,6 +387,8 @@ def build_stage_adjudication(
         stage_data_status = "frozen_unknown"
     elif "STAGE_DOWNGRADED" in codes_list:
         stage_data_status = "downgraded"
+    elif degraded:
+        stage_data_status = "input_degraded"
     else:
         stage_data_status = "ok"
 

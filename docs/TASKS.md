@@ -59,7 +59,7 @@
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；修复轮 3 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；修复轮 4 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
@@ -6607,7 +6607,7 @@
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；修复轮 3 已提交，`awaiting_fix` 待独立复审）
+- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；修复轮 4 已提交，`awaiting_fix` 待独立复审）
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
@@ -6633,6 +6633,9 @@
   2. [P1] 研究快照白名单制：仅顶层 `status == "HAS_DATA"` 允许消费分数；STALE/FAILED/NORMAL_NO_DATA/LOW_CONFIDENCE/BROKEN/缺失状态 + 残留高分一律置 None（input_status=小写状态标签），不得驱动升级。回归断言：NORMAL_NO_DATA/LOW_CONFIDENCE/BROKEN + 95 分不得产出 attack/ENTER。
   3. [P1] 冲突持仓事实 fail-closed：`current_position_pct` 与三仓数量同时存在且矛盾（如 pct=0 + 正数数量）→ `has_position=None` + `position_fact_status="position_conflict"`，绝不择一采信；状态经报告接线透传为 `input_status.position` 审计可见。
   4. [P2] timing 卡先归一化状态再校验分值：`data_status=stale/failed` 即使无分值也保留真实失败标签，不得降级 missing；状态可用但分值缺失才标 missing。
+- **修复轮 4 复审发现与验收标准（2026-09-17，Codex 复审未通过 → 待独立复审）**：
+  1. [P1] 持仓冲突不得有绕过路径：(a) 任一明确正数量都与 `pct=0` 构成冲突——不要求两个数量字段同时存在（`pct=0, core_qty=100, tactical_qty=None` 必须判冲突）；(b) `position_fact_status` 是 mapper 输入门控而非展示标签——非 `ok`（position_conflict/unknown/missing）时 `build_stage_adjudication` 必须强制 mapper 使用 `has_position=None`，直接传 `has_position=False + position_fact_status="position_conflict"` 不得产出 attack/ENTER；仅 `position_fact_status="ok"` 放行调用方 `has_position`。
+  2. [P2] `stage_data_status` 必须按 `input_status` 汇总输入降级，输入失败绝不标 ok：任一输入 `failed` → `failed`；任一 `stale` → `stale`；其余不健康输入（low_confidence/normal_no_data/invalid/unknown/position_conflict 等，健康集=ok/partial/missing）→ `input_degraded`。显式失败优先于 `veto_missing`（生产 veto 恒缺失，否则坏数据标签永远被掩盖；veto 状态在 `input_status.veto_result` 始终可见）。
 
 ### SCORE-005B: 七阶段字段 API 与持久化往返契约（P1）
 - **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。
