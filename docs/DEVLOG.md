@@ -1,5 +1,34 @@
 # 修改日志
 
+## 2026-09-17 | SCORE-005A 修复轮 5：GLM-5.3 独立复审 3×P2 + 8×P3（用户授权模型复审）
+
+- **复审方式**：用户指示"直接调用 5.6sol 复核"；本机无该模型，按可用
+  列表以 GLM-5.3（max 档）经动态工作流执行——测试门禁 + 双复审员
+  （修复核验/对抗绕过）+ 逐条独立确认 + 报告通读，结论 FAIL
+  （3×P2 阻断 + 8×P3 + 1 条发现被确认员证伪），门禁 371 passed。
+- **[P2] 研究分范围校验**：`_extract_research_scores` 启用
+  `_read_0_100`——150/999/-10/NaN → `research_card="invalid"` +
+  分数置 None（修复前标 ok 而 mapper 判 RESEARCH_SCORE_UNKNOWN，
+  状态与原因码自相矛盾）。
+- **[P2] 持仓门控类型旁路封堵**：position_fact_status 提供但非
+  非空字符串（True/123/""）→ `invalid` + 强制 mapper
+  has_position=None（修复前可复现 attack+ENTER 且审计标 ok）；
+  None 缺省保持文档化旧推导。
+- **[P2] input_degraded 生产可达**：优先级提到 veto_missing 之前
+  （生产 veto 恒缺失时降级标签不再被掩盖；veto 唯一问题仍标
+  veto_missing）；生产候选真实路径顶层实测 input_degraded。
+- **[P3] 卡片状态归一化统一**：新增 `_normalize_card_status`——
+  stale/failed 大小写不敏感；"OK"/"Partial" 大小写变体 → invalid
+  不得洗成健康标签；timing NaN/越界分 → invalid 不得洗成明确
+  False；docstring 补全 8 状态清单。
+- **测试质量**：80 passed（新增 18 项）——未持仓满信号精确断言
+  attack+ENTER、已持仓精确断言 hold+HOLD（旧断言注水钉死）、
+  候选真实路径逐键断言、报告链四卡+veto 未来接线路径覆盖；
+  交叉回归 449 passed + service 相关 294 passed；diff-check 干净。
+- 4 条 P3 接受为文档化权衡（冲突抹持仓致 risk 保留不触发/missing
+  入健康集/畸形值防御深度/证伪的候选表发现），已在任务卡与档案
+  记录供下轮复审裁可。SCORE-005A 维持 `awaiting_fix`。
+
 ## 2026-09-17 | 收口 AUTO-002 脏文件：还原 2026-06-15 盘后 Review 历史归档（用户授权）
 
 - **处置**：`git restore docs/tradeflow_reviews/2026-06-15.md`，工作树
