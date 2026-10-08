@@ -47,10 +47,45 @@
 
 ## Review 状态
 
-第一轮独立复审（2026-09-17）：**未通过**（2×P1 + 1×P2 + 测试覆盖不足）→ 修复轮 2。
-第二轮独立复审（2026-09-17）：**未通过**（3×P1 + 1×P2）→ 修复轮 3。
-第三轮独立复审（2026-09-17）：**未通过**（1×P1 + 1×P2）→ 修复轮 4。
-当前 `awaiting_fix` 待独立复审。
+第一轮独立复审（2026-09-17，Codex）：**未通过**（2×P1 + 1×P2 + 覆盖不足）→ 修复轮 2。
+第二轮独立复审（2026-09-17，Codex）：**未通过**（3×P1 + 1×P2）→ 修复轮 3。
+第三轮独立复审（2026-09-17，Codex）：**未通过**（1×P1 + 1×P2）→ 修复轮 4。
+第四轮独立复审（2026-09-17，GLM-5.3，用户授权 Z Code 调用模型复审；3f23c6d 为对象）：**未通过**（3×P2 + 8×P3 + 1 条被确认员证伪；门禁 371 passed）→ 修复轮 5。
+当前 `awaiting_fix` 待下一轮独立复审（GLM-5.3 或 Codex，由用户调度）。
+
+## 修复轮 5（2026-09-17，对应 GLM-5.3 独立复审）
+
+### 复审发现 → 修复对照
+
+| # | 级别 | 发现 | 修复 |
+|---|---|---|---|
+| 1 | P2 | HAS_DATA 快照分数只做 isinstance 校验，150/999/-10/NaN 标 ok 而 mapper 判 RESEARCH_SCORE_UNKNOWN 冻结——状态与原因码自相矛盾；`_read_0_100` 死代码 | `_extract_research_scores` 启用 `_read_0_100`：任一分超界/NaN → research_card="invalid" + 分数置 None；实测 150 分 → observe/WAIT + input_degraded + RESEARCH_SCORE_UNKNOWN 可见 |
+| 2 | P2 | position_fact_status 非字符串真值（True/123）与空串被静默当作"未提供"，未验证 has_position 直传 mapper → attack+ENTER 且审计标 ok（生产两调用方当前不可触发，公开接口缺陷） | 提供但不是非空字符串 → 标签 "invalid" + 强制 mapper has_position=None；完全未提供（None）保持文档化旧推导（adapter 直连既有契约）；实测 True/""/123 + 满信号 → observe/WAIT |
+| 3 | P2 | input_degraded 生产不可达：veto 恒缺失 → veto_missing 抢先，LOW_CONFIDENCE/BROKEN/unknown 降级全部显示 veto_missing；对应测试注入生产不存在的合法 veto（把死分支测绿） | input_degraded 提到 veto_missing 之前（与 failed/stale 同理由：veto 状态在 input_status.veto_result 始终可见）；veto 是唯一问题仍标 veto_missing；新增生产形态（不注入 veto）降级测试；生产候选真实路径顶层实测 input_degraded |
+| 4 | P3 | timing 卡状态大小写敏感不 lowercase（研究/portfolio 已归一化）；"OK"/"Partial" 经 .lower() 洗成健康标签；timing NaN 洗成明确 False；docstring 状态清单缺 3 状态 | 新增 `_normalize_card_status` 共享归一化：stale/failed 大小写不敏感保留失败标签；ok/partial 仅接受小写原值，大小写变体 → invalid（不得洗成合法/健康）；timing 分值 NaN/越界 → invalid（不得洗成明确 False）；docstring 补全 8 状态 |
+
+### 钉死的测试质量弱点（复审 #12）
+
+- `test_no_position_enters_trial` 旧断言 `in (WAIT,ENTER,ATTACK)` 连 WAIT 都接受且名实不符 → 改为精确断言 attack+ENTER（mapper 梯子：ev≥2+确认+撤退+未持仓的合法输出）
+- `test_held_position_never_enters_trial` 旧断言 `in (HOLD,ENTER)` 允许 ENTER → 改为精确断言 hold+HOLD
+- 候选真实路径增加 input_status 六键逐键断言（防断言注水回潮）
+- 报告链"四卡+合法 veto 未来接线"路径覆盖 trial+ENTER（复审探针复现过但此前零覆盖）
+
+### 接受为文档化权衡（不改码，供下一轮复审核可）
+
+- 持仓冲突强制 has_position=None 使 mapper risk/exit 保留不变量不触发：方向保守（WAIT 非 ENTER），"绝不择一采信"是文档化契约，载荷只读不回写报告本体
+- position_fact_status="missing" 入健康集：轮 4 规格自身设计，生产被 veto_missing/input_degraded 覆盖
+- 畸形持仓值防御深度：上游 `playbook_contract_from_dict` 归一化覆盖绝大多数；残余 `{pct:0, core:-100}` 路径罕见
+- 复审 #11"候选表漏读 playbook 列"被确认员证伪（playbook_stage/playbook_contract_json 属 tradeflow_observation_items 观察仓表，候选表无此列），标注 unconfirmed
+
+### 测试结果
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_score005a_stage_service_adapter.py -q` | 80 passed（新增 18 项：范围校验×4+对照、类型门控×4、大小写/NaN×5、生产形态降级×2、未来接线契约、弱断言钉死改写） | 0 |
+| `pytest tests/test_score005_playbook_stage_mapper.py tests/test_playbook001_lifecycle_contract.py tests/test_score004_unified_veto_gate.py tests/test_api_smoke.py tests/test_ui001_tradeflow_api.py -q` | 449 passed | 0 |
+| service 相关八文件回归 | 294 passed | 0 |
+| `git diff --check` | 干净 | 0 |
 
 ## 修复轮 4（2026-09-17）
 

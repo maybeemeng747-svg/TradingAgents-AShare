@@ -187,6 +187,43 @@ class TestFailedAndStaleResearchCard:
             assert r["execution_action"] != "ENTER", status
 
 
+class TestResearchScoreRangeValidation:
+    """[修复轮 5 P2] HAS_DATA 快照分数必须过 0-100 范围/NaN 校验，
+    超界分不得标 ok（mapper 会判 RESEARCH_SCORE_UNKNOWN 冻结，
+    顶层状态与原因码不得自相矛盾）。"""
+
+    @pytest.mark.parametrize("rec", [150, 999, -10, float("nan")])
+    def test_out_of_range_scores_are_invalid(self, rec):
+        r = build_stage_adjudication(
+            research_score_snapshot={
+                "status": "HAS_DATA",
+                "snapshot": {"scores": {
+                    "research_evidence_confidence": rec,
+                    "thesis_quality": 90}},
+            },
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["research_card"] == "invalid"
+        assert r["playbook_stage"] == "observe"
+        assert r["execution_action"] == "WAIT"
+        assert r["stage_data_status"] == "input_degraded"
+        assert "RESEARCH_SCORE_UNKNOWN" in r["stage_reason_codes"]
+
+    def test_in_range_scores_still_ok(self):
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["research_card"] == "ok"
+        assert r["stage_data_status"] == "ok"
+
+
 class TestEntryTimingStatusGate:
     def test_unknown_data_status_with_high_score_yields_none(self):
         """[修复轮 2 P1] data_status 非 ok/partial 时高分不产生 True。"""
@@ -241,6 +278,52 @@ class TestEntryTimingStatusGate:
             has_position=False,
         )
         assert r["input_status"]["entry_timing_card"] == "missing"
+
+    def test_uppercase_failed_keeps_failure_label(self):
+        """[修复轮 5 P3] stale/failed 大小写不敏感。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"data_status": "FAILED"},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["entry_timing_card"] == "failed"
+        assert r["stage_data_status"] == "failed"
+
+    def test_uppercase_ok_is_not_laundered(self):
+        """[修复轮 5 P3] "OK" 是词表外写法：不得洗成健康标签，
+        分值也不得被消费。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"data_status": "OK", "entry_timing": 90},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["entry_timing_card"] == "invalid"
+
+    def test_nan_score_is_invalid_not_false(self):
+        """[修复轮 5 P3] NaN 分值不得洗成明确的"时机未就绪"事实。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={
+                "data_status": "ok", "entry_timing": float("nan")},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["entry_timing_card"] == "invalid"
+
+    def test_out_of_range_score_is_invalid(self):
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"data_status": "ok", "entry_timing": 150},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["entry_timing_card"] == "invalid"
 
 
 class TestPortfolioStatusNormalization:
@@ -356,12 +439,32 @@ class TestPortfolioStatusNormalization:
         )
         assert r["input_status"]["portfolio_fit_card"] == "ok"
 
+    def test_uppercase_ok_card_is_not_laundered(self):
+        """[修复轮 5 P3] "OK" 不得借小写形态洗成健康标签：
+        放行值拒绝消费的同时标签必须可见降级。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card={"tradable_by_user": True,
+                                "position_overweight": False,
+                                "insufficient_cash": False,
+                                "data_status": "OK"},
+            veto_result=VETO_OK,
+            has_position=False,
+        )
+        assert r["input_status"]["portfolio_fit_card"] == "invalid"
+        assert r["execution_action"] != "ENTER"
+
 
 class TestPositionTriState:
-    def test_no_position_enters_trial(self):
+    def test_no_position_full_signals_attacks(self):
+        """[修复轮 5 钉死弱断言] 未持仓 + ev≥2 + 确认/撤退明确 =
+        mapper 梯子的合法 attack+ENTER（旧断言 in (WAIT,ENTER,ATTACK)
+        连 observe+WAIT 都接受，名实不符）。"""
         r = _full(has_position=False, confirm_evidence_count=3,
                   has_confirm_status=True, has_retreat_condition=True)
-        assert r["execution_action"] in ("WAIT", "ENTER", "ATTACK")
+        assert r["playbook_stage"] == "attack"
+        assert r["execution_action"] == "ENTER"
 
     def test_unknown_position_always_waits(self):
         r = _full(has_position=None, confirm_evidence_count=3,
@@ -369,10 +472,49 @@ class TestPositionTriState:
         assert r["execution_action"] == "WAIT"
         assert r["input_status"]["position"] == "unknown"
 
-    def test_held_position_never_enters_trial(self):
+    def test_held_position_full_signals_holds(self):
+        """[修复轮 5 钉死弱断言] 已持仓 + 满信号 = hold+HOLD（旧断言
+        in (HOLD,ENTER) 允许 ENTER，与"never enters trial"命名矛盾）。"""
         r = _full(has_position=True, confirm_evidence_count=3,
+                  has_confirm_status=True, has_retreat_condition=True,
+                  position_fact_status="ok")
+        assert r["playbook_stage"] == "hold"
+        assert r["execution_action"] == "HOLD"
+
+    def test_position_status_default_passthrough_is_documented(self):
+        """[修复轮 5] 完全未提供 position_fact_status（None）= 文档化
+        旧行为：has_position 原样透传（adapter 直连调用的既有契约）。"""
+        r = _full(has_position=False, confirm_evidence_count=3,
                   has_confirm_status=True, has_retreat_condition=True)
-        assert r["execution_action"] in ("HOLD", "ENTER")
+        assert r["input_status"]["position"] == "ok"
+        assert r["playbook_stage"] == "attack"
+
+
+class TestPositionStatusTypeGate:
+    """[修复轮 5 P2] 提供了但非法的 position_fact_status 不得静默绕过门控。"""
+
+    @pytest.mark.parametrize("bad_status", [True, 123, ""])
+    def test_non_string_status_forces_fail_closed(self, bad_status):
+        r = _full(
+            has_position=False,
+            position_fact_status=bad_status,
+            confirm_evidence_count=3,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert r["input_status"]["position"] == "invalid"
+        assert r["playbook_stage"] != "attack"
+        assert r["execution_action"] != "ENTER"
+
+    def test_non_string_status_with_held_claim_also_fails_closed(self):
+        r = _full(
+            has_position=True,
+            position_fact_status=True,
+            confirm_evidence_count=3,
+            has_confirm_status=True,
+            has_retreat_condition=True,
+        )
+        assert r["execution_action"] == "WAIT"
 
 
 class TestCurrentStageStatus:
@@ -453,6 +595,30 @@ class TestDegradedInputStatusSummary:
     def test_healthy_inputs_summarize_ok(self):
         r = _full(current_playbook_stage="confirm")
         assert r["stage_data_status"] == "ok"
+
+    def test_production_shape_no_veto_still_shows_degradation(self):
+        """[修复轮 5 P2] 生产形态（veto 缺失）下降级不再被 veto_missing
+        掩盖；veto 状态在 input_status 始终可见。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card={"entry_timing": 90,
+                               "data_status": "BROKEN"},
+            portfolio_fit_card=FULL_PORTFOLIO,
+            has_position=False,
+        )
+        assert r["stage_data_status"] == "input_degraded"
+        assert r["input_status"]["veto_result"] == "missing"
+        assert r["input_status"]["entry_timing_card"] == "broken"
+
+    def test_veto_missing_sole_problem_still_labeled_veto_missing(self):
+        """veto 是唯一问题时仍标 veto_missing。"""
+        r = build_stage_adjudication(
+            research_score_snapshot=FULL_SNAP,
+            entry_timing_card=FULL_TIMING,
+            portfolio_fit_card=FULL_PORTFOLIO,
+            has_position=False,
+        )
+        assert r["stage_data_status"] == "veto_missing"
 
 
 class TestVetoMissingStatus:
@@ -796,6 +962,33 @@ class TestReportServiceWiring:
         assert adj["input_status"]["position"] == "missing"
         assert adj["stage_data_status"] == "veto_missing"
 
+    def test_veto_wired_future_contract_pins_trial_enter(self):
+        """[修复轮 5 钉死覆盖缺口] SCORE-004/002/003 未来接入生产链后
+        的报告契约：合法 veto + 契约持仓事实 + 完整三卡经
+        read-if-present 被真实消费 → 裁决可达 trial+ENTER（复审探针
+        复现过该行为但此前无任何测试覆盖）。"""
+        from api.services.report_service import attach_report_stage_adjudication
+        enriched = attach_report_stage_adjudication(self._report(
+            veto_result={"blocked": False, "vetoes": []},
+            entry_timing_card={"entry_timing": 80, "data_status": "ok"},
+            portfolio_fit_card={
+                "tradable_by_user": True,
+                "position_overweight": False,
+                "insufficient_cash": False,
+                "data_status": "ok",
+            },
+            playbook_stage="observe",
+            playbook_contract={"current_position_pct": 0},
+        ))
+        adj = enriched["playbook_stage_adjudication"]
+        assert adj["playbook_stage"] == "trial"
+        assert adj["execution_action"] == "ENTER"
+        assert adj["stage_data_status"] == "ok"
+        assert adj["input_status"]["veto_result"] == "ok"
+        assert adj["input_status"]["position"] == "ok"
+        assert adj["input_status"]["entry_timing_card"] == "ok"
+        assert adj["input_status"]["portfolio_fit_card"] == "ok"
+
     def test_non_dict_passthrough(self):
         from api.services.report_service import attach_report_stage_adjudication
         assert attach_report_stage_adjudication(None) is None
@@ -843,10 +1036,22 @@ class TestCandidateDetailRealPath:
         detail = result["candidate"]
         adj = detail.get("playbook_stage_adjudication")
         assert isinstance(adj, dict)
-        # 生产候选链无 veto → fail-closed observe + 显式 veto_missing
+        # 生产候选链无 veto（input_status.veto_result=missing 如实可见），
+        # 且 portfolio/position 事实降级 → [修复轮 5] 顶层汇总为
+        # input_degraded（不再被 veto_missing 掩盖坏数据原因），
+        # mapper 据此 fail-closed observe
         assert adj["playbook_stage"] == "observe"
         assert adj["execution_action"] == "WAIT"
-        assert adj["stage_data_status"] == "veto_missing"
+        assert adj["stage_data_status"] == "input_degraded"
+        # [修复轮 5 钉死] 生产候选链真实形状逐键断言（防断言注水回潮）
+        assert adj["input_status"] == {
+            "research_card": "missing",
+            "entry_timing_card": "missing",
+            "portfolio_fit_card": "unknown",
+            "veto_result": "missing",
+            "position": "unknown",
+            "current_stage": "missing",
+        }
 
     def test_candidate_position_is_never_fabricated(self, tmp_path):
         """[修复轮 2 P1] 候选详情链没有持仓上下文：position 状态必须是

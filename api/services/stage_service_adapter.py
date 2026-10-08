@@ -81,13 +81,37 @@ def _extract_research_scores(
     scores = snap.get("scores")
     if not isinstance(scores, dict):
         return None, None, "invalid"
-    rec = scores.get("research_evidence_confidence")
-    thesis = scores.get("thesis_quality")
-    if not isinstance(rec, (int, float)) or isinstance(rec, bool):
+    # [SCORE-005A 修复轮 5] 复用 _read_0_100 做 0-100 范围与 NaN 校验：
+    # 超界/NaN 分数一律视为非法（此前只做 isinstance 校验，150 分被标
+    # ok 而 mapper 判 RESEARCH_SCORE_UNKNOWN，状态与原因码自相矛盾）
+    rec = _read_0_100(scores.get("research_evidence_confidence"))
+    thesis = _read_0_100(scores.get("thesis_quality"))
+    if rec is None or thesis is None:
         return None, None, "invalid"
-    if not isinstance(thesis, (int, float)) or isinstance(thesis, bool):
-        return None, None, "invalid"
-    return float(rec), float(thesis), "ok"
+    return rec, thesis, "ok"
+
+
+def _normalize_card_status(raw: Any) -> Tuple[str, bool]:
+    """归一化卡片 data_status → (标签, 是否可用于裁决)。
+
+    [SCORE-005A 修复轮 5] ``ok``/``partial`` 仅接受小写词表原值；
+    stale/failed 大小写不敏感（保留真实失败标签）；大小写变体
+    （"OK"/"Partial"/"MISSING"）一律 ``invalid``，不得借小写形态
+    洗成合法/健康标签；其余未知值原样小写透传（如 broken）。
+    """
+    raw_str = str(raw or "")
+    label = raw_str.lower()
+    if raw_str == "":
+        return "missing", False
+    if raw_str in ("ok", "partial"):
+        return raw_str, True
+    if raw_str in ("missing", "unknown"):
+        return raw_str, False
+    if label in ("stale", "failed"):
+        return label, False
+    if label in ("ok", "partial", "missing", "unknown"):
+        return "invalid", False
+    return label, False
 
 
 def _extract_entry_timing_ok(
@@ -95,24 +119,25 @@ def _extract_entry_timing_ok(
 ) -> Tuple[Optional[bool], str]:
     """从 SCORE-002 卡片提取入场时机三态。
 
-    [SCORE-005A 修复轮 3] 先归一化卡片状态、再校验分值：``data_status``
-    为 stale/failed 时即使无分值也保留真实失败原因（不得降级成
-    missing）；只有 ok/partial 的卡片允许产生 True/False 判定。
-    阈值 ENTRY_TIMING_OK_MIN 只在此一处定义。
+    [SCORE-005A 修复] 状态归一化先行（stale/failed 保留真实失败标签，
+    不得降级成 missing）；只有 ok/partial 的卡片允许产生 True/False。
+    [修复轮 5] 分值缺失 → missing；NaN/越界分值 → invalid（不得洗成
+    明确 False 事实）。阈值 ENTRY_TIMING_OK_MIN 只在此一处定义。
     """
     if not isinstance(entry_timing_card, dict):
         return None, "missing"
-    data_status = str(entry_timing_card.get("data_status") or "")
-    if data_status in ("stale", "failed"):
-        return None, data_status
-    if data_status == "missing":
+    status, usable = _normalize_card_status(
+        entry_timing_card.get("data_status")
+    )
+    if not usable:
+        return None, status
+    raw_value = entry_timing_card.get("entry_timing")
+    if raw_value is None:
         return None, "missing"
-    if data_status not in ("ok", "partial"):
-        return None, data_status or "unknown"
-    value = entry_timing_card.get("entry_timing")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None, "missing"
-    return (float(value) >= ENTRY_TIMING_OK_MIN), data_status
+    value = _read_0_100(raw_value)
+    if value is None:
+        return None, "invalid"
+    return (value >= ENTRY_TIMING_OK_MIN), status
 
 
 def _extract_portfolio_allowed(
@@ -130,13 +155,11 @@ def _extract_portfolio_allowed(
     """
     if not isinstance(portfolio_fit_card, dict):
         return None, "missing"
-    data_status = str(portfolio_fit_card.get("data_status") or "")
-    if data_status == "missing":
-        return None, "missing"
-    if data_status in ("stale", "failed"):
-        return None, data_status
-    if data_status not in ("ok", "partial"):
-        return None, (data_status.lower() or "unknown")
+    status, usable = _normalize_card_status(
+        portfolio_fit_card.get("data_status")
+    )
+    if not usable:
+        return None, status
     tradable = portfolio_fit_card.get("tradable_by_user")
     overweight = portfolio_fit_card.get("position_overweight")
     insufficient = portfolio_fit_card.get("insufficient_cash")
@@ -286,9 +309,10 @@ def build_stage_adjudication(
 ) -> Dict[str, Any]:
     """[SCORE-005A] 调用七阶段裁决器并包装为可审计的服务载荷。
 
-    返回契约：mapper 全字段 + ``stage_data_status``（ok / frozen_unknown
-    / downgraded / fail_closed_resolver / veto_missing）+ ``input_status``
-    （逐卡）。所有异常 fail-closed 为 observe+WAIT，绝不默认 HOLD。
+    返回契约：mapper 全字段 + ``stage_data_status``（fail_closed_resolver
+    / failed / stale / input_degraded / veto_missing / frozen_unknown
+    / downgraded / ok）+ ``input_status``（逐卡）。所有异常 fail-closed
+    为 observe+WAIT，绝不默认 HOLD。
 
     ``position_fact_status``：调用方从显式持仓事实推导的状态。
     [修复轮 4] 它是 mapper 输入门控而非展示标签——非 "ok"（冲突/
@@ -314,15 +338,20 @@ def build_stage_adjudication(
     # mapper 使用 has_position=None——直接传入 has_position=False +
     # position_conflict 不得绕过 fail-closed（否则已有持仓可能再收
     # 到入场动作）。
-    position_status_label = (
-        position_fact_status
-        if isinstance(position_fact_status, str) and position_fact_status
-        else None
-    )
-    if position_status_label is not None and position_status_label != "ok":
-        inputs["has_position"] = None
-    else:
+    # [修复轮 5] 提供了但不是非空字符串（True/123/""）→ invalid +
+    # 强制 None，不得静默当作"未提供"绕过门控；只有完全未提供
+    # （None）保持旧推导（文档化兼容）。
+    if position_fact_status is None:
+        position_status_label = None
         inputs["has_position"] = has_position
+    else:
+        if isinstance(position_fact_status, str) and position_fact_status:
+            position_status_label = position_fact_status
+        else:
+            position_status_label = "invalid"
+        inputs["has_position"] = (
+            has_position if position_status_label == "ok" else None
+        )
     inputs["current_playbook_stage"] = current_playbook_stage
     inputs["confirm_evidence_count"] = confirm_evidence_count
     inputs["has_confirm_status"] = has_confirm_status
@@ -361,10 +390,12 @@ def build_stage_adjudication(
 
     codes_list = list(adjudication.get("stage_reason_codes") or [])
     # [SCORE-005A 修复] resolver 异常 → fail_closed（不得标 ok）；
-    # [修复轮 4] 再按 input_status 汇总输入降级——显式失败（failed/
-    # stale）优先于 veto_missing（生产 veto 恒缺失，否则坏数据标签
-    # 永远被掩盖；veto 状态在 input_status.veto_result 中始终可见），
-    # 其余不健康输入统一 input_degraded，杜绝"输入失败但裁决状态 ok"。
+    # [修复轮 4] 按 input_status 汇总输入降级——健康集=ok/partial/
+    # missing，failed/stale 显式标注，其余不健康统一 input_degraded；
+    # [修复轮 5] input_degraded 优先于 veto_missing：生产 veto 恒缺失，
+    # 若 veto_missing 优先则坏数据标签永远被掩盖（veto 状态在
+    # input_status.veto_result 始终可见）；veto 是唯一问题时仍标
+    # veto_missing。
     healthy = ("ok", "partial", "missing")
     degraded = [
         s
@@ -377,6 +408,8 @@ def build_stage_adjudication(
         stage_data_status = "failed"
     elif any(s == "stale" for s in degraded):
         stage_data_status = "stale"
+    elif degraded:
+        stage_data_status = "input_degraded"
     elif "VETO_STRUCTURE_CONFLICT" in codes_list:
         stage_data_status = "veto_missing"
     elif any(
@@ -387,8 +420,6 @@ def build_stage_adjudication(
         stage_data_status = "frozen_unknown"
     elif "STAGE_DOWNGRADED" in codes_list:
         stage_data_status = "downgraded"
-    elif degraded:
-        stage_data_status = "input_degraded"
     else:
         stage_data_status = "ok"
 

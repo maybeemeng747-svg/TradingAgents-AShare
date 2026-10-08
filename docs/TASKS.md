@@ -59,7 +59,7 @@
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；修复轮 4 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；修复轮 5 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
@@ -6636,6 +6636,13 @@
 - **修复轮 4 复审发现与验收标准（2026-09-17，Codex 复审未通过 → 待独立复审）**：
   1. [P1] 持仓冲突不得有绕过路径：(a) 任一明确正数量都与 `pct=0` 构成冲突——不要求两个数量字段同时存在（`pct=0, core_qty=100, tactical_qty=None` 必须判冲突）；(b) `position_fact_status` 是 mapper 输入门控而非展示标签——非 `ok`（position_conflict/unknown/missing）时 `build_stage_adjudication` 必须强制 mapper 使用 `has_position=None`，直接传 `has_position=False + position_fact_status="position_conflict"` 不得产出 attack/ENTER；仅 `position_fact_status="ok"` 放行调用方 `has_position`。
   2. [P2] `stage_data_status` 必须按 `input_status` 汇总输入降级，输入失败绝不标 ok：任一输入 `failed` → `failed`；任一 `stale` → `stale`；其余不健康输入（low_confidence/normal_no_data/invalid/unknown/position_conflict 等，健康集=ok/partial/missing）→ `input_degraded`。显式失败优先于 `veto_missing`（生产 veto 恒缺失，否则坏数据标签永远被掩盖；veto 状态在 `input_status.veto_result` 始终可见）。
+- **修复轮 5 复审发现与验收标准（2026-09-17，GLM-5.3 独立复审未通过（3×P2+8×P3+1 条被推翻），用户授权 Z Code 调用模型复审 → Z Code 修复 → 待下一轮独立复审）**：
+  1. [P2] HAS_DATA 快照分数必须过 0-100/NaN 校验：超界/NaN → `research_card="invalid"` + 分数置 None（修复前 150 分标 ok 而 mapper 判 RESEARCH_SCORE_UNKNOWN，状态与原因码自相矛盾；`_read_0_100` 死代码启用）。
+  2. [P2] `position_fact_status` 提供但不是非空字符串（True/123/""）→ 标签 `invalid` + 强制 mapper `has_position=None`，不得静默当作"未提供"绕过门控（修复前可复现 attack+ENTER 且审计标 ok）；完全未提供（None）保持文档化旧推导。
+  3. [P2] `input_degraded` 优先级提到 `veto_missing` 之前：生产 veto 恒缺失时降级标签不得被掩盖（修复前 LOW_CONFIDENCE/BROKEN/unknown 等全部显示 veto_missing，input_degraded 分支生产不可达）；veto 是唯一问题时仍标 veto_missing；相关测试必须覆盖生产形态（不注入合法 veto）。
+  4. [P3] timing/portfolio 卡 `data_status` 归一化统一：stale/failed 大小写不敏感；"OK"/"Partial" 等大小写变体 → `invalid` 不得洗成健康标签；timing 分值 NaN/越界 → `invalid` 不得洗成明确 False 事实；docstring 状态清单补全 8 状态。
+  5. [P3] 测试质量钉死：未持仓+满信号精确断言 attack+ENTER（旧断言连 WAIT 都接受）、已持仓+满信号精确断言 hold+HOLD（旧断言允许 ENTER）、候选真实路径逐键断言 input_status、报告链"四卡+veto 未来接线"路径覆盖 trial+ENTER。
+  6. [接受为文档化权衡，不改码]：持仓冲突抹掉 has_position 使 risk/exit 保留不变量不触发（方向保守 WAIT、只读载荷不回写报告本体）；position_fact_status="missing" 入健康集（轮 4 规格设计，生产被 veto_missing/input_degraded 覆盖）；畸形持仓值防御深度（上游 playbook_contract_from_dict 归一化覆盖，残余负数量路径罕见）；候选表"漏读 playbook 列"发现被确认员证伪（列属观察仓表）。
 
 ### SCORE-005B: 七阶段字段 API 与持久化往返契约（P1）
 - **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。
