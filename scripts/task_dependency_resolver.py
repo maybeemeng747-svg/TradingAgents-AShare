@@ -116,13 +116,27 @@ def _classify_status(status_raw: str) -> str:
     - ``ready``         - queued for the picker
     - ``blocked_human`` - explicit human/strategic gate; never auto-release
     - ``blocked_auto``  - waiting on dependencies; may auto-release
+    - ``unknown``       - unrecognised / contradictory; never claimable
+
+    [AUTO-009 修复轮 3] 结构化 fail-closed 原则（替代逐轮打地鼠的
+    完成词表）：
+      1. ``done`` 只由显式 ``done`` 前缀产生——自由文本里的任何完成
+         词（✓/闭环/已由/已完成）**永不**产生 done（轮 1 收窄
+         "已由"、轮 2 换措辞均被复审绕过：'blocked — 已由 X 跟进中，
+         等待闭环' → done）。
+      2. ``ready`` 前缀是唯一可领取方向：其余部分出现显式人工阻塞
+         标记 → blocked_human；出现软性阻塞/等待/人工词 → unknown
+         （矛盾元数据，需人工解决；unknown 不可领取、不可作为释放
+         依据）。
+      3. 无前缀自由文本一律 unknown；blocked/等待 字样保守归
+         blocked_auto（含说明词里的完成语——不得借说明词算 done）。
+
+    真实池约束（2026-10-08 实测）：所有非空状态行都带显式前缀词；
+    4 个空状态 unknown 任务本就不在 done_ids——本原则对真实池零翻转。
     """
     s = status_raw.lower()
     if not s:
         return "unknown"
-    # An explicit active state at the beginning is authoritative.  Otherwise
-    # explanatory text such as "ready — 前置任务已闭环" is accidentally
-    # classified as done and the picker can skip the task entirely.
     if re.match(r"^\s*done(?:\b|\s|[-—:：])", s):
         return "done"
     if re.match(r"^\s*in_progress(?:\b|\s|[-—:：])", s):
@@ -130,26 +144,28 @@ def _classify_status(status_raw: str) -> str:
     if re.match(r"^\s*proposed(?:\b|\s|[-—:：])", s):
         return "proposed"
     if re.match(r"^\s*ready(?:\b|\s|[-—:：])", s):
-        # [AUTO-009 修复轮 2] ready 是唯一可领取方向：说明里带显式人工
-        # 阻塞标记（"ready — blocked-human，等待孟确认"）时不得判 ready
-        # （此前人工门禁 fail-open，可被 claim 直接领取）。done 前缀
-        # 不做此覆盖——真实池存在 "done — …NEEDS_HUMAN…" 的合法完成
-        # 写法，不得被说明词翻成阻塞。
+        # [AUTO-009 修复轮 3] ready 是唯一可领取方向：说明部分出现
+        # 阻塞/人工语义时不得保持可领取。显式机器标记 → blocked_human
+        # （与 blocked 分支同词表）；其余阻塞/等待/人工软性词 →
+        # unknown（矛盾元数据 fail-closed，此前词表逐轮被新措辞绕过：
+        # "ready — 等待孟人工复核"/"ready — 移交人工处理" 等均曾判
+        # ready 可领取）。
         if re.search(
-            r"blocked-human|blocked_human|needs_human|need_human"
-            r"|等待人工|人工确认|人工门禁|战略暂停|strategic|human",
+            r"blocked-human|blocked_human|needs_human|need_human",
             s,
         ):
             return "blocked_human"
+        if re.search(
+            r"blocked|等待|人工|human|strategic|战略|待确认|待复核",
+            s,
+        ):
+            return "unknown"
         return "ready"
     if "blocked" in s or "等待" in s:
-        # [AUTO-009] blocked 分支内优先级（修复轮 2 收窄兼容面）：
-        #   1) 人工阻塞标记 → blocked_human，绝不因说明词判 done；
-        #   2) 显式 blocked-auto 标记 → blocked_auto，说明词完成语不能
-        #      让它提前算 done（只能按真实依赖释放）；
-        #   3) 历史完成写法兼容收窄为被动完成式 "已由 X 闭环"——裸
-        #      "✓"/"闭环" 不再单独判 done："blocked — 等待 X 闭环" 这类
-        #      进行时写法曾被判 done 并提前放行下游（修复轮 2 P1）。
+        # [AUTO-009] 显式阻塞语义优先（F10 补修 + 轮 2/3）：
+        #   - 人工标记 → blocked_human，绝不因说明词判 done；
+        #   - 其余（含显式 blocked-auto 与任何完成语说明）→ blocked_auto，
+        #     只能按真实依赖释放；自由文本完成词永不产生 done。
         if (
             "blocked-human" in s
             or "blocked_human" in s
@@ -161,19 +177,11 @@ def _classify_status(status_raw: str) -> str:
             or "human" in s
         ):
             return "blocked_human"
-        if "blocked-auto" in s or "blocked_auto" in s:
-            return "blocked_auto"
-        if "已由" in s:
-            return "done"
         return "blocked_auto"
-    if "done" in s or "✓" in s or "闭环" in s or "已由" in s:
-        return "done"
-    if "in_progress" in s:
-        return "in_progress"
-    if "proposed" in s:
-        return "proposed"
-    if "ready" in s:
-        return "ready"
+    # [AUTO-009 修复轮 3] 无前缀自由文本一律 unknown——旧版此处存在
+    # "done/✓/闭环/已由 → done" 与 "in_progress/proposed/ready → 主动态"
+    # 的自由文本 fallback，是三轮复审反复绕过门禁的根源，已整体移除：
+    # 完成必须显式 done 前缀，自由文本绝不产生可领取/可释放状态。
     return "unknown"
 
 
@@ -279,26 +287,13 @@ def parse_tasks(text: str) -> list[Task]:
 def collect_done_ids(tasks: Iterable[Task]) -> set[str]:
     """Set of task IDs considered ``done`` for dependency satisfaction.
 
-    Mirrors ``parse_done_task_ids`` + ``_is_done_task`` in
-    ``suggest_next_tasks.py`` so the two scripts cannot drift.
+    [AUTO-009 修复轮 3] 只认显式 ``done`` 前缀分类——移除旧版对
+    unknown 任务的标题/状态自由文本兜底（done/✓/闭环/已由 子串）：
+    自由文本不得产生依赖满足（与 _classify_status 的结构化原则一致，
+    "Never treat free text as PASS"）。真实池 4 个空状态 unknown 任务
+    本就不在 done_ids，零翻转。
     """
-    done: set[str] = set()
-    for t in tasks:
-        if t.status_kind == "done":
-            done.add(t.task_id)
-            continue
-        # Explicit active states must not be overturned by explanatory words
-        # later in the same status line.  Legacy title/status heuristics are
-        # retained only when no recognised status was parsed.
-        if t.status_kind == "unknown" and (
-            "done" in t.status.lower()
-            or "闭环" in t.status
-            or "已由" in t.status
-            or "✓" in t.title
-            or "done" in t.title.lower()
-        ):
-            done.add(t.task_id)
-    return done
+    return {t.task_id for t in tasks if t.status_kind == "done"}
 
 
 def find_missing_deps(tasks: list[Task]) -> dict[str, list[str]]:
@@ -519,22 +514,31 @@ def cmd_release(args: argparse.Namespace) -> int:
     done_ids = collect_done_ids(tasks)
 
     if args.task_id:
-        # [AUTO-009 修复轮 2] --task-id 不再无条件信任：目标任务的解析
-        # 分类是显式阻塞态（blocked_human/blocked_auto）时拒绝作为释放
-        # 依据并 fail-stop——否则把人工阻塞任务 ID 传进来即可翻转其
-        # auto_release 下游（F10 同门禁残留缺口）。in_progress（刚领取、
-        # 状态行未重写）/done/unknown/不存在 保持既有信任语义。
+        # [AUTO-009 修复轮 2→3] --task-id 信任层由黑名单改白名单：
+        # 只有刚领取（in_progress，状态行未重写）、已显式标 done、或
+        # legacy ready 形态的目标任务可作为释放依据；显式阻塞态
+        # （blocked_human/blocked_auto）、草稿（proposed）、unknown
+        # （含纯英文/全角人工阻塞写法）、不存在的 ID 一律 REFUSE 并
+        # fail-stop——否则把人工阻塞任务 ID 传进来即可翻转其
+        # auto_release 下游（F10 同门禁残留缺口；幽灵 ID 另违反模块
+        # 约束 "Never treat a missing dependency as PASS"）。
         target = next(
             (t for t in tasks if t.task_id == args.task_id), None
         )
-        if target is not None and target.status_kind in (
-            "blocked_human",
-            "blocked_auto",
-        ):
+        if target is None:
             print(
                 f"[AUTO-007] REFUSE release basis {args.task_id}: "
-                f"status_kind={target.status_kind} is an explicit blocked "
-                f"state; release only accepts a just-finished task",
+                f"no such task; release never treats a missing "
+                f"dependency as PASS",
+                file=sys.stderr,
+            )
+            return 1
+        if target.status_kind not in ("in_progress", "done", "ready"):
+            print(
+                f"[AUTO-007] REFUSE release basis {args.task_id}: "
+                f"status_kind={target.status_kind} is not a finished or "
+                f"just-claimed state; release only accepts a "
+                f"just-finished task",
                 file=sys.stderr,
             )
             return 1

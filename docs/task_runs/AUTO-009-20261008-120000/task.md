@@ -80,3 +80,41 @@ FAIL——6 条确认发现（1×P1 + 2×P2 + 3×P3），全部经独立确认�
 | `pytest tests/test_auto007_dependency_aware_claim.py -q -k 'not TestShellIntegration'` | 80 passed（新增 9 项轮 2 回归；累计轮 1+2 新增 18 项） | 0 |
 | 真实池 dry-run 新旧分类对比（git show 17f4c62^ 旧版 vs 当前） | 分类翻转 NONE；done 307/307 不变；两次运行逐字节一致（幂等） | 0 |
 | `git diff --check` | 干净 | 0 |
+
+## 修复轮 3（2026-10-08，对应 GLM-5.3 轮 2 复审）
+
+### 复审结论
+
+FAIL——7 条确认发现（1×P1 + 3×P2 + 3×P3），全部经独立确认员复现。
+核心教训：词表匹配自由文本判定 done 本质是打地鼠，三轮复审每轮都能
+构造新措辞绕过。
+
+### 结构化重构（替代词表补丁）
+
+| # | 级别 | 发现 | 修复 |
+|---|---|---|---|
+| 1 | P1 | "已由" 收窄仍是裸子串：`blocked — 已由 SCORE-005A 跟进中，等待闭环`（移交/进行时措辞）判 done，下游可领取 | **整体移除自由文本→done**：done 只由显式 `done` 前缀产生；blocked 分支完成词兼容删除（含"已由"被动式）；`collect_done_ids` 移除标题/状态自由文本兜底，只认 status_kind==done |
+| 2 | P2 | ready 前缀人工标记词表缺裸"人工"：`ready — 等待孟人工复核`/`移交人工处理` 等仍判 ready 可领取 | ready 分支重构：显式机器标记 → blocked_human；其余阻塞/等待/人工/战略/待确认/待复核软性词 → **unknown**（矛盾元数据 fail-closed，不可领取不可作释放依据）；纯完成语说明不影响 ready（轮 1 原始用例保留） |
+| 3 | P2 | release REFUSE 是黑名单：纯英文人工阻塞（unknown 分类）作 --task-id 仍可翻转下游；证伪轮 2"unknown 方向安全"权衡（仅对 claim 面） | release 信任层**黑名单改白名单**：仅 in_progress（刚领取）/done/ready（legacy）可作释放依据；blocked_human/blocked_auto/proposed/unknown/不存在一律 REFUSE exit 1（幽灵 ID 同时落实 "Never treat a missing dependency as PASS"） |
+| 4 | P2 | proposed/幽灵 ID 作 --task-id 被信任（release 路径无 missing-dep 校验） | 同 #3 白名单覆盖 |
+| 5 | P3 | ready 词表缺裸"人工"（与 #2 同面） | 同 #2 覆盖 |
+| 6 | P3 | 标题含"等待人工确认"而状态行干净 ready 仍可领取（分类只吃状态行） | 接受为设计取舍：状态行是领取判定真源（TASKS.md 状态规则约定），真实池零命中；扫描标题会误伤"无需人工"类标题 |
+| 7 | P3 | 全角/纯英文写法落 unknown 后被 release 信任 | 同 #3 白名单覆盖（unknown 拒绝） |
+
+### 行为变化说明（供复审核可）
+
+- **移除完成词兼容是破坏性变更**：无 done 前缀的"闭环/已由 X 闭环"状态
+  不再算 done（→ blocked_auto/unknown）。真实池实测零翻转（含闭环/已由
+  的状态行全部 done 开头；4 个空状态 unknown 任务本就不在 done_ids），
+  done 307/307 不变、picker 输出一致（SCORE-005A）、幂等。
+- 未来若确有"无前缀历史完成写法"需要认账，必须人工把状态行改为显式
+  `done` 前缀——这是有意的 fail-closed 代价。
+
+### 测试结果
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_auto007_dependency_aware_claim.py -q -k 'not TestShellIntegration'` | 90 passed（更新 7 项旧兼容钉死用例为 fail-closed 契约 + 新增 7 项轮 3 回归；三轮累计新增 25 项） | 0 |
+| `pytest ... -k 'TestShellIntegration'` | 3 failed/2 passed——预存夹具缺 guard，与本任务无关且未触碰 | — |
+| 真实池新旧分类对比（1e0ff1b vs 本轮） | 翻转 NONE；done 307/307；pick_next 一致；幂等 | 0 |
+| `git diff --check` | 干净 | 0 |

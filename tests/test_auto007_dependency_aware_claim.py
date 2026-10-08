@@ -127,11 +127,14 @@ class TestParser:
         "status, expected",
         [
             ("ready", "ready"),
+            # 纯完成语说明（无阻塞/人工词）不影响 ready——轮 1 原始用例
             ("ready — 前置任务已由补修闭环", "ready"),
             ("done — commit abc123", "done"),
             ("done ✓", "done"),
-            ("闭环", "done"),
-            ("已由 后续任务 闭环", "done"),
+            # [AUTO-009 轮 3] 自由文本完成词永不产生 done（结构化原则）
+            ("闭环", "unknown"),
+            ("已由 后续任务 闭环", "unknown"),
+            ("已完成 ✓", "unknown"),
             ("in_progress — claimed X", "in_progress"),
             ("proposed", "proposed"),
             ("blocked — 等待 X", "blocked_auto"),
@@ -140,6 +143,8 @@ class TestParser:
             ("blocked — NEEDS_HUMAN, see X", "blocked_human"),
             ("blocked — 战略暂停", "blocked_human"),
             ("blocked — 等待人工确认", "blocked_human"),
+            ("blocked — 已由 后续任务 闭环", "blocked_auto"),
+            ("blocked — 已由 SCORE-005A 跟进中，等待闭环", "blocked_auto"),
         ],
     )
     def test_status_classification(self, status, expected):
@@ -189,13 +194,17 @@ class TestDoneDetection:
         tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
         assert "T-001" in R.collect_done_ids(tasks)
 
-    def test_done_via_closure_status(self, tmp_path):
+    def test_closure_wording_without_done_prefix_is_never_done(self, tmp_path):
+        """[AUTO-009 轮 3 结构化原则] 无 done 前缀的完成词写法一律不进
+        done_ids（自由文本永不产生依赖满足；需要人工把状态行改成
+        显式 done）。"""
         f = _write(tmp_path, """\
             ### T-001: 任务 (P1)
             - **状态**：blocked — 已由 后续任务 闭环
             """)
         tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
-        assert "T-001" in R.collect_done_ids(tasks)
+        assert tasks[0].status_kind == "blocked_auto"
+        assert "T-001" not in R.collect_done_ids(tasks)
 
     def test_ready_with_closure_explanation_is_not_done(self, tmp_path):
         f = _write(tmp_path, """\
@@ -813,14 +822,17 @@ class TestExplicitBlockedStatusPrecedence:
         assert task is None
 
     def test_f10_release_does_not_flip_child(self, tmp_path):
-        """release 命令在人工阻塞父任务存在时不得释放下游。"""
+        """release 命令在人工阻塞父任务存在时不得释放下游。
+        [轮 3] --task-id 传不存在的 ID（UNRELATED-DONE）→ REFUSE
+        fail-stop（release 绝不把缺失依赖当 PASS）。"""
         f = _write(tmp_path, self.F10_PARENT_MD)
         result = _run(
             [sys.executable, str(RESOLVER), "release",
              "--tasks-file", str(f), "--task-id", "UNRELATED-DONE"],
             cwd=str(REPO_ROOT),
         )
-        assert result.returncode == 0, result.stderr
+        assert result.returncode != 0
+        assert "REFUSE release basis UNRELATED-DONE" in result.stderr
         text = f.read_text(encoding="utf-8")
         assert "- **状态**：blocked-auto（等待 PARENT-GATE）" in text
         assert "- **状态**：ready" not in text
@@ -906,10 +918,12 @@ class TestExplicitBlockedStatusPrecedence:
         text = f.read_text(encoding="utf-8")
         assert "- **状态**：ready" in text
 
-    def test_legacy_closure_style_without_human_gate_still_done(self):
-        """无人工标记的历史完成写法保留兼容（明确用例）：
-        "blocked — 已由 X 闭环" 仍是 done。"""
-        assert R._classify_status("blocked — 已由 后续任务 闭环") == "done"
+    def test_legacy_closure_style_without_human_gate_fail_closed(self):
+        """[AUTO-009 轮 3] 无人工标记的历史完成写法不再兼容为 done：
+        "blocked — 已由 X 闭环" → blocked_auto（fail-closed；确需完成
+        必须人工改成显式 done 前缀）。"""
+        assert R._classify_status("blocked — 已由 后续任务 闭环") == (
+            "blocked_auto")
 
     def test_parsing_is_idempotent_on_blocked_forms(self, tmp_path):
         """重复解析同一内容结果一致（幂等）。"""
@@ -943,9 +957,21 @@ class TestExplicitBlockedStatusPrecedenceRound2:
             "blocked_auto")
         assert R._classify_status("blocked — 等待 X 完成 ✓") == "blocked_auto"
 
-    def test_passive_completed_compat_still_done(self):
-        """被动完成式 "已由 X 闭环" 保留 done 兼容（明确用例）。"""
-        assert R._classify_status("blocked — 已由 后续任务 闭环") == "done"
+    def test_passive_completed_compat_removed_fail_closed(self):
+        """[AUTO-009 轮 3] 轮 2 的"已由"被动完成兼容整体移除：
+        任何含完成语的 blocked 状态都不产生 done（复审 P1：
+        '已由 X 跟进中，等待闭环' 类进行时措辞曾借兼容判 done）。"""
+        for status in (
+            "blocked — 已由 后续任务 闭环",
+            "blocked — 已由 SCORE-005A 跟进中，等待闭环",
+            "blocked — 已由他人接手，等待闭环",
+            "blocked — 已由 SCORE-005A 处理中",
+            "blocked — 等待孟确认，此前部分已由 SCORE-005A 闭环",
+            "blocked — 已由于 SCORE-005A 闭环",
+        ):
+            kind = R._classify_status(status)
+            assert kind in ("blocked_auto", "blocked_human"), status
+            assert kind != "done", status
 
     def test_in_progress_closure_wording_end_to_end_no_release(self, tmp_path):
         """端到端：前置 "等待 X 闭环" 不进 done_ids，下游不领取不释放。"""
@@ -982,12 +1008,23 @@ class TestExplicitBlockedStatusPrecedenceRound2:
             f.read_text(encoding="utf-8"))
 
     def test_ready_prefix_with_human_marker_is_blocked(self):
-        """[修复轮 2 P2] "ready — blocked-human，…" 不得判 ready。"""
+        """[轮 2 P2 + 轮 3 收口] ready 前缀 + 显式人工标记 →
+        blocked_human；软性人工/等待措辞 → unknown（矛盾元数据，
+        均不可领取）。"""
         assert R._classify_status(
             "ready — blocked-human，等待孟确认后领取") == "blocked_human"
         assert R._classify_status("ready — NEEDS_HUMAN，等待人工") == (
             "blocked_human")
-        assert R._classify_status("ready — 人工确认后领取") == "blocked_human"
+        for soft in (
+            "ready — 人工确认后领取",
+            "ready — 等待孟人工复核",
+            "ready — 移交人工处理",
+            "ready — 人工阻塞",
+            "ready — blocked（人工）",
+            "ready — 等待复核",
+            "ready — 等待孟确认后领取",
+        ):
+            assert R._classify_status(soft) == "unknown", soft
 
     def test_ready_human_marker_not_claimable_end_to_end(self, tmp_path):
         f = _write(tmp_path, """\
@@ -1074,3 +1111,150 @@ class TestExplicitBlockedStatusPrecedenceRound2:
         )
         assert result.returncode == 0, result.stderr
         assert "RELEASED CHILD-OK" in result.stdout
+
+
+class TestExplicitBlockedStatusPrecedenceRound3:
+    """[AUTO-009 修复轮 3] GLM-5.3 轮 2 复审 1×P1 + 3×P2 补修回归。
+
+    结构化原则：done 只认显式前缀；自由文本永不产生 done；ready 矛盾
+    降级；release 信任层白名单（in_progress/done/ready）。
+    """
+
+    def test_handover_wording_with_yiyou_is_not_done_end_to_end(self, tmp_path):
+        """[轮 3 P1] "已由 X 跟进中，等待闭环" 类移交措辞端到端不放行
+        下游（轮 2 裸子串兼容曾被 '已由 SCORE-005A 跟进中' 绕过）。"""
+        f = _write(tmp_path, """\
+            ### PARENT-1: 移交中的父任务（P1）
+            - **优先级**：P1
+            - **状态**：blocked — 已由 SCORE-005A 跟进中，等待闭环
+
+            ### CHILD-1: 下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 PARENT-1）
+            - **depends_on**：PARENT-1
+            - **auto_release**：true
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        assert "PARENT-1" not in R.collect_done_ids(tasks)
+        task, _ = R.pick_next(tasks, R.collect_done_ids(tasks))
+        assert task is None
+
+    def test_english_human_blocked_status_is_not_release_basis(self, tmp_path):
+        """[轮 3 P2] 纯英文人工阻塞写法（分类 unknown）不得作为
+        release 依据——轮 2 权衡"方向安全"仅对 claim 面成立。"""
+        f = _write(tmp_path, """\
+            ### GATE-3: English gated task (P1)
+            - **优先级**：P1
+            - **状态**：waiting for human approval
+
+            ### CHILD-3: 下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 GATE-3）
+            - **depends_on**：GATE-3
+            - **auto_release**：true
+            """)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "GATE-3"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode != 0
+        assert "REFUSE release basis GATE-3" in result.stderr
+        assert "- **状态**：blocked-auto（等待 GATE-3）" in (
+            f.read_text(encoding="utf-8"))
+
+    def test_proposed_task_is_not_release_basis(self, tmp_path):
+        """[轮 3 P2] 草稿任务不得作为释放依据。"""
+        f = _write(tmp_path, """\
+            ### GATE-A: 草稿任务（P1）
+            - **优先级**：P1
+            - **状态**：proposed — draft
+
+            ### CHILD-A: 下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 GATE-A）
+            - **depends_on**：GATE-A
+            - **auto_release**：true
+            """)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "GATE-A"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode != 0
+        assert "REFUSE release basis GATE-A" in result.stderr
+        assert "- **状态**：blocked-auto（等待 GATE-A）" in (
+            f.read_text(encoding="utf-8"))
+
+    def test_ghost_task_id_is_not_release_basis(self, tmp_path):
+        """[轮 3 P2] 不存在的 ID 不得作为释放依据（模块约束：
+        Never treat a missing dependency as PASS）。"""
+        f = _write(tmp_path, """\
+            ### CHILD-5: 下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 GHOST-5）
+            - **depends_on**：GHOST-5
+            - **auto_release**：true
+            """)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "GHOST-5"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode != 0
+        assert "no such task" in result.stderr
+        assert "- **状态**：blocked-auto（等待 GHOST-5）" in (
+            f.read_text(encoding="utf-8"))
+
+    def test_release_whitelist_still_accepts_legacy_forms(self, tmp_path):
+        """白名单保留合法形态：in_progress（刚领取）/done/ready 仍可
+        作为释放依据（既有调用契约）。"""
+        for status in ("in_progress — claimed by Z", "done — commit abc",
+                       "ready"):
+            f = _write(tmp_path, f"""\
+                ### BASE: 基线任务（P1）
+                - **优先级**：P1
+                - **状态**：{status}
+
+                ### CHILD-W: 下游（P2）
+                - **优先级**：P2
+                - **状态**：blocked-auto（等待 BASE）
+                - **depends_on**：BASE
+                - **auto_release**：true
+                """)
+            result = _run(
+                [sys.executable, str(RESOLVER), "release",
+                 "--tasks-file", str(f), "--task-id", "BASE"],
+                cwd=str(REPO_ROOT),
+            )
+            assert result.returncode == 0, (status, result.stderr)
+            assert "RELEASED CHILD-W" in result.stdout, status
+
+    def test_natural_chinese_gating_wording_on_ready_never_claimable(
+        self, tmp_path,
+    ):
+        """[轮 3 P2 收口] 自然中文人工门禁措辞挂在 ready 前缀：
+        全部落 unknown，claim 不选中（轮 2 词表漏 "等待孟人工复核" 等）。"""
+        f = _write(tmp_path, """\
+            ### GATE-2: 人工门禁（P1）
+            - **优先级**：P1
+            - **状态**：ready — 等待孟人工复核
+
+            ### NORMAL-2: 正常任务 (P2)
+            - **优先级**：P2
+            - **状态**：ready
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        assert tasks[0].status_kind == "unknown"
+        task, _ = R.pick_next(tasks, R.collect_done_ids(tasks))
+        assert task is not None and task.task_id == "NORMAL-2"
+
+    def test_free_text_done_words_never_satisfy_deps(self, tmp_path):
+        """collect_done_ids 只认显式 done 前缀分类（自由文本兜底已移除）。"""
+        f = _write(tmp_path, """\
+            ### T-FREE: 自由文本完成词（P1）
+            - **状态**：已由 后续任务 闭环 ✓
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        assert tasks[0].status_kind == "unknown"
+        assert R.collect_done_ids(tasks) == set()
