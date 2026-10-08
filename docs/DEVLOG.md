@@ -1,5 +1,25 @@
 # 修改日志
 
+## 2026-10-08 | AUTO-009：人工阻塞状态解析 fail-closed 补修（用户授权一小时补修包第 1 项）
+
+- **F10 根因**：`task_dependency_resolver._classify_status` 在 blocked
+  分支内完成词检查（✓/闭环/已由）先于人工标记——
+  `blocked-human — NEEDS_HUMAN，等待人工确认闭环` 被误判 done，
+  下游 auto_release 绕过人工确认。
+- **轮 1 修复（17f4c62）**：显式阻塞语义优先（人工标记→blocked_human、
+  显式 blocked-auto→blocked_auto、无人工标记的"已由 X 闭环"保留历史
+  完成兼容）；新增 TestExplicitBlockedStatusPrecedence 9 项。
+- **轮 1 复审（GLM-5.3）**：FAIL——1×P1 + 2×P2 + 3×P3，全部独立确认。
+- **轮 2 修复（1e0ff1b）**：[P1] 完成词兼容收窄为被动式"已由 X 闭环"
+  （"等待 X 闭环"进行时写法不再判 done）；[P2] ready 前缀后置人工
+  标记检查（"ready — blocked-human" 不得领取；done 前缀保护真实池
+  合法完成写法）；[P2] release --task-id 拒绝显式阻塞态作释放依据
+  （exit 1 fail-stop）；[P3] 否定语境/纯英文/全角边角接受为文档化权衡。
+- **测试**：套件 80 passed（两轮累计新增 18 项）；真实池新旧分类
+  对比零翻转、done 307 不变、幂等；3 个 ShellIntegration 预存夹具
+  问题按任务卡排除未触碰；diff-check 干净。
+- AUTO-009 维持 `awaiting_review` 待第二轮独立复审（GLM-5.3）；
+  PASS 前不标 done、不进入 SCORE-005A。
 ## 2026-10-08 | 用户授权释放一小时 correctness 补修包
 
 - 只读核对基线：HEAD `144a36e`，工作区干净、ahead 45；任务解析器原先没有可领取任务。
