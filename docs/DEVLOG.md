@@ -1,5 +1,26 @@
 # 修改日志
 
+## 2026-10-08 | AUTO-009 修复轮 2/3：GLM-5.3 两轮复审 4 条阻断发现与结构化重构
+
+- **轮 2（1e0ff1b）**：对应轮 1 复审 1×P1 + 2×P2——完成词兼容收窄为
+  被动式"已由 X 闭环"、ready 前缀后置人工标记检查、release --task-id
+  拒绝显式阻塞态（黑名单）。补记 DEVLOG（轮 1 复审点名的流程缺口）。
+- **轮 2 复审（GLM-5.3）**：FAIL——"已由"裸子串仍被移交措辞绕过
+  （P1）、ready 词表缺裸"人工"（P2）、release 黑名单漏 unknown/
+  proposed/幽灵 ID（P2×2）。词表法三轮均被新措辞绕过。
+- **轮 3（d787bf4）结构化重构**：
+  - done 只由显式 `done` 前缀产生，自由文本（✓/闭环/已由）永不产生
+    done；collect_done_ids 移除自由文本兜底；
+  - ready 前缀矛盾说明 fail-closed：显式人工标记→blocked_human，
+    软性阻塞/等待/人工词→unknown；纯完成语说明不影响 ready；
+  - release --task-id 白名单：仅 in_progress/done/ready 可作释放依据，
+    blocked/proposed/unknown/不存在 REFUSE exit 1。
+- **测试**：套件 90 passed（三轮累计新增 25 项，7 项旧兼容钉死用例
+  翻转为 fail-closed 契约）；真实池实测零翻转（done 307/307、picker
+  一致、幂等）；ShellIntegration 3 个预存失败未触碰。
+- [P3 接受] 标题人工标记不参与分类（状态行是真源，真实池零命中）。
+- AUTO-009 维持 `awaiting_review` 待第三轮独立复审（GLM-5.3）；
+  PASS 前不标 done、不进入 SCORE-005A。
 ## 2026-10-08 | AUTO-009：人工阻塞状态解析 fail-closed 补修（用户授权一小时补修包第 1 项）
 
 - **F10 根因**：`task_dependency_resolver._classify_status` 在 blocked
