@@ -118,3 +118,40 @@ FAIL——7 条确认发现（1×P1 + 3×P2 + 3×P3），全部经独立确认�
 | `pytest ... -k 'TestShellIntegration'` | 3 failed/2 passed——预存夹具缺 guard，与本任务无关且未触碰 | — |
 | 真实池新旧分类对比（1e0ff1b vs 本轮） | 翻转 NONE；done 307/307；pick_next 一致；幂等 | 0 |
 | `git diff --check` | 干净 | 0 |
+
+## 修复轮 3 复审结论（2026-10-08，GLM-5.3）
+
+FAIL——10 条确认发现（1×P1 + 4×P2 + 5×P3），全部经独立确认员复现。
+门禁 90 passed。按项目规则（P1/P2 correctness finding → 立即停止）与
+用户一小时预算约定，标记 **NEEDS_HUMAN**，SCORE-005A 未领取。
+
+### 阻断级发现（全部独立确认）
+
+1. [P1] ready 前缀软词表仍可绕过："等孟复核"/"paused pending confirm"/
+   "搁置"/"暂停"/"待定" 等矛盾措辞判 ready，claim 端到端直接领取——
+   距轮 1 拦截的措辞仅一字之差。
+2. [P2] blocked 分支人工词表不含决策人名与英文等待词："等孟拍板"/
+   "awaiting Meng" 判 blocked_auto 可领取；真实池先例 B-002-R1 的唯一
+   保护是 NEEDS_HUMAN 子串本身。
+3. [P2] done/in_progress 前缀忽略其后矛盾说明（与 ready 分支不对称）：
+   "done — 等待孟复核后才能释放下游" 判 done → release + claim 全链
+   放行；但收紧会翻转真实池 7 条 "done — …人工…" 合法完成行——需要
+   孟裁决（方案 A/B/C 见任务卡状态）。
+4. [P2] cmd_release 不执行 claim 的 missing-dep/cycle 一致性门禁：
+   claim 因幽灵依赖 fail-stop 的 ready 目标仍被接受为释放依据并翻转
+   下游。
+5. [P2] 与 #1 同面的词表残留（复审员独立评级 P2，与 P1 条目合并看）。
+
+### 非阻断（P3×5）
+
+suggest_next_tasks 口径漂移（真实池 312 vs 307，AUTO-009 自己被 suggest
+误计入 done）、ready 未开工形态可作 release 依据（legacy 文档化信任）、
+done+人工说明组合边界（前缀唯一真源的设计推论，真实池 7 条均为真
+done）、done+CJK 连写解析怪癖（fail-closed 方向）。
+
+### 三轮累计状态
+
+- 提交：17f4c62（轮 1）→ 1e0ff1b（轮 2）→ d787bf4（轮 3），全部保留。
+- 测试：54 → 80 → 90 passed（三轮累计新增 36 项回归）。
+- 真实池全程零误伤：done 307 稳定、分类零翻转、picker 输出一致、幂等。
+- 未 push；SCORE-005B~D 与人工门禁未动；SCORE-005A 修复轮 6 未领取。
