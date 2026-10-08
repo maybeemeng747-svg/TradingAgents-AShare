@@ -132,17 +132,33 @@ def _classify_status(status_raw: str) -> str:
     if re.match(r"^\s*done(?:\b|\s|[-—:：])", s):
         return "done"
     if "blocked" in s or "等待" in s:
-        if "✓" in s or "闭环" in s or "已由" in s:
-            return "done"
+        # [AUTO-009] explicit_blocked_status_precedence（2026-10-02 审计
+        # F10 补修）：显式阻塞语义优先于状态说明里的完成词。此前
+        # "闭环/已由/✓" 检查先于人工标记，导致
+        # "blocked-human — NEEDS_HUMAN，等待人工确认闭环" 被误分类为
+        # done，下游 auto_release 绕过人工确认。现在：
+        #   1) 人工阻塞标记（blocked-human/NEEDS_HUMAN/人工/战略暂停）
+        #      最优先 → blocked_human，绝不因说明词判 done；
+        #   2) 显式 blocked-auto 标记次之 → blocked_auto，说明词里的
+        #      完成语不能让它提前算 done（只能按真实依赖释放）；
+        #   3) 无人工/无显式 blocked-auto 标记的 "blocked — 已由 X 闭环"
+        #      保留为历史完成写法的兼容（见 test_done_via_closure_status），
+        #      但该兼容不得覆盖 1)/2) 的人工门禁。
         if (
-            "needs_human" in s
+            "blocked-human" in s
+            or "blocked_human" in s
+            or "needs_human" in s
             or "need_human" in s
-            or "human" in s
+            or "人工" in s
             or "战略暂停" in s
             or "strategic" in s
-            or "人工" in s
+            or "human" in s
         ):
             return "blocked_human"
+        if "blocked-auto" in s or "blocked_auto" in s:
+            return "blocked_auto"
+        if "✓" in s or "闭环" in s or "已由" in s:
+            return "done"
         return "blocked_auto"
     if "done" in s or "✓" in s or "闭环" in s or "已由" in s:
         return "done"

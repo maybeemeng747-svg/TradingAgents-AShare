@@ -769,3 +769,155 @@ class TestStaticMarkers:
     def test_loop_script_invokes_resolver_dry_run(self):
         text = LOOP_SCRIPT.read_text(encoding="utf-8")
         assert 'dry-run --tasks-file' in text
+
+
+# ────────────────────────────────────────────────────────────────────
+# 9. [AUTO-009] explicit_blocked_status_precedence（2026-10-02 审计 F10）
+# ────────────────────────────────────────────────────────────────────
+
+class TestExplicitBlockedStatusPrecedence:
+    """显式阻塞语义必须优先于状态说明里的完成词（闭环/已由/✓）。
+
+    F10 原始缺陷：父任务 "blocked-human — NEEDS_HUMAN，等待人工确认闭环"
+    被误分类 done，下游 blocked-auto + auto_release=true 的子任务绕过
+    人工确认被释放/领取。
+    """
+
+    F10_PARENT_MD = """\
+        # 任务池
+
+        ### PARENT-GATE: 人工门禁父任务（P1）
+        - **优先级**：P1
+        - **状态**：blocked-human — NEEDS_HUMAN，等待人工确认闭环
+
+        ### CHILD-AUTO: 依赖人工门禁的下游（P2）
+        - **优先级**：P2
+        - **状态**：blocked-auto（等待 PARENT-GATE）
+        - **depends_on**：PARENT-GATE
+        - **auto_release**：true
+        """
+
+    def test_f10_parent_is_blocked_human_not_done(self, tmp_path):
+        """复现原函数：人工阻塞父任务不得被判 done。"""
+        f = _write(tmp_path, self.F10_PARENT_MD)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        by_id = {t.task_id: t for t in tasks}
+        assert by_id["PARENT-GATE"].status_kind == "blocked_human"
+        assert "PARENT-GATE" not in R.collect_done_ids(tasks)
+
+    def test_f10_child_not_claimable(self, tmp_path):
+        f = _write(tmp_path, self.F10_PARENT_MD)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        done = R.collect_done_ids(tasks)
+        task, _ = R.pick_next(tasks, done)
+        assert task is None
+
+    def test_f10_release_does_not_flip_child(self, tmp_path):
+        """release 命令在人工阻塞父任务存在时不得释放下游。"""
+        f = _write(tmp_path, self.F10_PARENT_MD)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "UNRELATED-DONE"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode == 0, result.stderr
+        text = f.read_text(encoding="utf-8")
+        assert "- **状态**：blocked-auto（等待 PARENT-GATE）" in text
+        assert "- **状态**：ready" not in text
+
+    def test_blocked_auto_with_completion_words_stays_blocked(self, tmp_path):
+        """blocked-auto 描述带完成词：仍为 blocked_auto，不得提前算
+        done，只能按真实依赖释放。"""
+        f = _write(tmp_path, """\
+            ### DEP-REAL: 真实前置（P1）
+            - **优先级**：P1
+            - **状态**：in_progress — 进行中
+
+            ### CHILD-WORDS: 描述带完成词的下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto — 依赖说明已由文档闭环 ✓
+            - **depends_on**：DEP-REAL
+            - **auto_release**：true
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        child = tasks[1]
+        assert child.status_kind == "blocked_auto"
+        done = R.collect_done_ids(tasks)
+        assert "CHILD-WORDS" not in done
+        claimable, reason = R.is_claimable(child, done)
+        assert not claimable
+        assert reason.startswith("deps_not_satisfied")
+
+    def test_blocked_auto_releases_only_when_real_dep_done(self, tmp_path):
+        """真实前置 done 后，带完成词的 blocked-auto 才被释放。"""
+        f = _write(tmp_path, """\
+            ### DEP-REAL: 真实前置（P1）
+            - **优先级**：P1
+            - **状态**：done — commit abc
+
+            ### CHILD-WORDS: 描述带完成词的下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto — 依赖说明已由文档闭环 ✓
+            - **depends_on**：DEP-REAL
+            - **auto_release**：true
+            """)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "DEP-REAL"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode == 0, result.stderr
+        assert "RELEASED CHILD-WORDS" in result.stdout
+
+    def test_title_completion_words_lose_to_explicit_human_gate(self, tmp_path):
+        """标题完成词与显式人工阻塞冲突：阻塞语义获胜。"""
+        f = _write(tmp_path, """\
+            ### T-GATE: 已闭环任务 ✓ (P1)
+            - **优先级**：P1
+            - **状态**：blocked-human — 等待人工确认
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        assert tasks[0].status_kind == "blocked_human"
+        assert "T-GATE" not in R.collect_done_ids(tasks)
+
+    def test_normal_done_release_path_unaffected(self, tmp_path):
+        """正常 done 父任务 + blocked-auto 子任务：既有放行行为不变。"""
+        f = _write(tmp_path, """\
+            ### PARENT-OK: 正常完成父任务（P1）
+            - **优先级**：P1
+            - **状态**：done — commit abc
+
+            ### CHILD-OK: 正常下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 PARENT-OK）
+            - **depends_on**：PARENT-OK
+            - **auto_release**：true
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        done = R.collect_done_ids(tasks)
+        task, _ = R.pick_next(tasks, done)
+        assert task is not None and task.task_id == "CHILD-OK"
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "PARENT-OK"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode == 0, result.stderr
+        text = f.read_text(encoding="utf-8")
+        assert "- **状态**：ready" in text
+
+    def test_legacy_closure_style_without_human_gate_still_done(self):
+        """无人工标记的历史完成写法保留兼容（明确用例）：
+        "blocked — 已由 X 闭环" 仍是 done。"""
+        assert R._classify_status("blocked — 已由 后续任务 闭环") == "done"
+
+    def test_parsing_is_idempotent_on_blocked_forms(self, tmp_path):
+        """重复解析同一内容结果一致（幂等）。"""
+        f = _write(tmp_path, self.F10_PARENT_MD)
+        text = f.read_text(encoding="utf-8")
+        first = R.collect_done_ids(R.parse_tasks(text))
+        second = R.collect_done_ids(R.parse_tasks(text))
+        assert first == second
+        kinds_first = [t.status_kind for t in R.parse_tasks(text)]
+        kinds_second = [t.status_kind for t in R.parse_tasks(text)]
+        assert kinds_first == kinds_second
