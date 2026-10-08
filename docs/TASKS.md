@@ -1,6 +1,6 @@
 # 任务池
 
-> 最后更新：2026-09-16
+> 最后更新：2026-10-08
 
 ---
 
@@ -22,7 +22,18 @@
 4. 每个任务必须写入 `docs/task_runs/<TASK_ID>-YYYYMMDD-HHMMSS/` 运行档案。
 5. 通过任务必须同时更新 `docs/TASKS.md`、`docs/DEVLOG.md`。
 
-### 当前执行队列（2026-09-10）
+### 当前执行队列（2026-10-08）
+
+#### 一小时 correctness 补修包（2026-10-08，用户授权释放）
+
+| 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
+|---|---|---|---|---:|
+| 1 | `AUTO-009` 人工阻塞状态解析 fail-closed 补修 | P1 | ready | 20-30 |
+| 2 | `SCORE-005A` 修复轮 6：部分零仓位不得证明完全未持仓 | P1 | ready（仅重新领取补修，未通过验收） | 25-35 |
+
+本包预计 45-65 分钟，为实现、定向测试与独立复审的估计，不保证模型审查耗时。只授权以上两项，单执行器串行；先处理解析器门禁，再重新领取 SCORE-005A。可在项目根目录运行 `/tasks AUTO-009`，完整闭环后运行 `/tasks SCORE-005A`。用户的一小时预算到界时不再领取下一项，保留真实现场与状态；禁止为了赶时间跳过测试、复审或强标 done。不要用无范围的 `/tasks run` 顺带进入其它依赖链。
+
+SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不表示 review PASS。SCORE-005B~005D 现在继续 blocked-auto；仅在 A 的测试及独立 review 真正 PASS 后才按既有依赖规则解锁，本包不授权执行 B~D。PLAYBOOK 真实交易日、SCORE-006 真实快照及 Investoday 授权人工门禁均保持不变。全程 fixture/mock，不调用 live LLM、行情或飞书，不写生产数据库、知识库或海瑞目录，不自动 push；任何 P0/P1/P2 correctness finding、UNKNOWN、失败或来源不明脏树均停止。
 
 #### Z Code 连续开发批次（2026-09-10）
 
@@ -59,7 +70,7 @@
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **in_progress（Z Code 2026-09-16 `/tasks run` 领取；修复轮 5 已提交，`awaiting_fix` 待独立复审）** | 45-65 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **ready（2026-10-08 用户授权重新领取修复轮 6；部分零仓位 P1 未修，不是验收通过）** | 25-35 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
@@ -6604,14 +6615,33 @@
     4. 新增三组真实失败路径回归：畸形 confirm/retreat 与核心证伪并存；risk/exit 同阶段 HOLD 但携带不兼容条件；遍历 SCORE-004 所有 veto code，证明安全包装前后代码集合不丢失。运行 SCORE-005 专项、PLAYBOOK-001、SCORE-004 交叉回归及 `git diff --check`，通过后停止等待第十轮 review。
 - **代码标注要求**：`# [SCORE-005] four_card_stage_resolver`
 
+### AUTO-009: 人工阻塞状态解析 fail-closed 补修（P1）
+- **描述**：补修 2026-10-02 项目审计 F10，阻止状态说明里的“闭环/已由/✓”把人工阻塞误分类为 done，导致依赖下游绕过人工确认。
+- **优先级**：P1
+- **状态**：ready — 2026-10-08 用户授权的一小时补修包，未实现、未验收
+- **depends_on**：AUTO-008
+- **auto_release**：false
+- **预计耗时**：20-30 分钟
+- **允许修改**：`scripts/task_dependency_resolver.py`、`tests/test_auto007_dependency_aware_claim.py` 或直接相关的新回归文件、此任务状态与运行档案、`docs/DEVLOG.md`。
+- **禁止修改**：其它任务的状态/优先级/依赖、自动开发脚本的超时或模型配置、生产数据库、prompts、真实调度配置和外部仓库；不得全仓重构任务格式。
+- **实现要点**：
+  1. 先独立复现原函数：父任务状态 `blocked-human — NEEDS_HUMAN，等待人工确认闭环`，子任务 `blocked-auto + depends_on 父任务 + auto_release=true`。当前会将父任务分类 done 并选中子任务；修复后父任务必须是 blocked_human、不进 done_ids，子任务不可领取/释放。
+  2. 显式 blocked-human、blocked-auto 与 NEEDS_HUMAN 的阻塞语义优先于说明词；blocked-auto 只在真实前置完成时按既有规则释放，不能先被误判为 done。保持正常 ready/in_progress/proposed/done 的既有行为。无人工阻塞的历史完成写法若保留兼容，必须有明确用例，不得用它放宽人工门禁。
+  3. 所有测试使用内存 Markdown 或 tmp_path，不依赖真实 TASKS.md 的可变队列；涉及 release 只改临时文件，不能释放真实 PLAYBOOK/SCORE/Investoday 任务。
+- **验收方式**：
+  - 覆盖 blocked-human/NEEDS_HUMAN 与“闭环/已由/✓”并存、blocked-auto 描述带完成词、标题完成词与显式阻塞冲突、正常 done 放行及重复解析幂等；分别断言 classification、collect_done_ids、pick_next 和临时 release 结果。
+  - 运行 `pytest tests/test_auto007_dependency_aware_claim.py -q -k 'not TestShellIntegration'`，以及本任务新增测试（若有）；三个已记录的 ShellIntegration 夹具漏 guard 问题不能掩盖本任务新失败，也不得据此修改真实脚本环境。
+  - `git diff --check`；独立 review 无 P0/P1/P2 correctness finding 后才提交/标 done，记录真实命令与退出码。
+- **代码标注要求**：`# [AUTO-009] explicit_blocked_status_precedence`
+
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：in_progress — Z Code 2026-09-16 `/tasks run` 领取（SCORE-005 review PASS 后自动释放；修复轮 4 已提交，`awaiting_fix` 待独立复审）
+- **状态**：ready — 2026-10-08 用户授权重新领取修复轮 6；修复轮 5 已提交但部分零仓位 P1 仍可复现，未通过独立验收
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
-- **预计耗时**：45-65 分钟
+- **预计耗时**：25-35 分钟（本轮仅部分零仓位补修与回归，不重写整个 adapter）
 - **允许修改**：SCORE-005 新增的七阶段裁决模块、`api/services/report_service.py`、`api/services/tradeflow_service.py`、直接相关的序列化辅助函数、对应测试和任务档案。
 - **禁止修改**：`tradingagents/prompts/`、生产数据库、知识库/海瑞仓库、候选原始分数、Opportunity/Buy/Risk Level 算法、仓位百分比和三笔法规则。
 - **实现要点**：
@@ -6643,6 +6673,11 @@
   4. [P3] timing/portfolio 卡 `data_status` 归一化统一：stale/failed 大小写不敏感；"OK"/"Partial" 等大小写变体 → `invalid` 不得洗成健康标签；timing 分值 NaN/越界 → `invalid` 不得洗成明确 False 事实；docstring 状态清单补全 8 状态。
   5. [P3] 测试质量钉死：未持仓+满信号精确断言 attack+ENTER（旧断言连 WAIT 都接受）、已持仓+满信号精确断言 hold+HOLD（旧断言允许 ENTER）、候选真实路径逐键断言 input_status、报告链"四卡+veto 未来接线"路径覆盖 trial+ENTER。
   6. [接受为文档化权衡，不改码]：持仓冲突抹掉 has_position 使 risk/exit 保留不变量不触发（方向保守 WAIT、只读载荷不回写报告本体）；position_fact_status="missing" 入健康集（轮 4 规格设计，生产被 veto_missing/input_degraded 覆盖）；畸形持仓值防御深度（上游 playbook_contract_from_dict 归一化覆盖，残余负数量路径罕见）；候选表"漏读 playbook 列"发现被确认员证伪（列属观察仓表）。
+- **修复轮 6 必须完成（2026-10-08，Codex 独立探针发现 P1 → 用户授权重新领取）**：
+  1. [P1] 一个仓位为零不等于完全未持仓。原函数输入 `current_position_pct=None, core_position_qty=0, tactical_position_qty=None`，仍产出 `has_position=False / position_fact_status="ok"`，在四卡与合法 veto fixture 下输出 trial+ENTER。本轮必须改为持仓未知（None + unknown），真实报告 helper 不得输出 ENTER。不可因当前生产 veto 缺失而接受潜在旁路，也不能把缺失数量补成 0。
+  2. 持仓三态采用最小事实：任一明确正数量可以证明持仓；权威总仓位明确为 0，或契约全部相关数量完整且为 0，才可以证明未持仓。没有总仓位时，只有部分零数量必须为未知。正的总仓位与部分零数量不应误判冲突；总仓位为 0 却有正数量的真实冲突仍按 position_conflict 处理，不择一采信。
+  3. 新增精确回归矩阵：核心零/战术未知与对称输入、双数量零、任一正数量、全部缺失、pct=0+正数量冲突、pct>0+部分零数量；同时验证 extract_report_stage_context 与真实 attach_report_stage_adjudication 链。缺数据断言 WAIT，合法完整未持仓与已持仓对照必须保持既有动作，不得把全部结果机械改成 WAIT。
+  4. 保留修复轮 5 已确认通过的三项修复（研究/时机范围检查、非法 position_fact_status 门控、生产形态 input_degraded）。运行 `pytest tests/test_score005a_stage_service_adapter.py tests/test_score005_playbook_stage_mapper.py tests/test_score004_unified_veto_gate.py -q`，相关报告/候选 service 回归与 `git diff --check`；每条记录真实结果。完成后停止等待独立 review，不自认 PASS，不提前释放 SCORE-005B。
 
 ### SCORE-005B: 七阶段字段 API 与持久化往返契约（P1）
 - **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。
