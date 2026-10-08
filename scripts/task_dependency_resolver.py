@@ -123,27 +123,33 @@ def _classify_status(status_raw: str) -> str:
     # An explicit active state at the beginning is authoritative.  Otherwise
     # explanatory text such as "ready — 前置任务已闭环" is accidentally
     # classified as done and the picker can skip the task entirely.
-    if re.match(r"^\s*ready(?:\b|\s|[-—:：])", s):
-        return "ready"
+    if re.match(r"^\s*done(?:\b|\s|[-—:：])", s):
+        return "done"
     if re.match(r"^\s*in_progress(?:\b|\s|[-—:：])", s):
         return "in_progress"
     if re.match(r"^\s*proposed(?:\b|\s|[-—:：])", s):
         return "proposed"
-    if re.match(r"^\s*done(?:\b|\s|[-—:：])", s):
-        return "done"
+    if re.match(r"^\s*ready(?:\b|\s|[-—:：])", s):
+        # [AUTO-009 修复轮 2] ready 是唯一可领取方向：说明里带显式人工
+        # 阻塞标记（"ready — blocked-human，等待孟确认"）时不得判 ready
+        # （此前人工门禁 fail-open，可被 claim 直接领取）。done 前缀
+        # 不做此覆盖——真实池存在 "done — …NEEDS_HUMAN…" 的合法完成
+        # 写法，不得被说明词翻成阻塞。
+        if re.search(
+            r"blocked-human|blocked_human|needs_human|need_human"
+            r"|等待人工|人工确认|人工门禁|战略暂停|strategic|human",
+            s,
+        ):
+            return "blocked_human"
+        return "ready"
     if "blocked" in s or "等待" in s:
-        # [AUTO-009] explicit_blocked_status_precedence（2026-10-02 审计
-        # F10 补修）：显式阻塞语义优先于状态说明里的完成词。此前
-        # "闭环/已由/✓" 检查先于人工标记，导致
-        # "blocked-human — NEEDS_HUMAN，等待人工确认闭环" 被误分类为
-        # done，下游 auto_release 绕过人工确认。现在：
-        #   1) 人工阻塞标记（blocked-human/NEEDS_HUMAN/人工/战略暂停）
-        #      最优先 → blocked_human，绝不因说明词判 done；
-        #   2) 显式 blocked-auto 标记次之 → blocked_auto，说明词里的
-        #      完成语不能让它提前算 done（只能按真实依赖释放）；
-        #   3) 无人工/无显式 blocked-auto 标记的 "blocked — 已由 X 闭环"
-        #      保留为历史完成写法的兼容（见 test_done_via_closure_status），
-        #      但该兼容不得覆盖 1)/2) 的人工门禁。
+        # [AUTO-009] blocked 分支内优先级（修复轮 2 收窄兼容面）：
+        #   1) 人工阻塞标记 → blocked_human，绝不因说明词判 done；
+        #   2) 显式 blocked-auto 标记 → blocked_auto，说明词完成语不能
+        #      让它提前算 done（只能按真实依赖释放）；
+        #   3) 历史完成写法兼容收窄为被动完成式 "已由 X 闭环"——裸
+        #      "✓"/"闭环" 不再单独判 done："blocked — 等待 X 闭环" 这类
+        #      进行时写法曾被判 done 并提前放行下游（修复轮 2 P1）。
         if (
             "blocked-human" in s
             or "blocked_human" in s
@@ -157,7 +163,7 @@ def _classify_status(status_raw: str) -> str:
             return "blocked_human"
         if "blocked-auto" in s or "blocked_auto" in s:
             return "blocked_auto"
-        if "✓" in s or "闭环" in s or "已由" in s:
+        if "已由" in s:
             return "done"
         return "blocked_auto"
     if "done" in s or "✓" in s or "闭环" in s or "已由" in s:
@@ -513,6 +519,25 @@ def cmd_release(args: argparse.Namespace) -> int:
     done_ids = collect_done_ids(tasks)
 
     if args.task_id:
+        # [AUTO-009 修复轮 2] --task-id 不再无条件信任：目标任务的解析
+        # 分类是显式阻塞态（blocked_human/blocked_auto）时拒绝作为释放
+        # 依据并 fail-stop——否则把人工阻塞任务 ID 传进来即可翻转其
+        # auto_release 下游（F10 同门禁残留缺口）。in_progress（刚领取、
+        # 状态行未重写）/done/unknown/不存在 保持既有信任语义。
+        target = next(
+            (t for t in tasks if t.task_id == args.task_id), None
+        )
+        if target is not None and target.status_kind in (
+            "blocked_human",
+            "blocked_auto",
+        ):
+            print(
+                f"[AUTO-007] REFUSE release basis {args.task_id}: "
+                f"status_kind={target.status_kind} is an explicit blocked "
+                f"state; release only accepts a just-finished task",
+                file=sys.stderr,
+            )
+            return 1
         # Explicitly count the just-finished task as done even if its status
         # line in TASKS.md has not been rewritten yet (the shell writes the
         # new status AFTER this call returns).

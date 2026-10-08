@@ -921,3 +921,156 @@ class TestExplicitBlockedStatusPrecedence:
         kinds_first = [t.status_kind for t in R.parse_tasks(text)]
         kinds_second = [t.status_kind for t in R.parse_tasks(text)]
         assert kinds_first == kinds_second
+
+
+class TestExplicitBlockedStatusPrecedenceRound2:
+    """[AUTO-009 修复轮 2] GLM-5.3 独立复审 1×P1 + 2×P2 补修回归。
+
+    - P1：blocked 分支完成词兼容收窄为 "已由 X 闭环"——"等待 X 闭环"
+      等进行时写法不得判 done（曾提前放行下游）。
+    - P2：ready 前缀 + 显式人工标记 → blocked_human（曾 fail-open 可领取）。
+    - P2：release --task-id 对显式阻塞态任务拒绝作为释放依据。
+    """
+
+    def test_in_progress_closure_wording_is_not_done(self):
+        """[修复轮 2 P1] "等待 X 闭环" 是进行时写法，不是完成。"""
+        assert R._classify_status("等待 AUTO-X 闭环") == "blocked_auto"
+        assert R._classify_status("blocked — 等待 SCORE-005A 闭环") == (
+            "blocked_auto")
+        assert R._classify_status("blocked，等 X 闭环后自动放行") == (
+            "blocked_auto")
+        assert R._classify_status("blocked — auto 等待 X 闭环") == (
+            "blocked_auto")
+        assert R._classify_status("blocked — 等待 X 完成 ✓") == "blocked_auto"
+
+    def test_passive_completed_compat_still_done(self):
+        """被动完成式 "已由 X 闭环" 保留 done 兼容（明确用例）。"""
+        assert R._classify_status("blocked — 已由 后续任务 闭环") == "done"
+
+    def test_in_progress_closure_wording_end_to_end_no_release(self, tmp_path):
+        """端到端：前置 "等待 X 闭环" 不进 done_ids，下游不领取不释放。"""
+        f = _write(tmp_path, """\
+            ### CHILD-A: 进行中的前置（P1）
+            - **优先级**：P1
+            - **状态**：in_progress — claimed by Z
+
+            ### PARENT-B: 等待前置闭环（P1）
+            - **优先级**：P1
+            - **状态**：等待 CHILD-A 闭环
+            - **depends_on**：CHILD-A
+
+            ### DOWN-C: 下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 PARENT-B）
+            - **depends_on**：PARENT-B
+            - **auto_release**：true
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        by_id = {t.task_id: t for t in tasks}
+        assert by_id["PARENT-B"].status_kind == "blocked_auto"
+        assert "PARENT-B" not in R.collect_done_ids(tasks)
+        task, _ = R.pick_next(tasks, R.collect_done_ids(tasks))
+        assert task is None or task.task_id != "DOWN-C"
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "CHILD-A"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode == 0, result.stderr
+        assert "RELEASED DOWN-C" not in result.stdout
+        assert "- **状态**：blocked-auto（等待 PARENT-B）" in (
+            f.read_text(encoding="utf-8"))
+
+    def test_ready_prefix_with_human_marker_is_blocked(self):
+        """[修复轮 2 P2] "ready — blocked-human，…" 不得判 ready。"""
+        assert R._classify_status(
+            "ready — blocked-human，等待孟确认后领取") == "blocked_human"
+        assert R._classify_status("ready — NEEDS_HUMAN，等待人工") == (
+            "blocked_human")
+        assert R._classify_status("ready — 人工确认后领取") == "blocked_human"
+
+    def test_ready_human_marker_not_claimable_end_to_end(self, tmp_path):
+        f = _write(tmp_path, """\
+            ### GATE-X: 人工门禁测试任务 (P1)
+            - **优先级**：P1
+            - **状态**：ready — blocked-human，等待孟确认后领取
+
+            ### NORMAL-Y: 正常任务 (P2)
+            - **优先级**：P2
+            - **状态**：ready
+            """)
+        tasks = R.parse_tasks(f.read_text(encoding="utf-8"))
+        task, _ = R.pick_next(tasks, R.collect_done_ids(tasks))
+        assert task is not None and task.task_id == "NORMAL-Y"
+
+    def test_done_prefix_with_human_words_stays_done(self):
+        """done 前缀 + 人工词说明 = 合法完成写法（真实池存在），
+        不得被翻成阻塞。"""
+        assert R._classify_status(
+            "done — NEEDS_HUMAN 拆分任务已由后续闭环") == "done"
+
+    def test_release_refuses_blocked_human_as_release_basis(self, tmp_path):
+        """[修复轮 2 P2] release --task-id 传入显式阻塞任务：拒绝并
+        fail-stop，下游不得翻转。"""
+        f = _write(tmp_path, """\
+            ### PARENT-GATE: 人工阻塞父任务（P1）
+            - **优先级**：P1
+            - **状态**：blocked-human — NEEDS_HUMAN，等待人工确认闭环
+
+            ### CHILD-AUTO: 下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 PARENT-GATE）
+            - **depends_on**：PARENT-GATE
+            - **auto_release**：true
+            """)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "PARENT-GATE"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode != 0
+        assert "REFUSE release basis PARENT-GATE" in result.stderr
+        assert "- **状态**：blocked-auto（等待 PARENT-GATE）" in (
+            f.read_text(encoding="utf-8"))
+
+    def test_release_refuses_blocked_auto_as_release_basis(self, tmp_path):
+        f = _write(tmp_path, """\
+            ### MID-BLOCK: 未完成前置（P1）
+            - **优先级**：P1
+            - **状态**：blocked-auto（等待别的任务）
+
+            ### DOWN-D: 下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 MID-BLOCK）
+            - **depends_on**：MID-BLOCK
+            - **auto_release**：true
+            """)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "MID-BLOCK"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode != 0
+        assert "RELEASED DOWN-D" not in result.stdout
+
+    def test_release_still_trusts_in_progress_claimed_task(self, tmp_path):
+        """既有契约保持：刚领取（in_progress）、状态行未重写时
+        release --task-id 仍计 done（既有用例钉死的场景）。"""
+        f = _write(tmp_path, """\
+            ### JUST-FINISHED: 刚完成的任务（P1）
+            - **优先级**：P1
+            - **状态**：in_progress — claimed by Z
+
+            ### CHILD-OK: 正常下游（P2）
+            - **优先级**：P2
+            - **状态**：blocked-auto（等待 JUST-FINISHED）
+            - **depends_on**：JUST-FINISHED
+            - **auto_release**：true
+            """)
+        result = _run(
+            [sys.executable, str(RESOLVER), "release",
+             "--tasks-file", str(f), "--task-id", "JUST-FINISHED"],
+            cwd=str(REPO_ROOT),
+        )
+        assert result.returncode == 0, result.stderr
+        assert "RELEASED CHILD-OK" in result.stdout

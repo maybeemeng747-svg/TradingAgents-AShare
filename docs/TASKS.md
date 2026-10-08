@@ -6618,7 +6618,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### AUTO-009: 人工阻塞状态解析 fail-closed 补修（P1）
 - **描述**：补修 2026-10-02 项目审计 F10，阻止状态说明里的“闭环/已由/✓”把人工阻塞误分类为 done，导致依赖下游绕过人工确认。
 - **优先级**：P1
-- **状态**：in_progress — 2026-10-08 Z Code `/tasks AUTO-009` 领取；实现与回归完成（71 passed + 真实池解析零误伤），`awaiting_review` 待独立复审（GLM-5.3）
+- **状态**：in_progress — 2026-10-08 Z Code `/tasks AUTO-009` 领取；轮 1 复审 FAIL（1×P1+2×P2+3×P3）→ 轮 2 补修完成（80 passed + 真实池零翻转），`awaiting_review` 待第二轮独立复审（GLM-5.3）
 - **depends_on**：AUTO-008
 - **auto_release**：false
 - **预计耗时**：20-30 分钟

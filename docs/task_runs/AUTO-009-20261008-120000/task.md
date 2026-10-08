@@ -55,3 +55,28 @@ blocked 分支内优先级重排：
 
 待独立复审（GLM-5.3，按用户指定工作流）。PASS 前不标 done、不进入
 SCORE-005A。
+
+## 修复轮 2（2026-10-08，对应 GLM-5.3 独立复审）
+
+### 复审结论
+
+FAIL——6 条确认发现（1×P1 + 2×P2 + 3×P3），全部经独立确认员复现。
+
+### 发现 → 修复对照
+
+| # | 级别 | 发现 | 修复 |
+|---|---|---|---|
+| 1 | P1 | 历史兼容分支 `"✓"/"闭环"/"已由"` 独立 OR——进行时写法 `等待 X 闭环`（如 `blocked — 等待 SCORE-005A 闭环`）被判 done，端到端可提前释放下游（rc=0 改写文件）；距真实池在用写法仅一个同义词距离 | 兼容收窄为被动完成式 `"已由"`：`blocked — 等待 X 闭环` 等全部落 blocked_auto；`blocked — 已由 X 闭环` 保留 done（既有用例钉死） |
+| 2 | P2 | 主动前缀正则先于 blocked 分支：`ready — blocked-human，等待孟确认` 判 ready 可被 claim 直接领取（fail-open，端到端复现；需人工手写矛盾状态、真实池无实例） | ready 前缀后置人工标记检查（blocked-human/needs_human/等待人工/人工确认/人工门禁/strategic/human）→ blocked_human；done 前缀不做覆盖（真实池存在 `done — …NEEDS_HUMAN…` 合法完成写法） |
+| 3 | P2 | `release --task-id` 无条件 done_ids.add：传入 blocked-human 任务 ID 即翻转其 auto_release 下游（预存自 AUTO-007 初版，无自动可达路径，既有用例钉死"刚领取状态行未重写"信任场景） | 目标任务解析分类为 blocked_human/blocked_auto → 拒绝作为释放依据并 exit 1（fail-stop）；in_progress/done/unknown/不存在保持既有信任语义；既有"状态行未重写"用例不受影响 |
+| 4 | P3 | 实现提交漏 DEVLOG 补记（AGENTS.md 代码修改后规则） | 本轮补记（轮 1 + 轮 2 一并入档，独立 docs 提交） |
+| 5 | P3 | 与 #3 同根因的既有滥用面记录 | 已由 #3 修复覆盖 |
+| 6 | P3 | 否定语境"无需人工"误命中 blocked_human（fail-closed 方向、真实池 0 命中）；纯英文/全角写法落 unknown（方向安全） | 接受为文档化权衡：均为保守方向、unknown 不可领取不可释放、真实池零命中，不值得为边角写法加复杂度 |
+
+### 测试结果
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_auto007_dependency_aware_claim.py -q -k 'not TestShellIntegration'` | 80 passed（新增 9 项轮 2 回归；累计轮 1+2 新增 18 项） | 0 |
+| 真实池 dry-run 新旧分类对比（git show 17f4c62^ 旧版 vs 当前） | 分类翻转 NONE；done 307/307 不变；两次运行逐字节一致（幂等） | 0 |
+| `git diff --check` | 干净 | 0 |
