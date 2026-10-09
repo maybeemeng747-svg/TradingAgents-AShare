@@ -1,6 +1,6 @@
 # 任务池
 
-> 最后更新：2026-10-08
+> 最后更新：2026-10-09
 
 ---
 
@@ -28,10 +28,12 @@
 
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
-| 1 | `AUTO-009` 人工阻塞状态解析 fail-closed 补修 | P1 | ready | 20-30 |
+| 1 | `AUTO-009` 人工阻塞状态解析 fail-closed 补修 | P1 | blocked-human（B+C 设计已定，待新预算授权） | 45-75（重估） |
 | 2 | `SCORE-005A` 修复轮 6：部分零仓位不得证明完全未持仓 | P1 | ready（仅重新领取补修，未通过验收） | 25-35 |
 
 本包预计 45-65 分钟，为实现、定向测试与独立复审的估计，不保证模型审查耗时。只授权以上两项，单执行器串行；先处理解析器门禁，再重新领取 SCORE-005A。可在项目根目录运行 `/tasks AUTO-009`，完整闭环后运行 `/tasks SCORE-005A`。用户的一小时预算到界时不再领取下一项，保留真实现场与状态；禁止为了赶时间跳过测试、复审或强标 done。不要用无范围的 `/tasks run` 顺带进入其它依赖链。
+
+**2026-10-09 暂停与设计决策**：上段是原授权及原估时，不是新的执行授权。AUTO-009 三轮 FAIL 后已到预算边界；采用 ADR-008 的 B+C 方案，停止词表补丁，改为显式 human_gate + claim/release 统一校验。下一轮 AUTO-009 重估 45-75 分钟（不含不可保证的 review 等待），须重新授权执行预算；当前不运行 `/tasks run` 或自动循环。SCORE-005A 保留原 ready 只表示修复授权，未领取，仍按本包串行约定等 AUTO-009 完整闭环，不另行启动；下游与人工门禁不变。
 
 SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不表示 review PASS。SCORE-005B~005D 现在继续 blocked-auto；仅在 A 的测试及独立 review 真正 PASS 后才按既有依赖规则解锁，本包不授权执行 B~D。PLAYBOOK 真实交易日、SCORE-006 真实快照及 Investoday 授权人工门禁均保持不变。全程 fixture/mock，不调用 live LLM、行情或飞书，不写生产数据库、知识库或海瑞目录，不自动 push；任何 P0/P1/P2 correctness finding、UNKNOWN、失败或来源不明脏树均停止。
 
@@ -6618,21 +6620,27 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### AUTO-009: 人工阻塞状态解析 fail-closed 补修（P1）
 - **描述**：补修 2026-10-02 项目审计 F10，阻止状态说明里的“闭环/已由/✓”把人工阻塞误分类为 done，导致依赖下游绕过人工确认。
 - **优先级**：P1
-- **状态**：NEEDS_HUMAN — 轮 1/2/3 实现+复审闭环三轮均未通过（轮 3 复审 FAIL：1×P1 + 4×P2 + 5×P3，全部独立确认；提交 17f4c62/1e0ff1b/d787bf4 保留）。剩余发现需要孟做设计决策：词表匹配自由文本判定门禁已被三轮复审证明不可穷举（每轮新措辞距上一轮仅一字之差），剩余修复路径是池约定收紧（方案 A：改写真实池 7 条 done 行）/机器可读 human_gate 字段（方案 B：动 schema）/接受残余+只修 release 一致性门禁（方案 C）。真实池全程零误伤（done 307 稳定、无现存实例被绕过）；SCORE-005A 修复轮 6 未领取（本包串行约定：AUTO-009 完整闭环后才进入）
+- **状态**：blocked-human — NEEDS_HUMAN；三轮独立复审均 FAIL，未验收通过；2026-10-09 Codex 已选择 ADR-008 的 B+C，设计阻塞已解决，但原一小时预算到界，等待新执行预算授权。17f4c62/1e0ff1b/d787bf4 与 ab883f4 现场保留；SCORE-005A 修复轮 6 未领取。
+- **human_gate**：true
 - **depends_on**：AUTO-008
 - **auto_release**：false
-- **预计耗时**：20-30 分钟
-- **允许修改**：`scripts/task_dependency_resolver.py`、`tests/test_auto007_dependency_aware_claim.py` 或直接相关的新回归文件、此任务状态与运行档案、`docs/DEVLOG.md`。
-- **禁止修改**：其它任务的状态/优先级/依赖、自动开发脚本的超时或模型配置、生产数据库、prompts、真实调度配置和外部仓库；不得全仓重构任务格式。
+- **预计耗时**：45-75 分钟（B+C 实现、受控迁移及隔离回归重估；review 等待另计，不续用原预算）。
+- **允许修改**：`scripts/task_dependency_resolver.py`、`scripts/auto_dev_loop.sh` 中直接相关的状态写入/领取/释放门禁、`tests/test_auto007_dependency_aware_claim.py` 或直接相关新测试、`.zcode/commands/tasks.md`、`.zcode/rules/tradingagents-development.md`、`docs/ZCODE_HANDOFF.md` 中任务协议说明、此任务档案、`docs/DEVLOG.md`；真实任务卡仅允许经逐卡审计补 human_gate 与规范化旧状态前缀，保留原业务状态含义。
+- **禁止修改**：其它任务的业务状态/优先级/依赖、自动开发脚本超时或模型配置、生产数据库、prompts、真实调度配置和外部仓库；不得增设第二任务真源或全仓重构 Markdown 格式；不得为凑 done 数量默认缺字段为 false。
 - **实现要点**：
-  1. 先独立复现原函数：父任务状态 `blocked-human — NEEDS_HUMAN，等待人工确认闭环`，子任务 `blocked-auto + depends_on 父任务 + auto_release=true`。当前会将父任务分类 done 并选中子任务；修复后父任务必须是 blocked_human、不进 done_ids，子任务不可领取/释放。
-  2. 显式 blocked-human、blocked-auto 与 NEEDS_HUMAN 的阻塞语义优先于说明词；blocked-auto 只在真实前置完成时按既有规则释放，不能先被误判为 done。保持正常 ready/in_progress/proposed/done 的既有行为。无人工阻塞的历史完成写法若保留兼容，必须有明确用例，不得用它放宽人工门禁。
-  3. 所有测试使用内存 Markdown 或 tmp_path，不依赖真实 TASKS.md 的可变队列；涉及 release 只改临时文件，不能释放真实 PLAYBOOK/SCORE/Investoday 任务。
+  1. 本轮按 ADR-008 替代前三轮词表方案，不再通过标题/状态说明里的“人工/闭环/等孟复核”等文字猜权限。人工门禁由精确布尔 human_gate 独立表达；true 不能领取/释放/满足依赖。缺失、重复、非法值及状态冲突 fail-closed，不能默认 false；done + true、ready + true 均须报冲突。历史完成说明无需改写。
+  2. 复用现有依赖算法抽取 claim/release 共同校验；校验候选、释放依据和传递依赖闭包，防止缺依赖/循环/重复 ID 从 release 旁路进入。只允许显式 done + human_gate=false 作 --task-id 释放依据，删除 ready/in_progress 临时冒充完成逻辑；所有释放候选预检完成后才写入，拒绝时原文件逐字节不变，写入前漂移同样拒绝。
+  3. 状态写入方同步协议：NEEDS_HUMAN 写 blocked-human + true；只有明确授权解除门禁后才改 false，测试/独立 review PASS 后才写 done。release 失败必须传回执行器并停止，不可仅告警继续；resolver 缺失不可退回旧 picker。保持单执行器与选择性暂存，不顺带调整 git 提交策略。
+  4. 迁移先输出逐卡审计（旧状态、新前缀、human_gate、依据、未决项），不得批量猜 false 或自行解除 PLAYBOOK/SCORE/Investoday/B-002-R1 门禁。无法确认的旧卡不成为可执行或已完成依赖；历史 done 数量是展示统计，不等于所有依赖已可用。元数据与执行入口须一并验收，未完成前不恢复自动循环。
+  5. 所有行为回归使用内存 Markdown/tmp_path；真实池只做只读前后差异审计。不得为验收调用真实 release 或领取 SCORE-005A。
 - **验收方式**：
-  - 覆盖 blocked-human/NEEDS_HUMAN 与“闭环/已由/✓”并存、blocked-auto 描述带完成词、标题完成词与显式阻塞冲突、正常 done 放行及重复解析幂等；分别断言 classification、collect_done_ids、pick_next 和临时 release 结果。
+  - 同一机器字段下替换说明文字（“等待孟人工复核/等孟复核/已由 X 跟进中/已人工复核/NEEDS_HUMAN 已闭环/✓”），claim/release/依赖满足结果必须不变；改变 human_gate 才改变授权结果。明确记录自由文本未声明的意图不能被机器推断这一边界。
+  - 覆盖 true/false/缺失/重复/字符串/数字/非法值 × ready/in_progress/blocked-auto/blocked-human/done/proposed；特别验证 done+true 不进 done_ids，旧 done 缺字段不能隐式满足依赖，历史 done+false+人工说明仍有效。
+  - claim 与 release 双向覆盖缺依赖、传递依赖循环、重复 ID/状态；release 拒绝 ready/in_progress/proposed/unknown/幽灵依据。一个合法子任务与一个非法子任务并存时不得部分写入；dry-run 零写入、重复执行幂等、文件漂移拒绝。无关人工外部依赖不误伤健康候选。
+  - 真实池迁移审计点名七条 done 人工说明及 TF-QUALITY-001 历史 NEEDS_HUMAN 说明，不删除说明伪造一致性；已有人工门禁保留。提供真实状态写入方的 tmp 仓库集成回归：PASS 后 done 再 release、失败进入 blocked-human+true、release/resolver 失败停止且不继续领取。
   - 运行 `pytest tests/test_auto007_dependency_aware_claim.py -q -k 'not TestShellIntegration'`，以及本任务新增测试（若有）；三个已记录的 ShellIntegration 夹具漏 guard 问题不能掩盖本任务新失败，也不得据此修改真实脚本环境。
   - `git diff --check`；独立 review 无 P0/P1/P2 correctness finding 后才提交/标 done，记录真实命令与退出码。
-- **代码标注要求**：`# [AUTO-009] explicit_blocked_status_precedence`
+- **代码标注要求**：`# [AUTO-009] explicit_human_gate`
 
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。

@@ -1,5 +1,14 @@
 # 修改日志
 
+## 2026-10-09 | AUTO-009 设计决策 B+C，暂停执行并明确下一轮契约
+
+- 现场核对：HEAD ab883f4，工作区干净、ahead 52；三轮 FAIL 未改成 PASS，未启动执行器。
+- 新增 ADR-008：human_gate 表示尚未解除的人工授权门禁，说明文字不决定权限；缺字段/非法/重复/状态冲突不得默认放行。历史 done 的人工说明保留，不靠改写说明规避词表。
+- 源码核对确认 release 仍允许 ready/in_progress 临时进入 done_ids，且未共用 claim 的一致性校验；下一轮要求只接受真实 done + false、共同校验依赖闭包、写入前完整预检与失败零写入。状态写入方和 resolver 缺失/release 失败的停止行为纳入同一任务范围。
+- 更新 AUTO-009 卡面、顶部队列及迁移/对抗验收标准。状态为 blocked-human + human_gate=true：设计已选，原一小时预算已到界，未重新授权开发。45-75 分钟是新范围估时，不是自动续跑授权。
+- 本次仅修改 DECISIONS/TASKS/DEVLOG，不改 parser/脚本/测试/生产数据，不调用真实 release，不领取 SCORE-005A，不释放 SCORE-005B~D；新协议尚未实现，不能声称机器门禁已生效。
+- 文档验证：解析 324 张唯一任务卡、原 307 个 done 集合不变；其它任务正文、优先级、依赖和 auto_release 均逐项未变；AUTO-009 现有解析结果为 blocked_human，`git diff --check` 通过。未运行实现测试/claim/release/自动开发；这不是新协议的行为验收。
+
 ## 2026-10-08 | AUTO-009 轮 3 复审 FAIL → 标记 NEEDS_HUMAN（三轮闭环收口）
 
 - **轮 3 复审（GLM-5.3）**：FAIL——10 条确认发现（1×P1 + 4×P2 +
