@@ -216,10 +216,14 @@ def extract_report_stage_context(
       - current_playbook_stage ← ``result_data["playbook_stage"]``
         （``is_valid_playbook_stage`` 校验，非法值不透传）；
       - has_position ← 契约显式数值事实（``current_position_pct`` 与
-        ``core_position_qty``/``tactical_position_qty``）。[修复轮 3]
-        两类事实同时存在且互相矛盾（如 pct=0 但正数持仓数量）→
-        None + ``position_fact_status="position_conflict"``（fail-closed，
-        绝不择一采信）；事实不足 → None（unknown）；
+        ``core_position_qty``/``tactical_position_qty``）。[修复轮 6]
+        三态最小事实：任一明确正数量 → True（ok）；权威 pct 明确为 0
+        且无正数量矛盾，或 core+tactical 完整且全 0 → False（ok）；
+        无 pct 时部分零数量（一个为 0、另一个缺失）→ None（unknown），
+        缺失数量绝不补成 0；pct>0 + 部分零数量不是冲突（pct 权威）。
+        [修复轮 3] pct=0 但任一正数持仓数量 → None +
+        ``position_fact_status="position_conflict"``（fail-closed，
+        绝不择一采信）；全部事实缺失 → None（unknown）；
       - veto_result ← ``result_data["veto_result"]``（read-if-present，
         供 SCORE-004 未来接入生产链，今天缺省为 None 并如实标注）；
       - entry_timing_card / portfolio_fit_card ← 同名键 read-if-present。
@@ -267,28 +271,36 @@ def extract_report_stage_context(
     pct = _clean_non_negative(contract.get("current_position_pct"))
     core = _clean_non_negative(contract.get("core_position_qty"))
     tactical = _clean_non_negative(contract.get("tactical_position_qty"))
-    explicit_qtys = [q for q in (core, tactical) if q is not None]
 
-    if pct is not None and explicit_qtys:
-        # [修复轮 4] 任一明确正数量都与 pct=0 构成冲突——不要求
-        # 两个数量字段同时存在（pct=0 + core=100 + tactical=None
-        # 曾被误判为未持仓）
+    # [SCORE-005A 修复轮 6] 持仓三态最小事实（一个仓位为零不等于
+    # 完全未持仓）：任一明确正数量即可证明持仓；证明未持仓必须满足
+    # 其一——权威总仓位明确为 0（且无正数量矛盾），或契约全部相关
+    # 数量完整（core 与 tactical 都存在）且全为 0。没有总仓位时部分
+    # 零数量（一个存在为 0、另一个缺失/None）→ unknown，缺失数量
+    # 绝不能补成 0；正总仓位 + 部分零数量不是冲突（pct 权威）；
+    # pct=0 + 任一正数量才是真实冲突（不择一采信）。
+    any_positive_qty = any(q > 0 for q in (core, tactical) if q is not None)
+
+    if pct is not None:
         pct_has = pct > 0
-        qty_has = any(q > 0 for q in explicit_qtys)
-        if pct_has != qty_has:
-            # [修复轮 3] 显式事实互相矛盾 → fail-closed，不择一采信
+        if not pct_has and any_positive_qty:
+            # [修复轮 3/4] pct=0 与任一明确正数量矛盾 → fail-closed，
+            # 不择一采信（不要求两个数量字段同时存在）
             ctx["has_position"] = None
             ctx["position_fact_status"] = "position_conflict"
         else:
             ctx["has_position"] = pct_has
             ctx["position_fact_status"] = "ok"
-    elif pct is not None:
-        ctx["has_position"] = pct > 0
+    elif any_positive_qty:
+        # [SCORE-005A 修复轮 6] 无总仓位时任一明确正数量证明持仓
+        ctx["has_position"] = True
         ctx["position_fact_status"] = "ok"
-    elif explicit_qtys:
-        ctx["has_position"] = any(q > 0 for q in explicit_qtys)
+    elif core is not None and tactical is not None:
+        # [SCORE-005A 修复轮 6] 数量完整且无正数量 → 双 0 证明未持仓
+        ctx["has_position"] = False
         ctx["position_fact_status"] = "ok"
     else:
+        # [SCORE-005A 修复轮 6] 事实不足（含部分零数量）→ 未知
         ctx["has_position"] = None
         ctx["position_fact_status"] = "unknown"
     return ctx

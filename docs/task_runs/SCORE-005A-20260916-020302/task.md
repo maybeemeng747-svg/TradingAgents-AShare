@@ -14,6 +14,82 @@
   未知或 resolver 异常 → fail-closed 明确状态与原因，不默认 HOLD。
 - 只做运行时只读 enrichment，不新增数据库列、不写回观察仓。
 
+## 修复轮 6（2026-10-16，对应 Codex 独立探针发现的 P1）
+
+### 语义变更说明
+
+`extract_report_stage_context`（api/services/stage_service_adapter.py）持仓
+推导从"任一数量字段非 None 即按 `any(q>0)` 定案"改为**三态最小事实**：
+
+1. 任一明确正数量（core/tactical）→ 证明持仓：`True / "ok"`。
+2. 证明未持仓必须满足其一：权威总仓位明确为 0 且无正数量矛盾；
+   或契约全部相关数量完整（core 与 tactical 都存在）且全为 0。
+3. 没有总仓位时，部分零数量（一个存在为 0、另一个缺失/None）→
+   `None / "unknown"`——**缺失数量绝不补成 0**（本轮 P1 修复点：
+   修复前 `pct=None, core=0, tactical=None` 产出 `False/"ok"`，在四卡
+   +合法 veto fixture 下经真实报告链输出 trial+ENTER）。
+4. 正总仓位 + 部分零数量 → 不是冲突：`True / "ok"`（pct 权威；修复前
+   误判 position_conflict）。
+5. pct=0 + 任一明确正数量 → 真实冲突：`None / "position_conflict"`
+   （保持修复轮 3/4 行为）。
+6. 全部缺失 → `None / "unknown"`（保持原 else 分支）。
+7. pct=0 + 双数量 0 → `False/"ok"`；pct>0 + 双数量 0 → `True/"ok"`
+   （保持）。
+
+实现上把原 `explicit_qtys` 三分支重组为：pct 权威分支（仅 pct=0 与
+正数量矛盾时冲突）→ 任一正数量分支 → 双数量完整分支 → unknown 兜底。
+未触碰 `build_stage_adjudication` 门控、mapper、veto/报告/候选接线。
+
+### 矩阵断言清单（tests/test_score005a_stage_service_adapter.py
+`TestPositionFactMatrixRound6` + `TestReportChainPositionFactRound6`，
+17 项，全部精确断言 has_position/position_fact_status/阶段动作）
+
+| # | pct | core | tactical | 期望（修复前实测→修复后实测） |
+|---|-----|------|----------|------------------------------|
+| 1 | None/缺失 | 0 | 缺失/None | None/unknown（False/ok → **None/unknown**，本轮修复点） |
+| 2 | None/缺失 | 缺失/None | 0 | None/unknown（False/ok → **None/unknown**，对称输入） |
+| 3 | None | 0 | 0 | False/ok（不变） |
+| 4 | None | 100 | 缺失 | True/ok（不变） |
+| 5 | None | 缺失 | 100 | True/ok（不变） |
+| 6 | None | 0 | 100 | True/ok（不变） |
+| 7 | 缺失 | 缺失 | 缺失 | None/unknown（不变） |
+| 8 | 0 | 100 | 缺失 | None/position_conflict（不变） |
+| 9 | 5 | 0 | 缺失 | True/ok（None/position_conflict → **True/ok**，pct 权威） |
+| 10 | 0 | 0 | 0 | False/ok（不变） |
+| 11 | 0 | 缺失 | 缺失 | False/ok（不变） |
+| 12 | 8 | 缺失 | 缺失 | True/ok（不变） |
+
+真实链路（`attach_report_stage_adjudication` + 满卡 + 合法 veto）实测：
+
+| 形状 | 修复前 | 修复后 |
+|---|---|---|
+| 矩阵 #1（pct=None,core=0,tac=None） | trial/ENTER/ok/position=ok | **observe/WAIT/input_degraded/position=unknown** |
+| 矩阵 #2（对称） | trial/ENTER/ok | **observe/WAIT/input_degraded/unknown** |
+| 合法未持仓对照（pct=0+0+0） | trial/ENTER/ok | trial/ENTER/ok（保持既有合法动作） |
+| 合法已持仓对照（pct=5+100+0） | observe/HOLD/frozen_unknown | observe/HOLD/frozen_unknown（保持既有动作，未机械改 WAIT） |
+| 矩阵 #9（pct=5,core=0,tac=None） | observe/WAIT/position_conflict | **observe/HOLD/frozen_unknown/position=ok** |
+
+修复轮 5 三项不回退：研究/时机 0-100 范围检查
+（`TestResearchScoreRangeValidation` 等）、非法 position_fact_status 门控
+（`TestPositionStatusTypeGate`）、生产形态 input_degraded 优先于
+veto_missing（`test_production_shape_no_veto_still_shows_degradation`），
+本轮门禁全部通过。
+
+### 测试结果
+
+| 命令 | 结果 | 退出码 |
+|---|---|---:|
+| `pytest tests/test_score005a_stage_service_adapter.py tests/test_score005_playbook_stage_mapper.py tests/test_score004_unified_veto_gate.py -q` | 284 passed（修复前基线 267 + 本轮新增 17） | 0 |
+| `pytest tests/test_score005_playbook_stage_mapper.py tests/test_playbook001_lifecycle_contract.py tests/test_score004_unified_veto_gate.py tests/test_api_smoke.py tests/test_ui001_tradeflow_api.py -q` | 449 passed（与基线一致） | 0 |
+| `pytest tests/test_data021_report_data_blockers.py tests/test_report_ux003_wait_reason_codes.py tests/test_report_recovery.py tests/test_f001_report_execution_fixes.py tests/test_perf005_tradeflow_perf_budget.py tests/test_tf_persist_001_split_score_persistence.py tests/test_ic_ta002_controller_context_tradeflow_report.py tests/test_score005a_stage_service_adapter.py -q` | 311 passed（任务卡引用的 276 为修复轮 4 基线；修复轮 5 档案实测 294，294 + 新增 17 = 311） | 0 |
+| `git diff --check` | 干净 | 0 |
+
+改动文件：`api/services/stage_service_adapter.py`（持仓推导 + docstring，
+标注 `# [SCORE-005A 修复轮 6]`）、
+`tests/test_score005a_stage_service_adapter.py`（新增矩阵与真实链测试类）。
+docs/TASKS.md 的挂起修改为主控簿记，未触碰。等待独立 review，
+不自认 PASS，不释放 SCORE-005B。
+
 ## 执行记录
 
 ### 交付物
@@ -169,3 +245,10 @@
 - 契约 `confirm_lot_status` 等三笔法状态**未**映射 `has_confirm_status`（字段的"已成交/已取消→布尔"属于重新解释，任务卡禁止）；两链 confirm/retreat 保持 None → mapper 分层未知门禁冻结升级。
 - 全量 `pytest tests/` 存在与其无关的挂起/慢测试（本档案记录在案的固定回归组合为准）；`test_decision_replay`、`test_auto007` 为预存失败（后者已在父提交 e08b746 复现验证）。
 - 工作区脏文件 `docs/tradeflow_reviews/2026-06-15.md` 经溯源为 AUTO-002 盘后 Review 回填重写（同目录 2026-05-31/2026-06-02 同日被重写、目录历史全为 auto: TF-REVIEW 提交），非 Z Code 所为，未触碰、未混入本任务提交。
+
+## 修复轮 6 独立复审与闭环（2026-10-17 主控收口）
+
+- **复审通道**：Codex exec 三次尝试（10-16 gpt-5.5/gpt-6.1-sol、10-17 gpt-5.5）均账号级 400 拒绝；xiaomi 渠道 Invalid API Key；OpenCode 免费档拒绝 CLI 调用。最终通道：**OpenCode plan agent（只读）+ zhipu/glm-5.3**，全新会话，与实现方（build/glm-5.3-flash）不同模型档位；同族局限已在 DEVLOG 如实记录。
+- **判定**：**PASS**。0×P0/P1/P2；3×P3 均为预先存在已文档化权衡（pct 无上界/字符串数量丢弃/trial 压 observe）。
+- **独立实证**（复审员亲跑）：门禁 284/449/311 passed、`-k Round6` 17 passed、33/33 对抗探针（含 mapper `has_position=None` 220 万组合穷举：ENTER 路径为 0）、`git diff --check` 干净、复审只读性经前后 git status + diff SHA-256 指纹双重确认。
+- **收口**：本轮 4 文件 + TASKS/DEVLOG 簿记一次提交；SCORE-005A → done；SCORE-005B 释放 ready。复审报告全文：`~/.openclaw/workspace/logs/auto_dev/opencode_review_SCORE005A_r6_20261017_glm53.log`

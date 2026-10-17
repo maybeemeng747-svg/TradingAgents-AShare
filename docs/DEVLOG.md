@@ -1,5 +1,24 @@
 # 修改日志
 
+## 2026-10-17 | SCORE-005A 修复轮 6 独立复审 PASS，闭环提交（auto-dev-loop 续跑）
+
+- **Task**: SCORE-005A 修复轮 6 续跑（2026-10-16 CONTINUE.md 指令）——重试独立复审，PASS 后提交
+- **通道尝试**：Codex `gpt-5.5` 重试仍报账号级 400（"not supported when using Codex with a ChatGPT account"，与 10-16 两次一致，现场 `codex_review_SCORE005A_r6_20261017.log`）；OpenCode `xiaomi/mimo-v2.6-pro` Invalid API Key、`opencode/deepseek-v4.1-flash-free` 被免费档限制（仅限 OpenCode 应用内）；最终通道 **OpenCode plan agent + `zhipu/glm-5.3`**（只读 agent、全新会话，与实现方 build/glm-5.3-flash 不同模型档位；同族局限如实记录）
+- **复审结果**：**PASS**——0 条 P0/P1/P2；3 条 P3 均为预先存在、已文档化的权衡（pct 无 0-100 上界由上游 `_clamp_position_pct` 覆盖、字符串数量丢弃属轮5已接受权衡、trial 压 observe 属预存保守语义）；4 项验收标准逐条通过
+- **独立实证**（复审员亲跑）：门禁 **284/449/311 passed**（311 含 perf 慢测试首轮 300s 超时，加大超时后完整通过）、`-k Round6` 17 passed、自建对抗探针 **33/33 PASS**（含 mapper `has_position=None` 220 万组合穷举：ENTER 路径为 0）、`git diff --check` 干净、复审前后 git status 仅 5 文件无新增未跟踪
+- **主控复核**：复审前后工作区 diff SHA-256 指纹一致（`89bce97c…`），复审只读性确认
+- **收口**：SCORE-005A → done；SCORE-005B 按串行依赖释放 ready（179a/179b 同步）；工作区 5 文件（adapter+17 测试+任务档案+TASKS+DEVLOG）一次提交；未 push（53+ 提交待孟决策）
+- **现场**：`logs/auto_dev/opencode_review_SCORE005A_r6_20261017_glm53.log`（完整复审报告）
+
+## 2026-10-16 | SCORE-005A 修复轮 6 实现完成，独立复审受阻（Codex 账号不支持 exec 模型）
+
+- **Task**: SCORE-005A 修复轮 6 — 部分零仓位（pct=None, core=0, tactical=None）误判完全未持仓→可产出 trial+ENTER（P1，2026-10-08 用户授权；范围：持仓三态推导+回归矩阵；不 commit/push）
+- **实现**（OpenCode，未提交）：`extract_report_stage_context` 持仓三态最小事实——任一明确正数量→True/ok；权威 pct 明确 0 且无正数量矛盾→False/ok；core+tactical 完整且全 0→False/ok；无 pct 部分零→None/unknown（缺失数量绝不补 0）；pct>0+部分零不是冲突；pct=0+任一正数量仍 position_conflict（轮 3/4 语义保留）
+- **测试**：新增 17 项（含真实 `attach_report_stage_adjudication` 链两层矩阵）；门禁 284/449/311 passed、`git diff --check` 干净；主控独立 7 项语义探针全 PASS
+- **独立复审**：任务书固化 `logs/auto_dev/score005a_r6_review_prompt.md`；`codex exec --sandbox read-only` 两次尝试（`--model gpt-5.5` 及默认 `gpt-6.1-sol`）均被账号级 400 拒绝（"not supported when using Codex with a ChatGPT account"），未产出判定；按「review is mandatory、UNKNOWN 即停」不硬凑结论、不自认 PASS
+- **收口**：SCORE-005A 置 blocked-review；续跑指令 `logs/auto_dev/CONTINUE.md` 交下次 cron；现场 `logs/auto_dev/codex_review_SCORE005A_r6_20261016{,_default}.log`
+- **工作区**：SCORE-005A 范围内 4 文件未提交（adapter/adapter 测试/任务卡轮 6 档案/TASKS.md 簿记）
+
 ## 2026-10-09 | AUTO-009 设计决策 B+C，暂停执行并明确下一轮契约
 
 - 现场核对：HEAD ab883f4，工作区干净、ahead 52；三轮 FAIL 未改成 PASS，未启动执行器。

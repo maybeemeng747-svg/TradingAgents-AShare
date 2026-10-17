@@ -1108,3 +1108,200 @@ class TestCandidateDetailRealPath:
         assert isinstance(out.get("playbook_stage_adjudication"), dict)
         assert out["playbook_stage_adjudication"]["playbook_stage"] == (
             "observe")
+
+
+# ── [SCORE-005A 修复轮 6] 持仓三态最小事实回归矩阵（P1）──────────────────
+# 核心不变量：一个仓位为零 ≠ 完全未持仓。缺失数量绝不能补成 0；
+# 证明未持仓需要权威 pct=0（且无正数量矛盾）或 core+tactical 完整且全 0。
+
+
+class TestPositionFactMatrixRound6:
+    """任务卡 12 行精确回归矩阵：逐条断言 has_position +
+    position_fact_status（禁止宽断言）。"""
+
+    _ABSENT = object()
+
+    @classmethod
+    def _ctx(cls, pct=_ABSENT, core=_ABSENT, tactical=_ABSENT):
+        from api.services.stage_service_adapter import (
+            extract_report_stage_context,
+        )
+        contract = {}
+        if pct is not cls._ABSENT:
+            contract["current_position_pct"] = pct
+        if core is not cls._ABSENT:
+            contract["core_position_qty"] = core
+        if tactical is not cls._ABSENT:
+            contract["tactical_position_qty"] = tactical
+        return extract_report_stage_context(
+            {"playbook_contract": contract}
+        )
+
+    def test_row1_partial_zero_core_is_unknown(self):
+        """修复点：无 pct + core=0 + tactical 缺失/None → 持仓未知。"""
+        for tac in (self._ABSENT, None):
+            ctx = self._ctx(core=0, tactical=tac)
+            assert ctx["has_position"] is None, tac
+            assert ctx["position_fact_status"] == "unknown", tac
+
+    def test_row2_partial_zero_tactical_is_unknown(self):
+        """对称输入：无 pct + core 缺失/None + tactical=0 → 持仓未知。"""
+        for core in (self._ABSENT, None):
+            ctx = self._ctx(core=core, tactical=0)
+            assert ctx["has_position"] is None, core
+            assert ctx["position_fact_status"] == "unknown", core
+
+    def test_row3_both_zero_without_pct_proves_no_position(self):
+        ctx = self._ctx(core=0, tactical=0)
+        assert ctx["has_position"] is False
+        assert ctx["position_fact_status"] == "ok"
+
+    def test_row4_positive_core_proves_position(self):
+        for tac in (self._ABSENT, None):
+            ctx = self._ctx(core=100, tactical=tac)
+            assert ctx["has_position"] is True, tac
+            assert ctx["position_fact_status"] == "ok", tac
+
+    def test_row5_positive_tactical_proves_position(self):
+        for core in (self._ABSENT, None):
+            ctx = self._ctx(core=core, tactical=100)
+            assert ctx["has_position"] is True, core
+            assert ctx["position_fact_status"] == "ok", core
+
+    def test_row6_zero_core_positive_tactical_proves_position(self):
+        ctx = self._ctx(core=0, tactical=100)
+        assert ctx["has_position"] is True
+        assert ctx["position_fact_status"] == "ok"
+
+    def test_row7_all_missing_is_unknown(self):
+        for pct in (self._ABSENT, None):
+            for core in (self._ABSENT, None):
+                for tac in (self._ABSENT, None):
+                    ctx = self._ctx(pct=pct, core=core, tactical=tac)
+                    assert ctx["has_position"] is None, (pct, core, tac)
+                    assert ctx["position_fact_status"] == "unknown", (
+                        pct, core, tac)
+
+    def test_row8_zero_pct_with_positive_qty_conflicts(self):
+        for tac in (self._ABSENT, None, 0):
+            ctx = self._ctx(pct=0, core=100, tactical=tac)
+            assert ctx["has_position"] is None, tac
+            assert ctx["position_fact_status"] == "position_conflict", tac
+        for core in (self._ABSENT, None, 0):
+            ctx = self._ctx(pct=0, core=core, tactical=100)
+            assert ctx["has_position"] is None, core
+            assert ctx["position_fact_status"] == "position_conflict", core
+
+    def test_row9_positive_pct_partial_zero_is_not_conflict(self):
+        """pct 权威：pct>0 + 部分零数量 → 已持仓 ok（不得误判冲突）。"""
+        for tac in (self._ABSENT, None):
+            ctx = self._ctx(pct=5, core=0, tactical=tac)
+            assert ctx["has_position"] is True, tac
+            assert ctx["position_fact_status"] == "ok", tac
+        for core in (self._ABSENT, None):
+            ctx = self._ctx(pct=5, core=core, tactical=0)
+            assert ctx["has_position"] is True, core
+            assert ctx["position_fact_status"] == "ok", core
+
+    def test_row10_zero_pct_both_zero_is_no_position(self):
+        ctx = self._ctx(pct=0, core=0, tactical=0)
+        assert ctx["has_position"] is False
+        assert ctx["position_fact_status"] == "ok"
+
+    def test_row11_zero_pct_alone_is_no_position(self):
+        for core in (self._ABSENT, None):
+            for tac in (self._ABSENT, None):
+                ctx = self._ctx(pct=0, core=core, tactical=tac)
+                assert ctx["has_position"] is False, (core, tac)
+                assert ctx["position_fact_status"] == "ok", (core, tac)
+
+    def test_row12_positive_pct_alone_is_position(self):
+        ctx = self._ctx(pct=8)
+        assert ctx["has_position"] is True
+        assert ctx["position_fact_status"] == "ok"
+
+    def test_round6_probe_exact_shape_is_unknown(self):
+        """任务卡探针原形：部分零数量曾产出 False/ok（trial+ENTER）。"""
+        from api.services.stage_service_adapter import (
+            extract_report_stage_context,
+        )
+        rd = {"playbook_contract": {
+            "current_position_pct": None, "core_position_qty": 0,
+            "tactical_position_qty": None}}
+        ctx = extract_report_stage_context(rd)
+        assert ctx["has_position"] is None
+        assert ctx["position_fact_status"] == "unknown"
+
+
+class TestReportChainPositionFactRound6:
+    """真实报告 helper attach_report_stage_adjudication 验证。"""
+
+    def _report(self, contract):
+        return {
+            "symbol": "002353.SZ",
+            "research_score_snapshot": dict(FULL_SNAP),
+            "veto_result": {"blocked": False, "vetoes": []},
+            "entry_timing_card": {"entry_timing": 80, "data_status": "ok"},
+            "portfolio_fit_card": {
+                "tradable_by_user": True,
+                "position_overweight": False,
+                "insufficient_cash": False,
+                "data_status": "ok",
+            },
+            "playbook_stage": "observe",
+            "playbook_contract": contract,
+        }
+
+    def _adj(self, contract):
+        from api.services.report_service import (
+            attach_report_stage_adjudication,
+        )
+        enriched = attach_report_stage_adjudication(self._report(contract))
+        return enriched["playbook_stage_adjudication"]
+
+    def test_partial_zero_qty_waits_never_enters(self):
+        """矩阵 #1/#2 形状经真实报告 helper → 持仓未知必 observe+WAIT。"""
+        for contract in (
+            {"current_position_pct": None, "core_position_qty": 0,
+             "tactical_position_qty": None},
+            {"current_position_pct": None, "core_position_qty": None,
+             "tactical_position_qty": 0},
+        ):
+            adj = self._adj(contract)
+            assert adj["playbook_stage"] == "observe", contract
+            assert adj["execution_action"] == "WAIT", contract
+            assert adj["input_status"]["position"] == "unknown", contract
+            assert adj["stage_data_status"] == "input_degraded", contract
+
+    def test_legal_no_position_complete_contract_still_enters_trial(self):
+        """合法完整未持仓对照：pct=0 双数量 0 + 满卡 + 合法 veto
+        保持既有合法动作 trial+ENTER（不得机械改 WAIT）。"""
+        adj = self._adj({"current_position_pct": 0,
+                         "core_position_qty": 0,
+                         "tactical_position_qty": 0})
+        assert adj["playbook_stage"] == "trial"
+        assert adj["execution_action"] == "ENTER"
+        assert adj["input_status"]["position"] == "ok"
+        assert adj["stage_data_status"] == "ok"
+
+    def test_legal_held_position_keeps_hold_action(self):
+        """合法已持仓对照保持既有动作：current_stage 保留 + HOLD
+        （修复轮 5 既有链路行为：证据未知冻结），不得 ENTER。"""
+        adj = self._adj({"current_position_pct": 5,
+                         "core_position_qty": 100,
+                         "tactical_position_qty": 0})
+        assert adj["playbook_stage"] == "observe"
+        assert adj["execution_action"] == "HOLD"
+        assert adj["input_status"]["position"] == "ok"
+        assert adj["stage_data_status"] == "frozen_unknown"
+
+    def test_positive_pct_partial_zero_not_conflict(self):
+        """矩阵 #9 经真实链：pct 权威 → 已持仓 HOLD，非冲突。"""
+        adj = self._adj({"current_position_pct": 5,
+                         "core_position_qty": 0,
+                         "tactical_position_qty": None})
+        assert adj["input_status"]["position"] == "ok"
+        assert adj["playbook_stage"] == "observe"
+        assert adj["execution_action"] == "HOLD"
+        assert "POSITION_UNKNOWN_NO_POSITION_ACTION" not in (
+            adj["stage_reason_codes"])

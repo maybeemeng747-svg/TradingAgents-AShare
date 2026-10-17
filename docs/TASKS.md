@@ -29,7 +29,7 @@
 | 顺序 | 任务 | 优先级 | 状态 | 预计分钟 |
 |---|---|---|---|---:|
 | 1 | `AUTO-009` 人工阻塞状态解析 fail-closed 补修 | P1 | blocked-human（B+C 设计已定，待新预算授权） | 45-75（重估） |
-| 2 | `SCORE-005A` 修复轮 6：部分零仓位不得证明完全未持仓 | P1 | ready（仅重新领取补修，未通过验收） | 25-35 |
+| 2 | `SCORE-005A` 修复轮 6：部分零仓位不得证明完全未持仓 | P1 | **done（2026-10-17 独立复审 PASS，修复轮 6 闭环）** | 25-35 |
 
 本包预计 45-65 分钟，为实现、定向测试与独立复审的估计，不保证模型审查耗时。只授权以上两项，单执行器串行；先处理解析器门禁，再重新领取 SCORE-005A。可在项目根目录运行 `/tasks AUTO-009`，完整闭环后运行 `/tasks SCORE-005A`。用户的一小时预算到界时不再领取下一项，保留真实现场与状态；禁止为了赶时间跳过测试、复审或强标 done。不要用无范围的 `/tasks run` 顺带进入其它依赖链。
 
@@ -72,8 +72,8 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 |---|---|---|---|---:|
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
-| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **ready（2026-10-08 用户授权重新领取修复轮 6；部分零仓位 P1 未修，不是验收通过）** | 25-35 |
-| 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **blocked-auto（等待 SCORE-005A review PASS）** | 35-50 |
+| 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **done（2026-10-17 独立复审 PASS：门禁 284/449/311 + 33 对抗探针全过；复审通道 OpenCode plan/zhipu-glm-5.3，与实现方 glm-5.3-flash 分离）** | 25-35 |
+| 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **ready（SCORE-005A review PASS 2026-10-17，按 A→B→C→D 串行依赖释放）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
 | 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **done（Codex 独立 review PASS，commit 4df042f，215 passed）** | 20-40 |
@@ -901,8 +901,8 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 177. `SCORE-003`：账户上下文 `portfolio_fit` 评分卡（P1，blocked-auto，依赖 SCORE-001）。
 178. `SCORE-004`：八类硬性否决统一门禁（P0，done — Codex review PASS 2026-09-13 三轮复审收口；实现与档案见 `docs/task_runs/SCORE-004-20260913-025704/`，旧 NEEDS_HUMAN 空运行档案保留）。
 179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，done — 第十五轮 Codex 独立 review PASS，最终修复 commit `7821393`，专项 148 passed、交叉回归 309 passed）。
-179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，in_progress，SCORE-005 review PASS 后释放）。
-179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，blocked-auto，依赖 SCORE-005A）。
+179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，done — 修复轮 6 于 2026-10-17 独立复审 PASS，档案见 `docs/task_runs/SCORE-005A-20260916-020302/`）。
+179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，ready — 依赖 SCORE-005A 已 2026-10-17 review PASS，按串行依赖释放）。
 179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，blocked-auto，依赖 SCORE-005B）。
 179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，blocked-auto，依赖 SCORE-005C；fixture-only）。
 180. `SCORE-006`：研究评分接入端到端对抗回放（P1，blocked-human，依赖 SCORE-005 与 ZCode 正式发布的真实快照）。
@@ -6645,7 +6645,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：ready — 2026-10-08 用户授权重新领取修复轮 6；修复轮 5 已提交但部分零仓位 P1 仍可复现，未通过独立验收
+- **状态**：blocked-review — 2026-10-16 修复轮 6 实现完成（未提交）：三态门禁 284/449/311 passed、主控 7 项独立探针全过、diff-check 干净；Codex 复审通道不可用（账号 400），待独立复审 PASS 后按 2026-10-08 授权提交
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
