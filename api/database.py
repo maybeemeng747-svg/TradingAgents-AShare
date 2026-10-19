@@ -154,6 +154,12 @@ def _ensure_report_schema() -> None:
                 conn.execute(text("ALTER TABLE reports ADD COLUMN execution_action VARCHAR(20)"))
             if "action_label" not in columns:
                 conn.execute(text("ALTER TABLE reports ADD COLUMN action_label VARCHAR(50)"))
+            # [SCORE-005B] stage_api_persistence_contract — JSON projection of
+            # the SCORE-005A adjudication payload so summary/list queries
+            # (which defer result_data) still carry the persisted fields.
+            # Additive migration only; existing rows keep NULL (old records
+            # must never be backfilled).
+            _add_col_if_missing(conn, columns, "reports", "playbook_stage_adjudication", "JSON")
     except Exception as e:
         logger.error("Failed to ensure report schema: %s", e)
 
@@ -388,6 +394,12 @@ class ReportDB(Base):
     # Full analysis results stored as JSON
     result_data = Column(JSON, nullable=True)
 
+    # [SCORE-005B] stage_api_persistence_contract — projection of
+    # result_data["playbook_stage_adjudication"] written by create_report so
+    # list/summary queries (which defer result_data) still return the
+    # persisted seven-stage adjudication verbatim. Never recomputed on read.
+    playbook_stage_adjudication = Column(JSON, nullable=True)
+
     # LLM-extracted structured data
     risk_items = Column(JSON, nullable=True)   # [{"name": "...", "level": "high|medium|low", "description": "..."}]
     key_metrics = Column(JSON, nullable=True)  # [{"name": "...", "value": "...", "status": "good|neutral|bad"}]
@@ -426,6 +438,8 @@ class ReportDB(Base):
             "target_price": self.target_price,
             "stop_loss_price": self.stop_loss_price,
             "result_data": self.result_data,
+            # [SCORE-005B] stage_api_persistence_contract
+            "playbook_stage_adjudication": self.playbook_stage_adjudication,
             "risk_items": self.risk_items,
             "key_metrics": self.key_metrics,
             "analyst_traces": self.analyst_traces,

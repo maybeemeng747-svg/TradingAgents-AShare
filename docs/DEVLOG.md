@@ -17351,3 +17351,12 @@ tests/test_v007_tradeflow_trial_e2e.py:   50 passed
 - `SCORE-005` 更新为 done；直接下游 `SCORE-005A` 释放为 ready。
 - `SCORE-005B~005D` 保持串行依赖门禁，分别等待 A/B/C 的独立 review PASS 后自动释放；整链含 review 与修复缓冲约 245-360 分钟。
 - 本批只使用 fixture/mock，不调用 live LLM、不写生产数据库、不发送真实飞书、不修改 prompts、知识库或海瑞仓库。
+
+## 2026-10-19 | SCORE-005B 七阶段字段 API 与持久化往返契约 — done（round1 review PASS）
+
+- **实现**：reports 新增 `playbook_stage_adjudication` JSON 投影列（增量迁移，旧行 NULL 不回填）；`create_report` 保存时对 SCORE-005A 已算裁决加 version 戳（STAGE_ADJUDICATION_VERSION=1，已存在 version 原样保留）并投影到列；读取/列表/详情从投影列或 result_data 原样恢复，读路径零重算（复审 grep 核实 attach 唯一调用点在 create_report）；未知枚举 `unsupported_enums` 标记不纠正；IntegrityError 单次重试收敛更新路径。
+- **测试**：新增 tests/test_score005b_stage_persistence.py 22 用例（create/read/list/restart 往返、旧 schema 迁移、旧记录、空数组、未知枚举、双线程并发重复保存、commit 失败无半行），全走 tmp_path 隔离库并断言不碰生产 DB。
+- **门禁**：主控独立复跑 22/284/449/311 passed + git diff --check 干净；复审员另跑 371+90 回归全绿。
+- **复审**：round1 只读对抗复审（opencode zhipu/glm-5.3）VERDICT: PASS，无 P0/P1/P2；4 条 P3 建议记入任务档案（读取适配器 setattr 置脏防线、mark_unsupported_stage_enums 非字符串守卫、重试冗余 enrichment、列表端点标记不一致）——后续改进项，不阻塞。
+- **流程备注**：实现由 OpenCode 执行、进程在门禁 2 后被意外终止（运行事故），代码完整留在工作区，主控复跑全部验收后派独立复审；任务档案本轮补建（docs/task_runs/SCORE-005B-20261019-190000/）。
+- **状态**：SCORE-005B done；SCORE-005C 按串行依赖释放为 ready。本轮收口提交仅本地，不 push。

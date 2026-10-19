@@ -73,8 +73,8 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 | 1 | `SCORE-004` 八类硬性否决统一门禁 | P0 | **done（Codex review PASS，3 轮复审收口，c555056/6c11975/215f77f）** | 45-75 |
 | 2 | `SCORE-005` 四卡结果到七阶段与动作语义映射 | P1 | **done（第十五轮 Codex review PASS，commit 7821393）** | 40-60 |
 | 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **done（2026-10-17 独立复审 PASS：门禁 284/449/311 + 33 对抗探针全过；复审通道 OpenCode plan/zhipu-glm-5.3，与实现方 glm-5.3-flash 分离）** | 25-35 |
-| 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **ready（SCORE-005A review PASS 2026-10-17，按 A→B→C→D 串行依赖释放）** | 35-50 |
-| 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **blocked-auto（等待 SCORE-005B review PASS）** | 35-50 |
+| 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **done — 2026-10-19 round1 独立复审 PASS（无 P0/P1/P2，4 条 P3 建议，见 docs/reviews/SCORE-005B-20261019-round1-PASS.txt）** | 35-50 |
+| 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **ready（SCORE-005B review PASS 2026-10-19，按 A→B→C→D 串行依赖释放）** | 35-50 |
 | 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **blocked-auto（等待 SCORE-005C review PASS）** | 35-50 |
 | 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **done（Codex 独立 review PASS，commit 4df042f，215 passed）** | 20-40 |
 
@@ -902,8 +902,8 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 178. `SCORE-004`：八类硬性否决统一门禁（P0，done — Codex review PASS 2026-09-13 三轮复审收口；实现与档案见 `docs/task_runs/SCORE-004-20260913-025704/`，旧 NEEDS_HUMAN 空运行档案保留）。
 179. `SCORE-005`：四卡结果到七阶段与动作语义的确定性映射（P1，done — 第十五轮 Codex 独立 review PASS，最终修复 commit `7821393`，专项 148 passed、交叉回归 309 passed）。
 179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，done — 修复轮 6 于 2026-10-17 独立复审 PASS，档案见 `docs/task_runs/SCORE-005A-20260916-020302/`）。
-179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，ready — 依赖 SCORE-005A 已 2026-10-17 review PASS，按串行依赖释放）。
-179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，blocked-auto，依赖 SCORE-005B）。
+179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，done — 2026-10-19 round1 独立复审 PASS）。
+179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，ready — SCORE-005B 已 2026-10-19 review PASS，按串行依赖释放）。
 179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，blocked-auto，依赖 SCORE-005C；fixture-only）。
 180. `SCORE-006`：研究评分接入端到端对抗回放（P1，blocked-human，依赖 SCORE-005 与 ZCode 正式发布的真实快照）。
 181. `FUND-001`：标的身份与公司画像硬门禁（P0，blocked-review，第一版待 FUND-001A 补修）。
@@ -6690,7 +6690,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### SCORE-005B: 七阶段字段 API 与持久化往返契约（P1）
 - **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。
 - **优先级**：P1
-- **状态**：blocked-auto — 等待 SCORE-005A 独立 Codex review PASS
+- **状态**：done — 2026-10-19 round1 独立复审 PASS（zhipu/glm-5.3 只读对抗复审，无 P0/P1/P2，4 条 P3 建议记入任务档案）
 - **前置条件**：SCORE-005A、DECISION-004 完成。
 - **depends_on**：SCORE-005A, DECISION-004
 - **auto_release**：true
@@ -6710,7 +6710,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### SCORE-005C: 报告与候选详情七阶段前端展示（P1）
 - **描述**：在现有报告详情与 TradeFlow 候选详情中展示七阶段、动作语义、否决原因和升级/降级/证伪条件，让用户能看懂“为什么现在观察、何时升级、什么情况退出”。
 - **优先级**：P1
-- **状态**：blocked-auto — 等待 SCORE-005B 独立 Codex review PASS
+- **状态**：ready — SCORE-005B 已 2026-10-19 round1 review PASS，按 A→B→C→D 串行依赖释放
 - **前置条件**：SCORE-005B、UI-014-R1 完成。
 - **depends_on**：SCORE-005B, UI-014-R1
 - **auto_release**：true

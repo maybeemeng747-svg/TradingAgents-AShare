@@ -1617,6 +1617,11 @@ class ReportResponse(BaseModel):
     # Unknown stages are never coerced to "hold".
     playbook_stage: Optional[str] = None
     playbook_summary: Optional[Dict[str, Any]] = None
+    # [SCORE-005B] stage_api_persistence_contract — persisted seven-stage
+    # adjudication payload (SCORE-005A computed; projected onto the
+    # reports.playbook_stage_adjudication column). Optional: old records
+    # without the payload stay None and are never backfilled or recomputed.
+    playbook_stage_adjudication: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
 
@@ -1685,6 +1690,10 @@ class ReportSummaryResponse(BaseModel):
     half_year_facts_block: Optional[str] = None
     half_year_facts_summary: Optional[Dict[str, Any]] = None
     half_year_facts_status: Optional[str] = None
+    # [SCORE-005B] stage_api_persistence_contract — summary rows carry the
+    # adjudication straight from the dedicated column (result_data is
+    # deferred in summary queries). Optional; legacy rows stay None.
+    playbook_stage_adjudication: Optional[Dict[str, Any]] = None
 
     model_config = {"from_attributes": True}
 
@@ -6129,6 +6138,25 @@ def _attach_report_data_blockers_for_response(report: Any) -> Any:
             normalized_contract.playbook_stage = top_level_stage
         setattr(report, "playbook_stage", normalized_contract.playbook_stage)
         setattr(report, "playbook_summary", playbook_contract_summary(normalized_contract))
+        # [SCORE-005B] stage_api_persistence_contract — mirror the persisted
+        # seven-stage adjudication onto the response. The dedicated column
+        # value wins; the result_data copy is the fallback for rows saved
+        # before the column existed. Strictly read-only: no recomputation,
+        # no backfill into storage, no fabrication for missing payloads.
+        persisted_adjudication = getattr(
+            report, "playbook_stage_adjudication", None
+        )
+        response_adjudication = (
+            persisted_adjudication
+            if isinstance(persisted_adjudication, dict)
+            else result_data.get("playbook_stage_adjudication")
+        )
+        if isinstance(response_adjudication, dict):
+            setattr(
+                report,
+                "playbook_stage_adjudication",
+                report_service.mark_unsupported_stage_enums(response_adjudication),
+            )
         setattr(report, "data_blockers", result_data.get("data_blockers"))
         setattr(report, "data_blocker_summary", result_data.get("data_blocker_summary"))
         setattr(

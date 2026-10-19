@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 from sqlalchemy import func, inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm import Session, load_only
 
@@ -33,6 +34,10 @@ REPORT_SUMMARY_COLUMNS = (
     ReportDB.confidence,
     ReportDB.target_price,
     ReportDB.stop_loss_price,
+    # [SCORE-005B] stage_api_persistence_contract — summary queries defer
+    # result_data; the projection column keeps the persisted adjudication
+    # on list rows without any read-time recomputation.
+    ReportDB.playbook_stage_adjudication,
     ReportDB.risk_items,
     ReportDB.key_metrics,
     ReportDB.analyst_traces,
@@ -1002,6 +1007,84 @@ def attach_report_stage_adjudication(
         return result_data
 
 
+# [SCORE-005B] stage_api_persistence_contract — persisted payload schema
+# version. Bump only when the adjudication payload key-set changes shape.
+STAGE_ADJUDICATION_VERSION = 1
+
+# [SCORE-005B] stage_api_persistence_contract — known stage_data_status
+# vocabulary (must mirror build_stage_adjudication's status汇总). Values
+# outside this set are legacy/foreign enums: they are passed through
+# verbatim and additionally flagged ``unsupported_enums`` on the response
+# — never coerced into a valid-looking value, never a crash.
+STAGE_DATA_STATUS_VALUES = frozenset(
+    {
+        "fail_closed_resolver",
+        "failed",
+        "stale",
+        "input_degraded",
+        "veto_missing",
+        "frozen_unknown",
+        "downgraded",
+        "ok",
+    }
+)
+
+
+# [SCORE-005B] stage_api_persistence_contract
+def stamp_stage_adjudication_version(
+    result_data: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Stamp the payload schema ``version`` onto the SCORE-005A adjudication
+    at save time.
+
+    Additive only: an existing ``version`` (including 0 from a legacy
+    writer) is preserved verbatim; a missing payload or non-dict
+    ``result_data`` is returned untouched. Never mutates the input.
+    """
+    if not isinstance(result_data, dict):
+        return result_data
+    adjudication = result_data.get("playbook_stage_adjudication")
+    if not isinstance(adjudication, dict):
+        return result_data
+    if adjudication.get("version") is not None:
+        return result_data
+    stamped = dict(adjudication)
+    stamped["version"] = STAGE_ADJUDICATION_VERSION
+    enriched = dict(result_data)
+    enriched["playbook_stage_adjudication"] = stamped
+    return enriched
+
+
+# [SCORE-005B] stage_api_persistence_contract
+def mark_unsupported_stage_enums(adjudication: Any) -> Any:
+    """Mark unknown legacy enums on a persisted adjudication for the response.
+
+    Read-only presentation helper: adjudicated values are preserved
+    verbatim (same object returned when everything is known); unknown
+    ``playbook_stage`` / ``stage_data_status`` values get an additive
+    ``unsupported_enums`` marker instead of being coerced or dropped.
+    """
+    if not isinstance(adjudication, dict):
+        return adjudication
+    unsupported: List[str] = []
+    stage = adjudication.get("playbook_stage")
+    if stage not in (None, ""):
+        from tradingagents.tradeflow.playbook_contract import (
+            is_valid_playbook_stage,
+        )
+
+        if not is_valid_playbook_stage(stage):
+            unsupported.append("playbook_stage")
+    status = adjudication.get("stage_data_status")
+    if status not in (None, "") and status not in STAGE_DATA_STATUS_VALUES:
+        unsupported.append("stage_data_status")
+    if not unsupported:
+        return adjudication
+    marked = dict(adjudication)
+    marked["unsupported_enums"] = unsupported
+    return marked
+
+
 def _resolve_report_analysis_time(trade_date: Optional[str]) -> datetime:
     """[SCORE-001B-R1] 从 trade_date 解析 analysis_time。
 
@@ -1552,6 +1635,7 @@ def create_report(
     report_id: Optional[str] = None,  # If provided, update existing
     playbook_stage: Optional[str] = None,  # [PLAYBOOK-001]
     playbook_contract: Optional[Dict[str, Any]] = None,  # [PLAYBOOK-001]
+    _retry_on_duplicate: bool = False,  # [SCORE-005B] internal concurrency guard
 ) -> ReportDB:
     """Create or finalize a report."""
     result_data = attach_report_playbook_contract(
@@ -1599,6 +1683,20 @@ def create_report(
         result_data, symbol=symbol,
     )
 
+    # [SCORE-005B] stage_api_persistence_contract — stamp the payload schema
+    # version onto the SCORE-005A adjudication (additive; existing version
+    # preserved) and project the payload onto the dedicated column so
+    # summary/list queries carry it verbatim. The adjudicated values are
+    # the ones SCORE-005A just computed — no further recomputation.
+    result_data = stamp_stage_adjudication_version(result_data)
+    stage_adjudication_payload = (
+        result_data.get("playbook_stage_adjudication")
+        if isinstance(result_data, dict)
+        else None
+    )
+    if not isinstance(stage_adjudication_payload, dict):
+        stage_adjudication_payload = None
+
     now = datetime.now(timezone.utc)
     
     # Check if we should update an existing record (initialized via init_report)
@@ -1624,6 +1722,8 @@ def create_report(
         db_report.target_price = resolved["target_price"]
         db_report.stop_loss_price = resolved["stop_loss_price"]
         db_report.result_data = result_data
+        # [SCORE-005B] stage_api_persistence_contract — projection column
+        db_report.playbook_stage_adjudication = stage_adjudication_payload
         db_report.risk_items = risk_items
         db_report.key_metrics = key_metrics
         db_report.analyst_traces = analyst_traces
@@ -1656,6 +1756,8 @@ def create_report(
             target_price=resolved["target_price"],
             stop_loss_price=resolved["stop_loss_price"],
             result_data=result_data,
+            # [SCORE-005B] stage_api_persistence_contract — projection column
+            playbook_stage_adjudication=stage_adjudication_payload,
             risk_items=risk_items,
             key_metrics=key_metrics,
             analyst_traces=analyst_traces,
@@ -1675,7 +1777,34 @@ def create_report(
         )
         db.add(db_report)
 
-    db.commit()
+    # [SCORE-005B] stage_api_persistence_contract — concurrent duplicate
+    # save: two workers may pass the query-first race and both try INSERT
+    # with the same report id. The loser converges onto the update path
+    # (retry once) instead of leaking IntegrityError / leaving a half row.
+    try:
+        db.commit()
+    except IntegrityError:
+        if not report_id or _retry_on_duplicate:
+            raise
+        db.rollback()
+        return create_report(
+            db=db,
+            symbol=symbol,
+            trade_date=trade_date,
+            decision=decision,
+            result_data=result_data,
+            user_id=user_id,
+            risk_items=risk_items,
+            key_metrics=key_metrics,
+            analyst_traces=analyst_traces,
+            confidence_override=confidence_override,
+            target_price_override=target_price_override,
+            stop_loss_override=stop_loss_override,
+            report_id=report_id,
+            playbook_stage=playbook_stage,
+            playbook_contract=playbook_contract,
+            _retry_on_duplicate=True,
+        )
     db.refresh(db_report)
     return db_report
 

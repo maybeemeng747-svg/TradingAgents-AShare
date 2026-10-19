@@ -1,0 +1,599 @@
+[0m
+> build · glm-5.3
+[0m
+[0m$ [0mgit status --short && git diff --stat
+M api/database.py
+ M api/main.py
+ M api/services/report_service.py
+ M docs/TASKS.md
+?? tests/test_score005b_stage_persistence.py
+ api/database.py                |  14 +++++
+ api/main.py                    |  28 +++++++++
+ api/services/report_service.py | 131 ++++++++++++++++++++++++++++++++++++++++-
+ docs/TASKS.md                  |   2 +-
+ 4 files changed, 173 insertions(+), 2 deletions(-)
+[0m
+[0m→ [0mRead docs/TASKS.md[90m [offset=6680, limit=40][0m
+[0m
+[0m$ [0mgit diff api/database.py api/main.py
+diff --git a/api/database.py b/api/database.py
+index dde5aa5..755e73f 100644
+--- a/api/database.py
++++ b/api/database.py
+@@ -154,6 +154,12 @@ def _ensure_report_schema() -> None:
+                 conn.execute(text("ALTER TABLE reports ADD COLUMN execution_action VARCHAR(20)"))
+             if "action_label" not in columns:
+                 conn.execute(text("ALTER TABLE reports ADD COLUMN action_label VARCHAR(50)"))
++            # [SCORE-005B] stage_api_persistence_contract — JSON projection of
++            # the SCORE-005A adjudication payload so summary/list queries
++            # (which defer result_data) still carry the persisted fields.
++            # Additive migration only; existing rows keep NULL (old records
++            # must never be backfilled).
++            _add_col_if_missing(conn, columns, "reports", "playbook_stage_adjudication", "JSON")
+     except Exception as e:
+         logger.error("Failed to ensure report schema: %s", e)
+ 
+@@ -388,6 +394,12 @@ class ReportDB(Base):
+     # Full analysis results stored as JSON
+     result_data = Column(JSON, nullable=True)
+ 
++    # [SCORE-005B] stage_api_persistence_contract — projection of
++    # result_data["playbook_stage_adjudication"] written by create_report so
++    # list/summary queries (which defer result_data) still return the
++    # persisted seven-stage adjudication verbatim. Never recomputed on read.
++    playbook_stage_adjudication = Column(JSON, nullable=True)
++
+     # LLM-extracted structured data
+     risk_items = Column(JSON, nullable=True)   # [{"name": "...", "level": "high|medium|low", "description": "..."}]
+     key_metrics = Column(JSON, nullable=True)  # [{"name": "...", "value": "...", "status": "good|neutral|bad"}]
+@@ -426,6 +438,8 @@ class ReportDB(Base):
+             "target_price": self.target_price,
+             "stop_loss_price": self.stop_loss_price,
+             "result_data": self.result_data,
++            # [SCORE-005B] stage_api_persistence_contract
++            "playbook_stage_adjudication": self.playbook_stage_adjudication,
+             "risk_items": self.risk_items,
+             "key_metrics": self.key_metrics,
+             "analyst_traces": self.analyst_traces,
+diff --git a/api/main.py b/api/main.py
+index 63bfcfc..07ed645 100644
+--- a/api/main.py
++++ b/api/main.py
+@@ -1617,6 +1617,11 @@ class ReportResponse(BaseModel):
+     # Unknown stages are never coerced to "hold".
+     playbook_stage: Optional[str] = None
+     playbook_summary: Optional[Dict[str, Any]] = None
++    # [SCORE-005B] stage_api_persistence_contract — persisted seven-stage
++    # adjudication payload (SCORE-005A computed; projected onto the
++    # reports.playbook_stage_adjudication column). Optional: old records
++    # without the payload stay None and are never backfilled or recomputed.
++    playbook_stage_adjudication: Optional[Dict[str, Any]] = None
+ 
+     model_config = {"from_attributes": True}
+ 
+@@ -1685,6 +1690,10 @@ class ReportSummaryResponse(BaseModel):
+     half_year_facts_block: Optional[str] = None
+     half_year_facts_summary: Optional[Dict[str, Any]] = None
+     half_year_facts_status: Optional[str] = None
++    # [SCORE-005B] stage_api_persistence_contract — summary rows carry the
++    # adjudication straight from the dedicated column (result_data is
++    # deferred in summary queries). Optional; legacy rows stay None.
++    playbook_stage_adjudication: Optional[Dict[str, Any]] = None
+ 
+     model_config = {"from_attributes": True}
+ 
+@@ -6129,6 +6138,25 @@ def _attach_report_data_blockers_for_response(report: Any) -> Any:
+             normalized_contract.playbook_stage = top_level_stage
+         setattr(report, "playbook_stage", normalized_contract.playbook_stage)
+         setattr(report, "playbook_summary", playbook_contract_summary(normalized_contract))
++        # [SCORE-005B] stage_api_persistence_contract — mirror the persisted
++        # seven-stage adjudication onto the response. The dedicated column
++        # value wins; the result_data copy is the fallback for rows saved
++        # before the column existed. Strictly read-only: no recomputation,
++        # no backfill into storage, no fabrication for missing payloads.
++        persisted_adjudication = getattr(
++            report, "playbook_stage_adjudication", None
++        )
++        response_adjudication = (
++            persisted_adjudication
++            if isinstance(persisted_adjudication, dict)
++            else result_data.get("playbook_stage_adjudication")
++        )
++        if isinstance(response_adjudication, dict):
++            setattr(
++                report,
++                "playbook_stage_adjudication",
++                report_service.mark_unsupported_stage_enums(response_adjudication),
++            )
+         setattr(report, "data_blockers", result_data.get("data_blockers"))
+         setattr(report, "data_blocker_summary", result_data.get("data_blocker_summary"))
+         setattr(
+[0m
+[0m$ [0mgit diff api/services/report_service.py
+diff --git a/api/services/report_service.py b/api/services/report_service.py
+index cb8de07..ff7af50 100644
+--- a/api/services/report_service.py
++++ b/api/services/report_service.py
+@@ -12,6 +12,7 @@ from uuid import uuid4
+ 
+ from pydantic import BaseModel, Field
+ from sqlalchemy import func, inspect as sa_inspect
++from sqlalchemy.exc import IntegrityError
+ from sqlalchemy.orm.attributes import set_committed_value
+ from sqlalchemy.orm import Session, load_only
+ 
+@@ -33,6 +34,10 @@ REPORT_SUMMARY_COLUMNS = (
+     ReportDB.confidence,
+     ReportDB.target_price,
+     ReportDB.stop_loss_price,
++    # [SCORE-005B] stage_api_persistence_contract — summary queries defer
++    # result_data; the projection column keeps the persisted adjudication
++    # on list rows without any read-time recomputation.
++    ReportDB.playbook_stage_adjudication,
+     ReportDB.risk_items,
+     ReportDB.key_metrics,
+     ReportDB.analyst_traces,
+@@ -1002,6 +1007,84 @@ def attach_report_stage_adjudication(
+         return result_data
+ 
+ 
++# [SCORE-005B] stage_api_persistence_contract — persisted payload schema
++# version. Bump only when the adjudication payload key-set changes shape.
++STAGE_ADJUDICATION_VERSION = 1
++
++# [SCORE-005B] stage_api_persistence_contract — known stage_data_status
++# vocabulary (must mirror build_stage_adjudication's status汇总). Values
++# outside this set are legacy/foreign enums: they are passed through
++# verbatim and additionally flagged ``unsupported_enums`` on the response
++# — never coerced into a valid-looking value, never a crash.
++STAGE_DATA_STATUS_VALUES = frozenset(
++    {
++        "fail_closed_resolver",
++        "failed",
++        "stale",
++        "input_degraded",
++        "veto_missing",
++        "frozen_unknown",
++        "downgraded",
++        "ok",
++    }
++)
++
++
++# [SCORE-005B] stage_api_persistence_contract
++def stamp_stage_adjudication_version(
++    result_data: Optional[Dict[str, Any]],
++) -> Optional[Dict[str, Any]]:
++    """Stamp the payload schema ``version`` onto the SCORE-005A adjudication
++    at save time.
++
++    Additive only: an existing ``version`` (including 0 from a legacy
++    writer) is preserved verbatim; a missing payload or non-dict
++    ``result_data`` is returned untouched. Never mutates the input.
++    """
++    if not isinstance(result_data, dict):
++        return result_data
++    adjudication = result_data.get("playbook_stage_adjudication")
++    if not isinstance(adjudication, dict):
++        return result_data
++    if adjudication.get("version") is not None:
++        return result_data
++    stamped = dict(adjudication)
++    stamped["version"] = STAGE_ADJUDICATION_VERSION
++    enriched = dict(result_data)
++    enriched["playbook_stage_adjudication"] = stamped
++    return enriched
++
++
++# [SCORE-005B] stage_api_persistence_contract
++def mark_unsupported_stage_enums(adjudication: Any) -> Any:
++    """Mark unknown legacy enums on a persisted adjudication for the response.
++
++    Read-only presentation helper: adjudicated values are preserved
++    verbatim (same object returned when everything is known); unknown
++    ``playbook_stage`` / ``stage_data_status`` values get an additive
++    ``unsupported_enums`` marker instead of being coerced or dropped.
++    """
++    if not isinstance(adjudication, dict):
++        return adjudication
++    unsupported: List[str] = []
++    stage = adjudication.get("playbook_stage")
++    if stage not in (None, ""):
++        from tradingagents.tradeflow.playbook_contract import (
++            is_valid_playbook_stage,
++        )
++
++        if not is_valid_playbook_stage(stage):
++            unsupported.append("playbook_stage")
++    status = adjudication.get("stage_data_status")
++    if status not in (None, "") and status not in STAGE_DATA_STATUS_VALUES:
++        unsupported.append("stage_data_status")
++    if not unsupported:
++        return adjudication
++    marked = dict(adjudication)
++    marked["unsupported_enums"] = unsupported
++    return marked
++
++
+ def _resolve_report_analysis_time(trade_date: Optional[str]) -> datetime:
+     """[SCORE-001B-R1] 从 trade_date 解析 analysis_time。
+ 
+@@ -1552,6 +1635,7 @@ def create_report(
+     report_id: Optional[str] = None,  # If provided, update existing
+     playbook_stage: Optional[str] = None,  # [PLAYBOOK-001]
+     playbook_contract: Optional[Dict[str, Any]] = None,  # [PLAYBOOK-001]
++    _retry_on_duplicate: bool = False,  # [SCORE-005B] internal concurrency guard
+ ) -> ReportDB:
+     """Create or finalize a report."""
+     result_data = attach_report_playbook_contract(
+@@ -1599,6 +1683,20 @@ def create_report(
+         result_data, symbol=symbol,
+     )
+ 
++    # [SCORE-005B] stage_api_persistence_contract — stamp the payload schema
++    # version onto the SCORE-005A adjudication (additive; existing version
++    # preserved) and project the payload onto the dedicated column so
++    # summary/list queries carry it verbatim. The adjudicated values are
++    # the ones SCORE-005A just computed — no further recomputation.
++    result_data = stamp_stage_adjudication_version(result_data)
++    stage_adjudication_payload = (
++        result_data.get("playbook_stage_adjudication")
++        if isinstance(result_data, dict)
++        else None
++    )
++    if not isinstance(stage_adjudication_payload, dict):
++        stage_adjudication_payload = None
++
+     now = datetime.now(timezone.utc)
+     
+     # Check if we should update an existing record (initialized via init_report)
+@@ -1624,6 +1722,8 @@ def create_report(
+         db_report.target_price = resolved["target_price"]
+         db_report.stop_loss_price = resolved["stop_loss_price"]
+         db_report.result_data = result_data
++        # [SCORE-005B] stage_api_persistence_contract — projection column
++        db_report.playbook_stage_adjudication = stage_adjudication_payload
+         db_report.risk_items = risk_items
+         db_report.key_metrics = key_metrics
+         db_report.analyst_traces = analyst_traces
+@@ -1656,6 +1756,8 @@ def create_report(
+             target_price=resolved["target_price"],
+             stop_loss_price=resolved["stop_loss_price"],
+             result_data=result_data,
++            # [SCORE-005B] stage_api_persistence_contract — projection column
++            playbook_stage_adjudication=stage_adjudication_payload,
+             risk_items=risk_items,
+             key_metrics=key_metrics,
+             analyst_traces=analyst_traces,
+@@ -1675,7 +1777,34 @@ def create_report(
+         )
+         db.add(db_report)
+ 
+-    db.commit()
++    # [SCORE-005B] stage_api_persistence_contract — concurrent duplicate
++    # save: two workers may pass the query-first race and both try INSERT
++    # with the same report id. The loser converges onto the update path
++    # (retry once) instead of leaking IntegrityError / leaving a half row.
++    try:
++        db.commit()
++    except IntegrityError:
++        if not report_id or _retry_on_duplicate:
++            raise
++        db.rollback()
++        return create_report(
++            db=db,
++            symbol=symbol,
++            trade_date=trade_date,
++            decision=decision,
++            result_data=result_data,
++            user_id=user_id,
++            risk_items=risk_items,
++            key_metrics=key_metrics,
++            analyst_traces=analyst_traces,
++            confidence_override=confidence_override,
++            target_price_override=target_price_override,
++            stop_loss_override=stop_loss_override,
++            report_id=report_id,
++            playbook_stage=playbook_stage,
++            playbook_contract=playbook_contract,
++            _retry_on_duplicate=True,
++        )
+     db.refresh(db_report)
+     return db_report
+[0m
+[0m$ [0mgrep -n "_add_col_if_missing" api/database.py | head -20
+114:            _add_col_if_missing(conn, columns, "watchlist_items", "topic", "TEXT")
+115:            _add_col_if_missing(conn, columns, "watchlist_items", "benefit_score", "FLOAT")
+116:            _add_col_if_missing(conn, columns, "watchlist_items", "consensus_score", "INTEGER")
+117:            _add_col_if_missing(conn, columns, "watchlist_items", "expected_window", "TEXT")
+118:            _add_col_if_missing(conn, columns, "watchlist_items", "evidence_gap", "TEXT")
+119:            _add_col_if_missing(conn, columns, "watchlist_items", "watchlist_note_suggested", "TEXT")
+124:def _add_col_if_missing(conn, existing_columns: set, table: str, col: str, col_type: str) -> None:
+162:            _add_col_if_missing(conn, columns, "reports", "playbook_stage_adjudication", "JSON")
+[0m
+[0m$ [0mgrep -n "build_stage_adjudication\|attach_report_stage_adjudication" api/services/report_service.py api/main.py
+api/services/report_service.py:952:def attach_report_stage_adjudication(
+api/services/report_service.py:980:            build_stage_adjudication as _build_adjudication,
+api/services/report_service.py:1015:# vocabulary (must mirror build_stage_adjudication's status汇总). Values
+api/services/report_service.py:1680:    # 调用同文件的 attach_report_stage_adjudication（复用已挂载的
+api/services/report_service.py:1682:    result_data = attach_report_stage_adjudication(
+[0m
+[0m→ [0mRead api/services/report_service.py[90m [limit=60, offset=945][0m
+[0m
+[0m$ [0mgrep -n "_attach_report_data_blockers_for_response\|def get_report\|def list_reports\|def read_report\|@app.get(\"/api/reports" api/main.py | head -40
+1597:    # result_data. These are attached by ``_attach_report_data_blockers_for_response``
+1609:    # by ``_attach_report_data_blockers_for_response``; read-only with
+6107:def _attach_report_data_blockers_for_response(report: Any) -> Any:
+6308:    _attach_report_data_blockers_for_response(report)
+6325:def list_reports(
+6363:def get_report_endpoint(
+6377:    _attach_report_data_blockers_for_response(report)
+[0m
+[0m→ [0mRead api/main.py[90m [limit=125, offset=6100][0m
+[0m→ [0mRead api/main.py[90m [limit=130, offset=6275][0m
+[0m
+[0m$ [0mgrep -n "def get_report\b\|def get_reports_by_user\|def get_latest_reports_by_symbols\|def finalize_orphan_report\|def count_reports\|load_only\|def init_report" api/services/report_service.py
+17:from sqlalchemy.orm import Session, load_only
+1509:def init_report(
+1557:def finalize_orphan_report(
+1812:def get_report(db: Session, report_id: str, user_id: Optional[str] = None) -> Optional[ReportDB]:
+1819:def get_reports_by_user(
+1826:    query = db.query(ReportDB).options(load_only(*REPORT_SUMMARY_COLUMNS))
+1835:def get_latest_reports_by_symbols(
+1844:    query = db.query(ReportDB).options(load_only(*REPORT_SUMMARY_COLUMNS))
+1867:def count_reports(
+[0m
+[0m→ [0mRead api/services/report_service.py[90m [limit=125, offset=1509][0m
+[0m→ [0mRead api/services/report_service.py[90m [limit=120, offset=1634][0m
+[0m→ [0mRead api/services/report_service.py[90m [limit=80, offset=1754][0m
+[0m→ [0mRead tests/test_score005b_stage_persistence.py
+[0m→ [0mRead api/database.py[90m [limit=65, offset=105][0m
+现在让我验证支撑组件并运行所需的测试命令。
+[0m
+[0m$ [0mgrep -n "def is_valid_playbook_stage\|def normalize_playbook_stage" tradingagents/tradeflow/playbook_contract.py | head; grep -n "def get_db" api/database.py api/main.py | head
+185:def is_valid_playbook_stage(stage: Any) -> bool:
+197:def normalize_playbook_stage(value: Any) -> Optional[str]:
+api/database.py:60:def get_db() -> Generator[Session, None, None]:
+[0m
+[0m→ [0mRead api/database.py[90m [limit=20, offset=55][0m
+[0m
+[0m$ [0m.venv/bin/python -m pytest tests/test_score005b_stage_persistence.py -q 2>&1 | tail -5
+......................                                                   [100%]
+22 passed in 39.86s
+[0m
+[0m$ [0mgit diff --check && echo "diff-check-clean"
+diff-check-clean
+[0m
+[0m$ [0m.venv/bin/python -m pytest tests/test_score005a_stage_service_adapter.py tests/test_score005_playbook_stage_mapper.py tests/test_score004_unified_veto_gate.py tests/test_api_smoke.py -q 2>&1 | tail -4
+........................................................................ [ 77%]
+........................................................................ [ 97%]
+...........                                                              [100%]
+371 passed in 33.21s
+[0m
+[0m$ [0mgrep -n "def normalize_report_action_label" -A 20 api/services/report_service.py | head -26
+52:def normalize_report_action_label(report: Any) -> Any:
+53-    """Normalize stale decision presentation on read without database writes.
+54-
+55-    Older rows may have action_label="数据不足观察" even when the final
+56-    research_direction was directional. Keep true neutral insufficient-data
+57-    cases unchanged, recover useful labels for directional WAIT reports, and
+58-    hide stale bullish targets from bearish WAIT decisions.
+59-    """
+60-    if not report:
+61-        return report
+62-    if isinstance(report, ReportDB) and "result_data" in sa_inspect(report).unloaded:
+63-        result_data = None
+64-    else:
+65-        result_data = getattr(report, "result_data", None)
+66-    result_action_label = result_data.get("action_label") if isinstance(result_data, dict) else None
+67-    result_execution_action = result_data.get("execution_action") if isinstance(result_data, dict) else None
+68-    result_research_direction = result_data.get("research_direction") if isinstance(result_data, dict) else None
+69-    label = getattr(report, "action_label", None) or result_action_label
+70-    action = getattr(report, "execution_action", None) or result_execution_action
+71-    direction = (
+72-        getattr(report, "research_direction", None)
+[0m
+所有必填命令均已通过。现在执行对抗性探针——最关键的是：读取路径上的 ORM `dirty-state`/`autoflush` 风险（将 `marked payload` `setattr` 到真实的列属性上），以及重试路径的重复计算。
+[0m← [0mWrite /Users/maybee/.openclaw/tmp/opencode/score005b_probe.py
+Wrote file successfully.
+[0m
+[0m$ [0m.venv/bin/python /Users/maybee/.openclaw/tmp/opencode/score005b_probe.py 2>&1 | grep -v Warning
+A1 dirty before adapter: False
+A2 dirty after adapter: True
+A3 after autoflush query, dirty: False
+A4 column after commit: {"playbook_stage": "raid_mode_v0", "playbook_action_label": "x", "execution_action": "WAIT", "stage_reason_codes": ["L"], "upgrade_conditions": [], "downgrade_conditions": [], "invalidation_conditions": [], "stage_data_status": "quantum", "input_status": {}, "version": 1, "unsupported_enums": ["playbook_stage", "stage_data_status"]}
+B1 healthy dirty after adapter: False
+C1 retry ok, second row exec: WAIT
+C2 build calls: first-save= 1  total= 2
+C3 rows: 1 version: 1 keys: ['downgrade_conditions', 'execution_action', 'input_status', 'invalidation_conditions'] ...
+Traceback (most recent call last):
+  File "/Users/maybee/.openclaw/tmp/opencode/score005b_probe.py", line 103, in <module>
+    @event.listens_for(ReportDB.result_data, "refresh")
+     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/maybee/TradingAgents-AShare/.venv/lib/python3.12/site-packages/sqlalchemy/event/api.py", line 165, in decorate
+    listen(target, identifier, fn, *args, **kw)
+  File "/Users/maybee/TradingAgents-AShare/.venv/lib/python3.12/site-packages/sqlalchemy/event/api.py", line 121, in listen
+    _event_key(target, identifier, fn).listen(*args, **kw)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/maybee/TradingAgents-AShare/.venv/lib/python3.12/site-packages/sqlalchemy/event/api.py", line 34, in _event_key
+    raise exc.InvalidRequestError(
+sqlalchemy.exc.InvalidRequestError: No such event 'refresh' for target 'ReportDB.result_data'
+[0m
+Probe A 确认了一个真实隐患：adapter 在读取路径上将 ORM 实例标记为 dirty（遗留 fallback + 未知 enum 标记），并且同一会话中的任何后续 commit 都都会持久化该回填数据。让我检查每个调用点，看看是否有 commit-after-attach，并修复 Probe D。
+[0m$ [0mgrep -n "_attach_report_data_blockers_for_response(" api/main.py
+6107:def _attach_report_data_blockers_for_response(report: Any) -> Any:
+6308:    _attach_report_data_blockers_for_response(report)
+6377:    _attach_report_data_blockers_for_response(report)
+[0m
+[0m$ [0mgrep -rn "_attach_report_data_blockers_for_response\|_attach_job_runtime_state" api/main.py | grep -v "def _attach" | awk -F: '{print $1":"$2}'
+api/main.py:1597
+api/main.py:1609
+api/main.py:6308
+api/main.py:6344
+api/main.py:6376
+api/main.py:6377
+[0m
+[0m← [0mWrite /Users/maybee/.openclaw/tmp/opencode/score005b_probe2.py
+Wrote file successfully.
+[0m
+[0m$ [0m.venv/bin/python /Users/maybee/.openclaw/tmp/opencode/score005b_probe2.py 2>&1 | grep -v Warning
+D1 result_data unloaded after list: True
+D2 result_data still unloaded after column access: True
+D3 result_data still unloaded after schema validate: True
+D4 summary payload: True
+E1 non-dict result_data ok, payload: None
+PROBE2 DONE
+[0m
+[0m$ [0msed -n 185,215p tradingagents/tradeflow/playbook_contract.py
+def is_valid_playbook_stage(stage: Any) -> bool:
+    """判断值是否为合法的 playbook 阶段.
+
+    ``None`` / 空字符串返回 ``False``（合法但未设置）。
+    """
+    if stage is None:
+        return False
+    if not isinstance(stage, str):
+        return False
+    return stage in PLAYBOOK_STAGES
+
+
+def normalize_playbook_stage(value: Any) -> Optional[str]:
+    """将任意值归一化为合法阶段字符串或 ``None``.
+
+    **安全约束**：无法识别的值一律返回 ``None``，绝不回退到 ``hold``。
+    这防止旧数据或脏数据被误判为"已持有"阶段。
+
+    大小写宽容：``"OBSERVE"`` / ``"Observe"`` 都映射到 ``"observe"``。
+    前后空白会被 strip。
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        candidate = value.strip().lower()
+        if candidate in PLAYBOOK_STAGES:
+            return candidate
+    return None
+
+
+def _clamp_score(value: Any) -> Optional[float]:
+[0m
+Probe D2/E clean. Two more adversarial edges: unhashable/dirty `stage_data_status` values in the marker, and non-string `playbook_stage`.
+[0m$ [0m.venv/bin/python -c "
+import sys; sys.path.insert(0, '/Users/maybee/TradingAgents-AShare')
+from api.services.report_service import mark_unsupported_stage_enums as mark
+for label, payload in [
+    ('list status', {'stage_data_status': ['ok']}),
+    ('dict status', {'stage_data_status': {'a': 1}}),
+    ('int stage', {'playbook_stage': 123}),
+    ('int status', {'stage_data_status': 5}),
+    ('bool status', {'stage_data_status': True}),
+]:
+    try:
+        out = mark(payload)
+        print(label, '->', out if out is not payload else 'same-object')
+    except Exception as e:
+        print(label, '-> CRASH:', type(e).__name__, e)
+" 2>&1 | grep -v Warning
+list status -> CRASH: TypeError unhashable type: 'list'
+dict status -> CRASH: TypeError unhashable type: 'dict'
+int stage -> {'playbook_stage': 123, 'unsupported_enums': ['playbook_stage']}
+int status -> {'stage_data_status': 5, 'unsupported_enums': ['stage_data_status']}
+bool status -> {'stage_data_status': True, 'unsupported_enums': ['stage_data_status']}
+[0m
+[0m$ [0mls tests | grep -i "report" 
+test_data011_research_report.py
+test_data021_report_data_blockers.py
+test_data025_research_report_sources.py
+test_email_report_service.py
+test_f001_report_execution_fixes.py
+test_h015_mandate_daily_report.py
+test_hy004_half_year_report_block.py
+test_ic_ta002_controller_context_tradeflow_report.py
+test_report_recovery.py
+test_report_ux001_data_blocker_replay.py
+test_report_ux002_semantics_audit.py
+test_report_ux003_wait_reason_codes.py
+test_report_ux004_local_knowledge_replay.py
+test_report_ux005_knowledge_action_semantics_replay.py
+test_report_ux006_knowledge_evidence_card.py
+test_v005_mandate_quality_report.py
+[0m
+已确认两个边缘情况。我来运行剩余的 report-service 回归测试集，并验证针对我所发现问题的测试套件覆盖范围。
+[0m$ [0mgrep -rln "create_report\|get_reports_by_user" tests | head
+tests/test_upstream081_timeout_recovery.py
+tests/test_api_smoke.py
+tests/test_report_ux006_knowledge_evidence_card.py
+tests/test_report_ux003_wait_reason_codes.py
+tests/__pycache__/test_upstream081_timeout_recovery.cpython-312.pyc
+tests/__pycache__/test_data021_report_data_blockers.cpython-312-pytest-9.0.2.pyc
+tests/__pycache__/test_hy008_half_year_e2e_acceptance.cpython-312-pytest-9.0.2.pyc
+tests/__pycache__/test_report_ux003_wait_reason_codes.cpython-312-pytest-9.0.2.pyc
+tests/__pycache__/test_report_ux005_knowledge_action_semantics_replay.cpython-312-pytest-9.0.2.pyc
+tests/__pycache__/test_upstream081_timeout_recovery.cpython-312-pytest-9.0.2.pyc
+[0m
+[0m$ [0m.venv/bin/python -m pytest tests/test_data021_report_data_blockers.py tests/test_report_ux003_wait_reason_codes.py tests/test_report_ux006_knowledge_evidence_card.py tests/test_upstream081_timeout_recovery.py tests/test_report_recovery.py -q 2>&1 | tail -3
+........................................................................ [ 80%]
+..................                                                       [100%]
+90 passed in 28.32s
+[0m
+[0m$ [0mgrep -n "def mark_unsupported_stage_enums\|status not in STAGE_DATA_STATUS_VALUES\|def stamp_stage_adjudication_version" api/services/report_service.py
+1034:def stamp_stage_adjudication_version(
+1059:def mark_unsupported_stage_enums(adjudication: Any) -> Any:
+1079:    if status not in (None, "") and status not in STAGE_DATA_STATUS_VALUES:
+[0m
+# SCORE-005B 独立复审报告
+
+## Findings
+
+1. **[P3] api/main.py:6146-6159 — 读取适配器 setattr 作用于真实 ORM 列属性，留下脏状态**
+   复现（temp DB 探针已验证）：旧行（列 NULL）经 `_attach_report_data_blockers_for_response` 后 `row in db.dirty == True`；同 session 任意后续查询即触发 autoflush UPDATE；若随后 commit，标记/兜底载荷被持久化（探针实测列被写入含 `unsupported_enums` 的 payload）。**当前全部接线端点（6308/6377）attach 后无 query/commit，get_db close 即回滚，生产行为无写入**，测试也验证了不回填——但防线仅靠调用顺序。建议改用 `set_committed_value`（report_service 已导入该工具）或脱离 ORM 的响应 DTO。
+
+2. **[P3] api/services/report_service.py:1079 — `stage_data_status` 为非字符串可哈希类型以外值（list/dict）时 frozenset 成员判断抛 TypeError**
+   复现：`mark_unsupported_stage_enums({"stage_data_status": ["ok"]})` → `TypeError: unhashable type: 'list'`，会使详情端点 500。字符串未知枚举（契约范围）全部正确处理；该形态仅能由手工/外部写入者产生，现有写入者（build_stage_adjudication）只产出字符串。加 `isinstance(status, str)` 守卫即可。
+
+3. **[P3] api/services/report_service.py:1790-1807 — IntegrityError 重试路径重复执行完整 enrichment 链**
+   探针实测：败者 worker 的 `build_stage_adjudication` 被调用两次（重试前后各一次）。输入不可变、结果确定性一致（最终行 version=1、逐键完整），契约禁止的是读取层重算覆盖，此处是保存路径重试的冗余计算，无正确性影响。
+
+4. **[P3] api/main.py:6324-6345 — 列表端点不套 `mark_unsupported_stage_enums`，与详情/创建响应不一致**
+   列表返回原始列值（无 `unsupported_enums` 标记），详情有标记。数值仍原样透传、不崩溃不纠正，符合验收字面；SCORE-005C 前端不应在列表视图依赖该标记。
+
+无 P0/P1/P2 correctness finding。
+
+## 任务卡验收标准逐条
+
+| 验收项 | 结论 | 证据 |
+|---|---|---|
+| temp DB 覆盖 create/read/list/restart、旧 schema 迁移、旧记录、空数组、未知枚举、并发重复保存、回滚失败 | 通过 | 22 用例全绿；含真实双线程并发（test_concurrent_duplicate_saves_leave_single_intact_row）与 commit 失败无半行（test_commit_failure_leaves_no_partial_adjudication） |
+| 保存用 SCORE-005A 已算值、读取不重算 | 通过 | grep 确认 `attach_report_stage_adjudication` 唯一调用点在 create_report（report_service.py:1682）；api/main.py 零引用；test_read_paths_never_recompute 用炸弹替换两个入口后读取/列表/响应适配均不触发 |
+| 不错误回填（空/0/空数组/旧记录） | 通过 | version=0、空数组、空串原样恢复（test_zero_version…）；SCORE-005A 旧行详情从 result_data 兜底且重查列仍 NULL；重算入口被炸后载荷逐键相等 |
+| 迁移只在隔离 DB；未知枚举标记不纠正 | 通过 | 全部测试走 tmp_path 文件库并显式断言非生产库；raid_mode_v0/quantum 原样透传 + `unsupported_enums` 标记；健康载荷同对象返回无标记 |
+| API schema 与 service 输出一致；execution_action 真源未动 | 通过 | ReportResponse/ReportSummaryResponse 字段可选默认 None；schema roundtrip 逐键相等；`resolve_report_fields` 仍决定顶层 execution_action（test_execution_action_strong_gate…） |
+| 测试不碰生产 DB；定向回归 + git diff --check | 通过 | `_assert_isolated` + conftest 全局 URL 自检；回归全绿；diff --check 干净 |
+
+## 范围合规
+
+git status：仅 `api/database.py`、`api/main.py`、`api/services/report_service.py`、`docs/TASKS.md`（簿记，按任务书排除）、新增 `tests/test_score005b_stage_persistence.py`。diff 内容逐行核对：候选排序/动作算法/prompts/知识库/海瑞文件零改动。
+
+## 实际运行命令与输出摘要
+
+```
+git status --short && git diff --stat
+  → M api/database.py / M api/main.py / M api/services/report_service.py / M docs/TASKS.md / ?? tests/test_score005b_stage_persistence.py；+173/-2
+
+.venv/bin/python -m pytest tests/test_score005b_stage_persistence.py -q
+  → 22 passed in 39.86s
+
+.venv/bin/python -m pytest tests/test_score005a_stage_service_adapter.py tests/test_score005_playbook_stage_mapper.py tests/test_score004_unified_veto_gate.py tests/test_api_smoke.py -q
+  → 371 passed in 33.21s
+
+grep -n "build_stage_adjudication|attach_report_stage_adjudication" api/services/report_service.py api/main.py
+  → 调用点仅 create_report:1682；main.py 无引用
+
+git diff --check → 干净
+追加回归（data021/ux003/ux006/upstream081/report_recovery）→ 90 passed in 28.32s
+```
+
+自建探针（temp DB，未落盘仓库）：A 证明读路径脏状态/autoflush/潜在写（当前接线不触发）；B 健康载荷同对象 setattr 不置脏；C 并发败者重试单行完整 version=1（build 调用 2 次）；D load_only 下投影列访问及 schema 序列化均不触发 result_data 载入；E 非 dict result_data 不崩溃返回 None。
+
+VERDICT: PASS
+OPENCODE_EXIT=0
