@@ -1,0 +1,66 @@
+SCORE-005C 独立复审与 R1 闭环记录
+=====================================
+日期：2026-10-20
+实现方：OpenCode build / zhipu-glm-5.3-flash（auto-dev-loop cron 19:00 触发）
+复审方：OpenCode plan / zhipu-glm-5.3（独立会话，只读模式，与实现方模型分离）
+返工方：OpenCode build / zhipu-glm-5.3-flash（R1，主控授权范围扩展）
+收口：主控AI 独立复核
+
+## Round 1 复审结论：FAIL（1×P1，3×P3）
+
+P1：TradeFlow 候选 API 的 pydantic response schema（api/tradeflow_schemas.py
+TradeFlowCandidateItem:99 / TradeFlowCandidateDetail:210）未声明
+playbook_stage_adjudication 且无 extra="allow"，字段在 HTTP 边界被剥离。
+实证探针：model_validate→model_dump 后键消失（survives: False）。
+链路：tradeflow_service.py:604/1465 注入只到 service dict；
+tests/test_score005a_stage_service_adapter.py:1065 只断言 service 层；
+前端测试 mock 掉 api-client。三层测试都停在字段死亡点之前 → 生产中
+TradeFlow 侧七阶段面板永远不渲染。根因为 SCORE-005A 遗留后端 schema 缺口。
+
+P3（主控裁定本轮不修，已记入任务档案「已知次要问题」）：
+1. 前端 BLOCKED_LABELS 原因码覆盖不全（未命中降级原样透传，安全）
+2. 未知 stage_data_status 横幅无专属标题（符合不洗白契约）
+3. 证伪/退出与升级条件绿系区分度有限（观感打磨项）
+
+复审其余结论：契约 1/2/3/4/5/6/8 通过；主控疑点判定——绿色否决 chips
+符合 A 股红涨绿跌视觉语言（防守向=绿），非缺陷；无买卖指令错觉；
+竞态测试真能捕获回归；截图尺寸实测 1280×900/390×844。
+
+## R1 返工（主控授权扩展，2026-10-20）
+
+范围（仅此三项）：
+1. api/tradeflow_schemas.py：两个 response model 各声明
+   playbook_stage_adjudication: Optional[Dict[str, Any]] = None（+5 行，
+   带 [SCORE-005C] stage_decision_ui 标注，对齐 ReportResponse 做法）
+2. tests/test_score005c_tradeflow_boundary.py：3 用例（Detail 边界完整
+   七阶段载荷存活 deep-equal、Item 边界同样断言、未注入默认 None）
+3. 任务档案追加 R1 返工记录
+
+R1 自报门禁（真实输出）：
+- 边界探针翻转：True
+- 后端定向：100 passed in 7.79s
+- 后端相关套件：109 passed in 70.18s
+- 前端：15 files / 203 passed、✓ built、TSC_CLEAN
+- git diff --check：DIFF_CHECK_CLEAN
+- 附加实证：FastAPI TestClient 走真实 response_model 路由，
+  candidate.playbook_stage_adjudication 逐键存活（HTTP_ROUTE_SURVIVES: True）
+
+## 主控独立复核（PASS 依据）
+
+- 探针复跑：detail survives=True、item survives=True、缺省 None 不误造空壳
+- 边界测试复跑：3 passed in 0.08s
+- 范围核对：git status 仅新增 M api/tradeflow_schemas.py、
+  ?? tests/test_score005c_tradeflow_boundary.py，frontend 零触碰
+- 原实现门禁主控已独立复跑（2026-10-20 19:25）：定向 10 passed、
+  全量 15 files/203 passed、build ✓、tsc 干净、diff --check 干净
+- 双视口截图主控目检通过
+
+## 最终判定
+
+round1 唯一阻断项 P1 已机械性证明修复（探针+边界测试+TestClient 三重实证），
+P3 均为非阻断且已记录 → SCORE-005C review PASS，R1 闭环。
+
+完整复审日志：
+- 实现：~/.openclaw/workspace/logs/auto_dev/opencode_SCORE005C_20261020.log
+- 复审：~/.openclaw/workspace/logs/auto_dev/opencode_review_SCORE005C_20261020.log（VERDICT: FAIL，1293 行）
+- 返工：~/.openclaw/workspace/logs/auto_dev/opencode_score005c_r1_20261020.log（REWORK: DONE，378 行）

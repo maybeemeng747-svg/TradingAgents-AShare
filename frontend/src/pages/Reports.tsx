@@ -580,6 +580,12 @@ export default function Reports() {
                                 (selectedReport.wait_reason_labels
                                     ?? selectedReport.result_data?.wait_reason_labels) as Record<string, string> | undefined
                             }
+                            stageAdjudication={
+                                // [SCORE-005C] stage_decision_ui — 列值优先、result_data 兜底（与后端读取路径一致）
+                                selectedReport.playbook_stage_adjudication
+                                ?? selectedReport.result_data?.playbook_stage_adjudication
+                                ?? null
+                            }
                         />
                     ) : selectedReport.status === 'failed' ? (
                         <div className="card h-full flex flex-col items-center justify-center p-8 text-center min-h-[320px]">

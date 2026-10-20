@@ -365,6 +365,27 @@ export interface AnalysisReport {
     // [REPORT-UX-003] wait_reason_codes
     wait_reason_codes?: string[]
     wait_reason_labels?: Record<string, string>
+    // [SCORE-005C] stage_decision_ui — SCORE-005A/B 七阶段裁决（流式/结果载荷）
+    playbook_stage_adjudication?: PlaybookStageAdjudication | null
+}
+
+// [SCORE-005C] stage_decision_ui — SCORE-005A/B 七阶段裁决载荷（后端
+// Dict[str, Any]，逐键可选；旧记录/旧候选可能整字段缺失）。UI 只消费
+// 语义键（stage/action/原因码/条件/状态），调试键（input_status/version）
+// 不整段倾倒；未知枚举由后端原样透传并标记在 unsupported_enums。
+export interface PlaybookStageAdjudication {
+    playbook_stage?: string
+    playbook_action_label?: string
+    execution_action?: string
+    stage_reason_codes?: string[]
+    upgrade_conditions?: string[]
+    downgrade_conditions?: string[]
+    invalidation_conditions?: string[]
+    stage_data_status?: string
+    input_status?: Record<string, string>
+    version?: number | null
+    unsupported_enums?: string[]
+    [key: string]: unknown
 }
 
 // [REPORT-UX-003] wait_reason_codes — explainable codes for WAIT actions.
@@ -475,6 +496,10 @@ export interface Report {
     // [REPORT-UX-003] wait_reason_codes
     wait_reason_codes?: string[] | null
     wait_reason_labels?: Record<string, string> | null
+    // [SCORE-005C] stage_decision_ui — SCORE-005B 投影列（ReportResponse /
+    // ReportSummaryResponse 顶层可选；旧记录为 null，读取路径列值优先、
+    // result_data 兜底、零重算零回填）
+    playbook_stage_adjudication?: PlaybookStageAdjudication | null
     // [KB-011] knowledge_contract_ui — top-level KB fields mirrored from
     // result_data so the report viewer can render 本地知识补充 / 研报关注度
     // without digging into result_data. Note: ``local_knowledge_summary`` on
@@ -1228,6 +1253,9 @@ export interface TradeFlowCandidateItem {
     research_attention_summary: string  // [KB-008]
     research_attention_detail: Record<string, unknown>  // [KB-008/KB-009]
     knowledge_theme_count: number  // [KB-008]
+    // [SCORE-005C] stage_decision_ui — 候选列表/详情响应的七阶段裁决载荷
+    // （tradeflow_service 现算注入；缺失为 null/undefined，前端回退原渲染）
+    playbook_stage_adjudication?: PlaybookStageAdjudication | null
     created_at: string
     updated_at: string
 }

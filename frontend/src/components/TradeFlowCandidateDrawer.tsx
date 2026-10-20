@@ -8,6 +8,7 @@ import { X, Loader2, CheckCircle2, XCircle, AlertTriangle, Shield, BarChart3, Fi
 import { api } from '@/services/api'
 import type { TradeFlowCandidateItem, TradeFlowCandidateDetail, TradeFlowResearchPlanResponse, CompanyOverviewResponse } from '@/types'
 import MiniKline from './MiniKline'
+import StageDecisionPanel from './StageDecisionPanel'  // [SCORE-005C] stage_decision_ui
 import { classifyResearchAttention, classifyLocalKnowledge, isKnowledgeStrongPositive } from '@/utils/knowledgeContract'
 
 const ALL_STRATEGIES = [
@@ -279,6 +280,10 @@ export default function TradeFlowCandidateDrawer({ candidate, tradeDate, open, o
                             加载详情...
                         </div>
                     )}
+
+                    {/* [SCORE-005C] stage_decision_ui — 七阶段裁决：detail 优先，
+                        未返回时用候选自带载荷；两者皆缺时面板不渲染 */}
+                    <StageDecisionPanel adjudication={data.playbook_stage_adjudication} />
 
                     <div>
                         <SectionTitle icon={Lightbulb} title="策略命中" />

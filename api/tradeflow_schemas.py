@@ -205,12 +205,17 @@ class TradeFlowCandidateItem(BaseModel):
     entry_timing_card: Optional[EntryTimingCard] = None
     # [SCORE-003-R1] portfolio_fit response contract
     portfolio_fit_card: Optional[PortfolioFitCard] = None
+    # [SCORE-005C] stage_decision_ui — service 层注入的七阶段裁决载荷；
+    # 未声明会被 pydantic 在 HTTP 边界剥离（对齐 ReportResponse 同名做法）
+    playbook_stage_adjudication: Optional[Dict[str, Any]] = None
 
 
 class TradeFlowCandidateDetail(TradeFlowCandidateItem):
     # [SCORE-001B-R1] Preserve a status-only FAILED payload at the public API
     # boundary even when no formal snapshot body could be parsed.
     research_score_snapshot: Optional[Dict[str, Any]] = None
+    # [SCORE-005C] stage_decision_ui — 详情边界显式钉住七阶段裁决载荷契约
+    playbook_stage_adjudication: Optional[Dict[str, Any]] = None
     evidence: Dict[str, Any] = Field(default_factory=dict)
     policy_evidence_refs: List[Dict[str, Any]] = Field(default_factory=list)
     narrative_evidence_refs: List[Dict[str, Any]] = Field(default_factory=list)

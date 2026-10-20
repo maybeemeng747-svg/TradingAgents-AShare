@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { TrendingUp, TrendingDown, Target, Shield, ChevronDown, ChevronUp, Info } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { AnalysisReport } from '@/types'
+import type { AnalysisReport, PlaybookStageAdjudication } from '@/types'
 import { WAIT_REASON_LABELS } from '@/types'
 import { sanitizeReportMarkdown } from '@/utils/reportText'
+import StageDecisionPanel from '@/components/StageDecisionPanel'
 
 interface DecisionCardProps {
     symbol: string
@@ -25,6 +26,9 @@ interface DecisionCardProps {
     // [REPORT-UX-003] wait_reason_codes — explain WHY the action is WAIT.
     waitReasonCodes?: string[]
     waitReasonLabels?: Record<string, string>
+    // [SCORE-005C] stage_decision_ui — SCORE-005A/B 七阶段裁决载荷（可选；
+    // 缺失时回退旧决策卡渲染，不显示空壳）
+    stageAdjudication?: PlaybookStageAdjudication | null
 }
 
 const decisionConfig: Record<string, { label: string; color: string; icon: typeof TrendingUp }> = {
@@ -54,6 +58,7 @@ export default function DecisionCard({
     executionAction: propExecutionAction,
     waitReasonCodes: propWaitReasonCodes,
     waitReasonLabels: propWaitReasonLabels,
+    stageAdjudication: propStageAdjudication,
 }: DecisionCardProps) {
     const [expanded, setExpanded] = useState(false)
 
@@ -70,6 +75,9 @@ export default function DecisionCard({
     const waitReasonLabels: Record<string, string> = propWaitReasonLabels
         || report?.wait_reason_labels
         || WAIT_REASON_LABELS
+    // [SCORE-005C] stage_decision_ui — 显式 prop 优先，其次 report 内嵌载荷；
+    // 两者皆缺时面板不渲染（旧报告回退旧决策卡）
+    const stageAdjudication = propStageAdjudication ?? report?.playbook_stage_adjudication ?? null
 
     const actionLabelColorMap: Record<string, string> = {
         '等待触发': 'bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-400 border-red-200 dark:border-red-500/30',
@@ -208,6 +216,9 @@ export default function DecisionCard({
                     </p>
                 </div>
             )}
+
+            {/* [SCORE-005C] stage_decision_ui — 七阶段裁决（缺失时不渲染） */}
+            <StageDecisionPanel adjudication={stageAdjudication} />
 
             {/* 置信度 */}
             {confidence != null && (
