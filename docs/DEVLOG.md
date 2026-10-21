@@ -17360,3 +17360,12 @@ tests/test_v007_tradeflow_trial_e2e.py:   50 passed
 - **复审**：round1 只读对抗复审（opencode zhipu/glm-5.3）VERDICT: PASS，无 P0/P1/P2；4 条 P3 建议记入任务档案（读取适配器 setattr 置脏防线、mark_unsupported_stage_enums 非字符串守卫、重试冗余 enrichment、列表端点标记不一致）——后续改进项，不阻塞。
 - **流程备注**：实现由 OpenCode 执行、进程在门禁 2 后被意外终止（运行事故），代码完整留在工作区，主控复跑全部验收后派独立复审；任务档案本轮补建（docs/task_runs/SCORE-005B-20261019-190000/）。
 - **状态**：SCORE-005B done；SCORE-005C 按串行依赖释放为 ready。本轮收口提交仅本地，不 push。
+
+## 2026-10-21 | SCORE-005D 四卡到七阶段离线端到端对抗验收 — done（主控复核 PASS，fixture-only）
+
+- **实现**：零生产代码 diff。版本化 fixture（tests/fixtures/score005d/，manifest version=1，S1~S9 九场景）作单一真源，Python 41 用例（tests/test_score005d_stage_pipeline_fixture_acceptance.py）证明 resolver→service→持久化 API 三层产出==黄金值，vitest 20 用例（StageDecisionPanel.score005d.test.tsx）证明 fixture→前端 view-model 一致，四层闭环。
+- **对抗覆盖**：九场景×四层一致性；veto 不可绕过专测（四卡全高×逐类 veto，ENTER=0 断言）；五类故障注入全 fail-closed（resolver 异常、attach 内部依赖异常、DB 回滚原子性、API 缺字段默认 None、前端旧响应/未知枚举透传不洗白）；S9 旧报告零回填零重算；S8 全缺数据显式降级无默认 HOLD。
+- **门禁**：主控独立复跑——后端六文件 350 passed（80.40s，基线 309）、前端 vitest 223 passed（16 files，基线 203）、build ✓、git diff --check 干净。
+- **发现**：无 P0/P1/P2 correctness bug；3 条记录入验收报告 §5（S7 原因码同义重复 cosmetic、S4 持久化层 status 词表现状、报告链未透传 confirm_evidence_count/has_confirm_status/has_retreat_condition/score_change 的 wiring gap → SCORE-006 接线范畴，方向保守非 fail-open）。
+- **验收报告**：docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md（FIXTURE_ONLY，not_production_acceptance: true，含 SCORE-006 真实快照门禁清单）；复核记录 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt；任务档案 docs/task_runs/SCORE-005D-20261021-190000/。
+- **状态**：SCORE-005D done，A→B→C→D 串行链全部收口；SCORE-006 保持 blocked-human（等 ZCode 真实 research_score_snapshot 人工交付，本轮不释放不冒充）。提交仅本地，不 push。

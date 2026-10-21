@@ -75,7 +75,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 | 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **done（2026-10-17 独立复审 PASS：门禁 284/449/311 + 33 对抗探针全过；复审通道 OpenCode plan/zhipu-glm-5.3，与实现方 glm-5.3-flash 分离）** | 25-35 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **done — 2026-10-19 round1 独立复审 PASS（无 P0/P1/P2，4 条 P3 建议，见 docs/reviews/SCORE-005B-20261019-round1-PASS.txt）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **done — 2026-10-20 独立复审 round1 FAIL（P1：TradeFlow response schema 在 HTTP 边界剥离字段）→ R1 授权修复（api/tradeflow_schemas.py +5、边界回归 3 用例、TestClient 实证穿透）→ 主控复核 PASS，见 docs/reviews/SCORE-005C-20261020-round1-R1-PASS.txt** | 35-50 |
-| 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **ready（SCORE-005C review PASS 2026-10-20，按 A→B→C→D 串行依赖释放）** | 35-50 |
+| 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **done — 2026-10-21 主控复核 PASS（后端门禁 350 + 前端 vitest 223 + build ✓ 主控独立复跑；九场景×四层一致、veto 不可绕过、五类故障注入 fail-closed；FIXTURE_ONLY 零生产代码 diff，见 docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md 与 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt）；SCORE-006 保持 blocked-human 等真实快照** | 35-50 |
 | 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **done（Codex 独立 review PASS，commit 4df042f，215 passed）** | 20-40 |
 
 > **2026-09-16 五小时执行包**：SCORE-005 已在第十五轮 Codex 独立复审中通过，直接下游 `SCORE-005A` 释放为 ready；`SCORE-005B~005D` 继续按 A→B→C→D 串行依赖自动释放。剩余实现工时约 150-215 分钟；计入每节点独立 review、修复缓冲和状态收口，预计约 245-360 分钟（约 4.1-6 小时）。均使用 fixture/mock，不需要 live LLM、付费接口、生产数据库或真实飞书发送。每项 review PASS 后才可释放下一项；UNKNOWN、超时、测试失败或来源不明脏树立即停止。`PLAYBOOK-002` 的真实交易日回放前置仍未满足，继续 blocked-human；本批不实现计划仓位百分比、三笔法数量或观察仓生命周期。
