@@ -904,7 +904,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 179a. `SCORE-005A`：七阶段裁决生产服务接线（P1，done — 修复轮 6 于 2026-10-17 独立复审 PASS，档案见 `docs/task_runs/SCORE-005A-20260916-020302/`）。
 179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，done — 2026-10-19 round1 独立复审 PASS）。
 179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，done — 2026-10-20 独立复审 round1 FAIL 后 R1 修复 HTTP 边界契约，主控复核 PASS，档案 docs/task_runs/SCORE-005C-20261020-190000/）。
-179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，ready — SCORE-005C 2026-10-20 review PASS，按串行依赖释放；fixture-only）。
+179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，done — 2026-10-21 主控复核 PASS，档案 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt 与 docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md；fixture-only）。
 180. `SCORE-006`：研究评分接入端到端对抗回放（P1，blocked-human，依赖 SCORE-005 与 ZCode 正式发布的真实快照）。
 181. `FUND-001`：标的身份与公司画像硬门禁（P0，blocked-review，第一版待 FUND-001A 补修）。
 182. `FUND-002`：财务期间口径结构化与单季度确定性计算（P0，blocked-review，第一版待 FUND-004B 补修）。
