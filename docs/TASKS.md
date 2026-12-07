@@ -37,6 +37,18 @@
 
 SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不表示 review PASS。SCORE-005B~005D 现在继续 blocked-auto；仅在 A 的测试及独立 review 真正 PASS 后才按既有依赖规则解锁，本包不授权执行 B~D。PLAYBOOK 真实交易日、SCORE-006 真实快照及 Investoday 授权人工门禁均保持不变。全程 fixture/mock，不调用 live LLM、行情或飞书，不写生产数据库、知识库或海瑞目录，不自动 push；任何 P0/P1/P2 correctness finding、UNKNOWN、失败或来源不明脏树均停止。
 
+#### 2026-12-07 用户授权批次（Codex 订阅停用后的首轮，串行）
+
+| 顺序 | 事项 | 优先级 | 状态 | 说明 |
+|---|---|---|---|---|
+| 1 | `SCORE-001-R2` 快照测试日历腐坏补修 | P1 | done | 只改测试；2026-12-07 独立复审 PASS，门禁 555 passed |
+| 2 | 规则与子代理改动单独提交（非任务卡） | — | 待复审 | 5.4 复审 + 5.3-Flash 实现；先经 `independent-reviewer` 复审 |
+| 3 | `SCORE-006` 续做与收口 | P1 | in_progress | 在现有工作树续做；复审员改为 `independent-reviewer`；复审 PASS 后允许非验收提交，任务保持 `in_progress`；证据门禁改为恢复使用 TA 后指定交易日做真实回放，第二份正式快照待知识库侧发布 |
+| 4 | push 备份到 `myfork` | — | 待执行 | 第 2、3 项入库后各推一次（用户 2026-12-07 授权） |
+| 5 | `AUTO-009` 修复轮 4（ADR-008 B+C） | P1 | blocked-human | 预算已授权，排在 SCORE-006 入库之后；领取前按规则改为 ready |
+
+约束：单执行器串行；实现派 `flash-worker`（GLM-5.3-Flash），独立复审派 `independent-reviewer`（GLM-5.4，只读）；不调用 live LLM、不写生产数据库、不改 prompts、不改知识库；任何 P0/P1/P2 finding、测试失败或 UNKNOWN 立即停止。
+
 #### Z Code 连续开发批次（2026-09-10）
 
 本批次为历史 correctness finding 补修，先复现当前代码；若已修复，只补有价值的回归与证据，不重复重写。只有 C-001-R1 初始 ready，其余按依赖在独立 review 通过后释放。预计 210-340 分钟，仅为计划估计。
@@ -6765,6 +6777,24 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
   - 定向测试、API schema、前端 typecheck/build、旧报告回放及 `git diff --check` 全部通过。
   - 四卡全高 + 任一 veto 仍不得进入禁止阶段；评分缺失不出现伪精确 0 分或默认 HOLD。
 - **代码标注要求**：`# [SCORE-006] research_score_integration_e2e`
+
+### SCORE-001-R2: 快照测试日历腐坏补修（P1）
+- **描述**：SCORE-001/001B 的 3 条测试依赖真实“现在”作分析时间，而夹具 as_of 固定为 2026-07-13；loader 的 120 天过期安全网使它们自 2026-11-11 起必然得到 STALE。只改测试，让这 3 条不再依赖真实日历；不改生产 loader，不放宽过期阈值。
+- **优先级**：P1
+- **状态**：done — 2026-12-07 独立复审 PASS（无 P0/P1/P2，4 条 P3：2 条已修、1 条为档案收口、1 条为范围外观察）；门禁 555 passed（隔离环境），`git diff --check` 通过。档案见 `docs/task_runs/SCORE-001-R2-20261207-201239/task.md`。历史说明：2026-12-07 20:12 用户授权立项并领取，基线 `c5b1ce5`。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：true
+- **执行约束**：
+  - 只允许修改 `tests/test_score001_research_score_snapshot.py`、`tests/test_score001b_snapshot_api_adapter.py`；确有需要时可改 `tests/research_score_snapshot_fixtures.py`。
+  - 不改 `tradingagents/`、`api/` 生产代码，不改 `DEFAULT_STALE_AFTER_DAYS`，不删用例，不把断言放宽成任意状态都通过。
+- **实现要点**：
+  1. loader 用例保持“不传 analysis_time”这一被测行为，把 loader 模块的时钟冻结在夹具窗口内，再确定性断言 `HAS_DATA`。
+  2. 报告附件用例显式传 `trade_date`，候选富化用例在 item 里带日期字段，走生产回放历史数据时的确定性路径。
+  3. `TestLoaderStaleness` 保持不变，继续证明超过 120 天会降级 `STALE`。
+- **验收方式**：
+  - 原先失败的 3 条确定性通过；SCORE 门禁十文件加 `tests/test_deepseek_v41_upgrade.py` 在隔离环境（临时库、`KNOWLEDGE_ROOT` 指向空目录）全部通过；`git diff --check` 通过。
+- **代码标注要求**：`# [SCORE-001-R2] frozen_snapshot_clock`
 
 ## B. 待办
 

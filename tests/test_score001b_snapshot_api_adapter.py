@@ -408,8 +408,17 @@ class TestTradeFlowCandidateSnapshotEnrichment:
         from api.services import tradeflow_service as tfs
 
         root = build_snapshot_fixture_kb(tmp_path, include=["qualified"])
+        # [SCORE-001-R2] frozen_snapshot_clock：item 必须带日期字段。不带日期时
+        # _resolve_candidate_analysis_time 会回退到真实"当前时刻"（用的是
+        # tradeflow_service 模块级 datetime.now，随真实日历变化），固定
+        # as_of=2026-07-13 的夹具超过 120 天窗口后必得 STALE。走 trade_date
+        # 这条确定性路径：analysis_time=2026-07-20 15:00 CST，距 as_of 仅 7 天。
         with patch.object(tfs, "_resolve_knowledge_root", return_value=str(root)):
-            item = {"symbol": "605589.SH", "name": "圣泉集团"}
+            item = {
+                "symbol": "605589.SH",
+                "name": "圣泉集团",
+                "trade_date": "2026-07-20",
+            }
             result = tfs._enrich_candidate_with_research_score_snapshot(item)
 
         assert "research_score_snapshot" in result
@@ -417,6 +426,18 @@ class TestTradeFlowCandidateSnapshotEnrichment:
         assert snap is not None
         assert snap["status"] == STATUS_HAS_DATA
         assert snap["snapshot"] is not None
+
+        # [SCORE-001-R2] frozen_snapshot_clock：回退路径（item 不带任何日期 →
+        # 真实"当前时刻"）仍必须可用：状态只可能是 HAS_DATA 或 STALE（取决于
+        # 真实日历与夹具的 120 天窗口），不能是 FAILED 或 NO_DATA。
+        with patch.object(tfs, "_resolve_knowledge_root", return_value=str(root)):
+            fallback = tfs._enrich_candidate_with_research_score_snapshot(
+                {"symbol": "605589.SH", "name": "圣泉集团"}
+            )
+        assert fallback["research_score_snapshot"]["status"] in (
+            STATUS_HAS_DATA,
+            STATUS_STALE,
+        )
 
     def test_enrichment_without_snapshot(self, tmp_path: Path) -> None:
         """No snapshot → research_score_snapshot=None."""
@@ -514,8 +535,13 @@ class TestReportServiceSnapshotAttachment:
             return_value=str(root),
         ):
             result_data = {"some_key": "some_value"}
+            # [SCORE-001-R2] frozen_snapshot_clock：显式传报告交易日。不传
+            # trade_date 时 _resolve_report_analysis_time 会回退到真实"当前时刻"
+            # （函数内局部导入 datetime，测试无法冻结），固定 as_of=2026-07-13 的
+            # 夹具超过 120 天窗口后必得 STALE。trade_date=2026-07-20 →
+            # analysis_time=2026-07-20 15:00 CST，距 as_of 仅 7 天。
             enriched = attach_report_research_score_snapshot(
-                result_data, symbol="605589.SH"
+                result_data, symbol="605589.SH", trade_date="2026-07-20"
             )
 
         assert enriched is not None
@@ -523,6 +549,22 @@ class TestReportServiceSnapshotAttachment:
         assert enriched["some_key"] == "some_value"  # original preserved
         snap = enriched["research_score_snapshot"]
         assert snap["status"] == STATUS_HAS_DATA
+
+        # [SCORE-001-R2] frozen_snapshot_clock：回退路径（不传 trade_date → 真实
+        # "当前时刻"）仍必须可用：状态只可能是 HAS_DATA 或 STALE（取决于真实
+        # 日历与夹具的 120 天窗口），不能是 FAILED 或 NO_DATA。
+        with patch(
+            "tradingagents.dataflows.research_score_snapshot.default_knowledge_root",
+            return_value=str(root),
+        ):
+            fallback = attach_report_research_score_snapshot(
+                {"some_key": "some_value"}, symbol="605589.SH"
+            )
+        assert fallback is not None
+        assert fallback["research_score_snapshot"]["status"] in (
+            STATUS_HAS_DATA,
+            STATUS_STALE,
+        )
 
     def test_attach_without_snapshot(self, tmp_path: Path) -> None:
         """No snapshot → result_data unchanged."""

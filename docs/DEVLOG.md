@@ -1,5 +1,13 @@
 # 修改日志
 
+## 2026-12-07 | SCORE-001-R2 快照测试日历腐坏补修（独立复审 PASS）
+
+- 根因：SCORE-001/001B 的 3 条测试让生产代码取真实“现在”作分析时间，夹具 as_of 固定 2026-07-13，loader 的 120 天过期安全网使它们自 2026-11-11 起必然得到 STALE。
+- 修复（只改测试）：loader 用例冻结 loader 模块时钟，并钉住 `analysis_time == "2026-07-20T12:00:00+00:00"`；报告附件用例显式传 `trade_date`，候选富化用例带 `trade_date`；两条服务层用例各补一条回退路径断言（状态只能是 HAS_DATA 或 STALE）。生产代码、过期阈值、`TestLoaderStaleness` 均未改。
+- 证据：主会话复跑门禁 11 文件 `555 passed in 3.00s`（隔离环境，`KNOWLEDGE_ROOT` 指向空目录），`git diff --check` 退出码 0。实现方 `flash-worker`（GLM-5.3-Flash）；独立复审 `independent-reviewer`（GLM-5.4）：PASS，无 P0/P1/P2。复审员把时钟伪造到 2027、2035、2099 年各跑一遍门禁均为 555 passed，并用突变测试确认用例是因冻结时钟而通过。
+- P3 处置：候选路径“无法冻结”的注释已改准；已加 `analysis_time` 断言。同类日历依赖在 `tests/test_score001b_r1_snapshot_fixes.py` 与 `tests/test_score001b_snapshot_api_adapter.py` 另有 6 处，断言不看状态所以不会失败，未立项。
+- 档案：`docs/task_runs/SCORE-001-R2-20261207-201239/task.md`。
+
 ## 2026-10-17 | SCORE-005A 修复轮 6 独立复审 PASS，闭环提交（auto-dev-loop 续跑）
 
 - **Task**: SCORE-005A 修复轮 6 续跑（2026-10-16 CONTINUE.md 指令）——重试独立复审，PASS 后提交

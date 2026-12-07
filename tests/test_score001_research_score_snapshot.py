@@ -430,6 +430,31 @@ class TestDraftsExclusion:
 # ── 多版本 / 时序 / 时间穿越 ─────────────────────────────────────────
 
 
+# [SCORE-001-R2] frozen_snapshot_clock
+# 夹具 qualified 的 as_of 固定为 2026-07-13，loader 侧过期安全网
+# DEFAULT_STALE_AFTER_DAYS=120：analysis_time 距 as_of 超 120 天即降级 STALE。
+# 不传 analysis_time 时 loader 用模块级 datetime.now(timezone.utc) 取真实
+# "当前时刻"，从 2026-11-11 起夹具必然 STALE，用例随真实日历腐坏。因此把
+# loader 模块的 datetime 名字替换为下面的子类，将"现在"冻结在
+# 2026-07-20 12:00 UTC（夹具 120 天窗口内），被测行为
+# "不传 analysis_time → 取 now"保持不变，且断言确定。仅本文件使用。
+class _FrozenSnapshotDatetime(datetime):
+    """datetime 子类：now() 恒返回 2026-07-20 12:00 UTC。"""
+
+    @classmethod
+    def now(cls, tz=None):
+        fixed = cls(2026, 7, 20, 12, 0, 0, tzinfo=timezone.utc)
+        if tz is not None:
+            return fixed.astimezone(tz)
+        return fixed
+
+
+@pytest.fixture()
+def _frozen_snapshot_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """冻结 loader 模块时钟：只替换 research_score_snapshot.datetime。"""
+    monkeypatch.setattr(rss, "datetime", _FrozenSnapshotDatetime)
+
+
 class TestMultiVersionTimeTravel:
     """同标的多版本严格按 analysis_time 选择，未来快照不穿越。"""
 
@@ -467,12 +492,21 @@ class TestMultiVersionTimeTravel:
         assert result.snapshot is None
         assert any("未来" in e for e in result.errors)
 
-    def test_analysis_time_none_uses_now(self, tmp_path: Path) -> None:
-        # 不传 analysis_time → 用当前时间；fixture 是 2026-07-13，当前显然更晚。
+    def test_analysis_time_none_uses_now(
+        self, tmp_path: Path, _frozen_snapshot_clock: None
+    ) -> None:
+        # [SCORE-001-R2] frozen_snapshot_clock：不传 analysis_time → loader 用模块级
+        # datetime.now(timezone.utc) 取"当前时刻"。冻结后"当前时刻"固定为
+        # 2026-07-20 12:00 UTC，距夹具 as_of=2026-07-13 仅 7 天，未超过
+        # DEFAULT_STALE_AFTER_DAYS=120，故确定性 HAS_DATA；不冻结则真实日历
+        # 超过 120 天后本用例必得 STALE。
         root = build_snapshot_fixture_kb(tmp_path, include=["qualified"])
         result = query_research_score_snapshot(str(root), symbol="605589.SH")
-        # 仍可能命中（除非真实当前时间早于 2026-07-13；此时为 NO_DATA，也合法）。
-        assert result.status in (STATUS_HAS_DATA, STATUS_NORMAL_NO_DATA)
+        assert result.status == STATUS_HAS_DATA
+        # [SCORE-001-R2] frozen_snapshot_clock：钉住 loader 实际使用的分析时刻
+        # 就是冻结值。analysis_time 字段是 isoformat 字符串，冻结时钟
+        # 2026-07-20 12:00 UTC 序列化为 "2026-07-20T12:00:00+00:00"。
+        assert result.analysis_time == "2026-07-20T12:00:00+00:00"
 
 
 # ── loader 侧过期安全网 ──────────────────────────────────────────────
