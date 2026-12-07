@@ -898,16 +898,14 @@ class TestAcceptanceTFP0003:
         assert "UNCLASSIFIED_DATA_GAP" in types
 
     def test_no_prod_db_written(self, e2e_db):
-        prod_db = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tradingagents.db")
-        if os.path.exists(prod_db):
-            conn = sqlite3.connect(prod_db)
-            try:
-                row = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tradeflow_candidates'").fetchone()
-                assert row[0] == 0, "tradeflow_candidates should not exist in prod DB"
-            except Exception:
-                pass
-            finally:
-                conn.close()
+        # Never open the production DB here (the conftest guard would fail the
+        # run); assert the resolved path instead.
+        from pathlib import Path
+
+        from api.services.tradeflow_service import _get_tradeflow_db_path
+        from tests.conftest import PROD_TF_DB
+
+        assert Path(_get_tradeflow_db_path()).resolve() != PROD_TF_DB
 
     def test_no_prompts_changed(self):
         prompts_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tradingagents", "prompts")

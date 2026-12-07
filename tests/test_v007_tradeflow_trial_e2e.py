@@ -939,21 +939,19 @@ class TestSafetyConstraints:
         assert True
 
     def test_no_prod_db_written(self, e2e_db):
-        prod_db = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "tradingagents.db",
+        # 不打开生产库（tests/conftest.py 的硬拦截会让用例直接失败）；
+        # 改为断言解析后的路径都不是生产库。
+        from pathlib import Path
+
+        from api.services.tradeflow_service import (
+            _get_prod_db_path,
+            _get_tradeflow_db_path,
         )
-        if os.path.exists(prod_db):
-            conn = sqlite3.connect(prod_db)
-            try:
-                row = conn.execute(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tradeflow_paper_trades'"
-                ).fetchone()
-                assert row[0] == 0, "tradeflow_paper_trades should not exist in prod DB"
-            except Exception:
-                pass
-            finally:
-                conn.close()
+        from tests.conftest import PROD_DB, PROD_TF_DB
+
+        assert Path(e2e_db).resolve() != PROD_DB
+        assert Path(_get_prod_db_path()).resolve() != PROD_DB
+        assert Path(_get_tradeflow_db_path()).resolve() != PROD_TF_DB
 
     def test_no_prompts_changed(self):
         prompts_dir = os.path.join(
@@ -1227,15 +1225,17 @@ class TestTrialReport:
         assert "触发后如何记录" in report
         assert "盘后结果如何" in report
 
-    def test_report_written_to_docs(self, e2e_db):
-        """Write the acceptance report to docs/tradeflow_trial_acceptance.md."""
+    def test_report_written_to_docs(self, e2e_db, tmp_path):
+        """Render the acceptance report and write it to tmp_path.
+
+        2026-12-07 起 no longer writes docs/tradeflow_trial_acceptance.md:
+        tests must not touch tracked files under docs/ (rewriting them
+        dirtied the work tree during full-suite runs).
+        """
         results = _run_trial_checks(e2e_db)
         assert all(r.passed for r in results)
         report = _render_trial_report(results)
-        report_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "docs", "tradeflow_trial_acceptance.md",
-        )
+        report_path = os.path.join(str(tmp_path), "tradeflow_trial_acceptance.md")
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(report)
         assert os.path.exists(report_path)

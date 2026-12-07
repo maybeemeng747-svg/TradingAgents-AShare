@@ -27,13 +27,32 @@
 
 1. 记录 task id、任务标题、允许/禁止路径、依赖和验收命令。
 2. 将本任务状态改为 `in_progress`，创建 `docs/task_runs/<TASK_ID>-<TIMESTAMP>/task.md`。
-3. 使用第一性原理确认最小必要行为，再实现代码。
-4. 运行任务指定测试、相关回归和 `git diff --check`。
-5. 更新 `docs/DEVLOG.md` 和运行档案，记录真实命令、退出码、失败与未知项。
-6. 运行独立审查：`codex review --uncommitted`。不得把 Z Code 自审替代 Codex review。
-7. 发现 P0/P1/P2 correctness finding 时修复并重新测试、重新 review，最多两轮；仍不通过则停止为 `NEEDS_HUMAN`。
-8. review UNKNOWN、超时、额度、认证或配置失败时，不提交、不标 done、不释放下游。
-9. 仅当测试通过且 review 无 P0/P1/P2 correctness finding，才允许选择性暂存本任务文件、提交、标记 done，并运行依赖释放检查。
+3. 使用第一性原理确认最小必要行为，把任务卡要点、允许/禁止路径、验收命令和实现思路写成派发说明。
+4. 派发前只取两样基线存入运行档案：`protected` 红线路径快照 `scripts/subagent_guard.py protected`，`git status --short` 基线。
+5. 派发 `flash-worker` 子代理实现代码与测试（见「模型分工」）。
+6. 实现工返回后先过守卫，再做核验：`git rev-parse HEAD` 未变、`git diff --cached` 为空、`git status --short` 与基线相比新增改动只落在任务允许路径、`protected` 快照前后一致；然后主会话自己读完整 diff，用 `scripts/isolated_pytest.sh` 重跑任务指定测试、相关回归和 `git diff --check`。`protected` 不一致时先查清是不是常驻服务自身的写入（线上后端和调度器会写生产库的 WAL 和日志），查不清来源即停止为 `NEEDS_HUMAN`；其余任何一项不符也停止为 `NEEDS_HUMAN`。
+7. 更新 `docs/DEVLOG.md` 和运行档案，记录真实命令、退出码、失败与未知项。
+8. 派发独立复审：派发前取 `protected` 快照与 `scope` 指纹存档，派 `independent-reviewer` 子代理（GLM-5.4、全新上下文、只读）复审本任务 diff。复审员返回后同样先过守卫：HEAD、暂存区、`scope` 指纹任一项变了则结论作废、重派；`protected` 快照不一致时先查来源——测试或复审期间的写入属于红线事件，查不清来源即停止为 `NEEDS_HUMAN`，用户正常使用线上服务造成的生产库 WAL 写入不算。报告落盘用 `cp` 把 ZCode 记录的子代理输出文件原样复制到 `docs/reviews/<TASK_ID>-<YYYYMMDD>-independent-review.md`，不手工转写；然后用 `scripts/parse_independent_review.py` 判定。主会话逐条读发现并复核，但无权改判。
+9. 判定与处置：
+   - 解析器判 `PASS`：继续第 10 步。
+   - 判 `FAIL`：修复后重新测试、重新派发复审，最多两轮；仍不通过则停止为 `NEEDS_HUMAN`。主会话认为某条 finding 不成立时，只能把理由发回复审员，由复审员给出新的报告；不能自行忽略，也不能据此提交。
+   - 判 `UNKNOWN`（复审员给不出结论、门禁跑不了、超时、额度或配置失败）：不提交、不标 done、不释放下游。
+   - 实现工返回 `PARTIAL`、`BLOCKED` 或 `FAILED`：属于实现问题就改写派发说明重派，最多两轮；属于需求、范围或规则问题就停止为 `NEEDS_HUMAN`。
+10. 仅当测试通过且解析器判 `PASS`，才允许选择性暂存本任务文件、提交、标记 done，并运行依赖释放检查。暂存后用 `scripts/subagent_guard.py index --against <scope 快照> --allow-extra docs/TASKS.md docs/DEVLOG.md docs/reviews/<复审报告> <运行档案路径> -- <复审范围路径>` 核对：暂存内容与复审前一致，收口文档与本任务复审报告用 `--allow-extra` 显式豁免；出现 `UNREVIEWED_STAGED` 即停，查明后再继续。
+
+## 模型分工
+
+2026-12-07 起执行，依据智谱官方运营 2026-11-23 的模型搭配建议：5.4 规划与审查，5.3-Flash 执行。Codex 订阅停用期间按此分工；用户另有指示时以指示为准。
+
+- 主会话（GLM-5.4）亲自做：`git status` 检查、领取任务、改 `docs/TASKS.md` 状态、创建和补全运行档案、更新 `docs/DEVLOG.md`、写派发说明、划定复审范围、核验子代理返回值、复核复审发现、决定是否标记 done，以及一切 git 暂存和提交。
+- 交给 `flash-worker` 子代理做（GLM-5.3-Flash，可写）：任务范围内的实现、补测试、跑隔离回归。定义在 `.zcode/agents/flash-worker.md`。
+- 独立复审交给 `independent-reviewer` 子代理（GLM-5.4，只读，全新上下文）。定义在 `.zcode/agents/independent-reviewer.md`。
+- 两个子代理的返回值都是待核验输入。复审结论的唯一有效证据是复审报告原文加 `scripts/parse_independent_review.py` 的判定；主会话复核发现是为了决定怎么修，不是重新裁决。不得用主会话自审或 `flash-worker` 的自述替代独立复审。
+- 两个子代理的禁令都只写在提示词里，工具层面拦不住：ZCode 对项目级子代理定义不提供只读权限模式，Bash 能写任意路径。所以每次派发前后都用 `scripts/subagent_guard.py` 做机械核对。这些核对只能发现 git 可见面和红线路径上的越界，不是工具级拦截。
+- 结论绑定树状态：复审范围在派出后到提交前不得改动，范围指纹变了结论就作废。同一工作树同一时间只允许一个会改文件或运行测试的子代理；子代理运行期间主会话不改它范围内的文件、也不自己跑测试；复审期间不派实现工。理由：门禁结果取决于整棵树，范围指纹只覆盖手选路径。
+- 返工直接点名同一个 `flash-worker` 子代理，保留上下文；复审重派可以续用同一个复审员（它只保留自己上一轮的报告，没有见过实现过程），但不得把实现工会话或主会话的推理过程交给它。
+- 每次模型调用都会重发整段会话上下文。长测试输出这类大段原始内容，优先让子代理提取要点；任务 diff 和复审发现，主会话必须自己读全文。
+- 如实记录同厂商局限：实现工是 GLM-5.3-Flash，复审员和主会话都是 GLM-5.4。复审员与实现者之间是模型版本不同加上下文隔离；复审员与写派发说明、定复审范围、决定 done 的主会话是同一个模型，只有上下文隔离。这不是厂商隔离。涉及持仓真源、生产数据真源或人工门禁的改动，用户可以另行要求异厂商复审。
 
 ## 连续模式
 
@@ -52,3 +71,17 @@
 - 不修改 `tradingagents/prompts/`，除非任务卡和用户明确批准。
 - 不用 fixture 冒充真实数据，不把失败、未查询、权限不足或字段缺失写成数值 0。
 - 不覆盖用户已有修改，不使用 destructive git 命令。
+- Codex 订阅停用期间不运行 `codex review`，也不启动仍依赖它的 `scripts/auto_dev_loop.sh`。
+- 测试一律用 `scripts/isolated_pytest.sh` 跑。它保证：空的 `KNOWLEDGE_ROOT` 与 `AUTO_DEV_KNOWLEDGE_ROOT`、`DATABASE_URL` 与 `TRADEFLOW_DB_PATH` 指向临时库、独立的 pytest basetemp 临时目录、关闭插件自动加载并清空 `PYTEST_ADDOPTS`、占位 LLM 密钥。不隔离的话，走真实 `create_report` 的测试会全量扫描真实的 `~/Documents/knowledge`，门禁耗时随知识库体积增长，结果也依赖仓库外内容。
+- `tests/conftest.py` 另有默认隔离与硬拦截：测试进程里凡是解析到生产 `tradingagents.db` / `tradeflow.db` 的 `sqlite3.connect` 会抛 `TA_PYTEST_PROD_DB_GUARD` 异常使该用例失败；这属于红线事件——停、跑 `protected`、报告，不得绕过或改写用例去迁就。`api/main.py` 启动时仍会对仓库根 `tradeflow.db` 调一次 `init_db`，测试里由硬拦截拦下并被启动代码按既有 try/except 记为 skipped。
+- 占位的只是 LLM 密钥；`api/main.py` 的 `load_dotenv()` 仍会把 `.env` 里其它凭据带进测试进程，测试不得调用那些接口。
+- 不运行全量 `tests/`。2026-12-07 修复前的全量运行留下 25 个失败且没有绿色基线，旧用例当时会重写 `eval_results/` 下的日志、重新生成 `docs/` 下 4 份已跟踪的试用验收文档（这两类已随本次改动修复）；修复后仍有 22 个既有失败，套件也仍有下面列出的副作用。确需全量证据时，在临时副本里跑（2026-12-07 实证过的配方，命令原样）：
+
+  ```bash
+  SRC=/Users/maybee/TradingAgents-AShare; DST="$(mktemp -d /tmp/ta-suite-copy.XXXXXX)"
+  rsync -a --exclude='.git' --exclude='.venv' --exclude='node_modules' --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' --exclude='.env' --exclude='.env.*' --exclude='logs' --exclude='var/db_backups' --exclude='__pycache__' --exclude='.opencode' --exclude='.codegraph' --exclude='.pytest_cache' "$SRC/" "$DST/"
+  (cd "$DST" && PYTHON="$SRC/.venv/bin/python" scripts/isolated_pytest.sh tests/ -q --tb=line -p no:cacheprovider); rm -rf "$DST"
+  ```
+
+  要点：必须排除 `.env*`（凭据不外带）与 `*.db*`（生产库不外带）；必须显式传 `PYTHON`（副本里没有 `.venv`）；脚本以自身所在目录为仓库根，所以副本里没有生产库可写；跑完删除副本。已实证的副作用清单（2026-12-07 副本运行）：仍会在 `docs/tradeflow_reviews/` 重写 3 份复盘文档（内容与 HEAD 相同）、在 `tradingagents/portfolio/analysis/delta_log/` 写 3 个 JSON、重写 `.cache/knowledge_cache.json`（生产缓存带根目录校验，下次使用会自动重建）；副本里会多出 2 条 `test_auto005_db_hygiene_preflight` 失败（依赖副本里没有的东西），属已知噪音。
+- 前端 dev server 常驻运行并热加载当前工作树，前端改动会立即出现在线上界面；后端和调度器在进程重启时加载当前工作树。

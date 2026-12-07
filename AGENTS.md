@@ -20,9 +20,12 @@ A股智能投研多智能体系统，基于 LangGraph + LangChain 构建，模�
   │     ├── 简单任务：直接 exec 执行（git/python/npm）
   │     └── 复杂任务：sessions_spawn 子 agent 或调用 OpenCode 执行
   │
-  ├── Z Code（主力代码执行器）── 读取项目任务真源 → 改代码 → 跑测试 → 输出候选 diff
+  ├── Z Code（主力代码执行器）── 读取项目任务真源 → 主会话（GLM-5.4）规划与核验 →
+  │     flash-worker 子代理（GLM-5.3-Flash）改代码、跑测试 → 输出候选 diff
   │
-  ├── Codex（独立审查者）── 核验 diff、测试、失败路径与任务状态 → PASS / 打回
+  ├── 独立审查者 ── 核验 diff、测试、失败路径与任务状态 → PASS / 打回
+  │     当前为 Z Code 内的 independent-reviewer 子代理（GLM-5.4、全新上下文、只读）；
+  │     2026-12-07 之前为 Codex（`codex review`，订阅已停用）
   │
   └── OpenCode（兼容执行器）── 仅在既有自动开发脚本或用户明确指定时使用
 ```
@@ -35,7 +38,7 @@ A股智能投研多智能体系统，基于 LangGraph + LangChain 构建，模�
 - 新会话先执行项目级 `/tasks`；命令定义在 `.zcode/commands/tasks.md`。
 - Z Code 的稳定规则在 `.zcode/rules/tradingagents-development.md`，人工操作说明在 `docs/ZCODE_HANDOFF.md`。
 - `docs/TASKS.md` 是唯一任务状态真源。没有 `status=ready` 时只汇报，不写代码、不自行创造或释放任务。
-- Z Code 负责实现与测试，Codex 负责独立 review；review 通过前不得提交、标记 done 或释放下游任务。
+- Z Code 负责实现与测试，独立审查者负责独立复审；复审通过前不得提交、标记 done 或释放下游任务。
 
 ## 开发与验收思维模式
 
@@ -49,7 +52,7 @@ A股智能投研多智能体系统，基于 LangGraph + LangChain 构建，模�
 - 验收时默认假设：会遗漏的边界一定会遗漏，会被误用的字段一定会被误用，会超时/缺数据/脏状态的路径一定会发生。
 - 重要改动必须至少从三类视角审查：实现者视角、用户操作视角、风控/数据真实性视角；必要时让不同 AI/Agent 分别做 diff review、测试回放和失败路径检查。
 - 测试要覆盖失败、空数据、旧数据、字段缺失、重复执行、非交易日、脏工作区、接口顺序、状态迁移等最容易出事的路径。
-- Codex review 或人工 review 必须优先找 P0/P1 风险，而不是复述功能亮点；发现问题先打回修复，再谈提交。
+- 独立复审或人工 review 必须优先找 P0/P1 风险，而不是复述功能亮点；发现问题先打回修复，再谈提交。
 
 ## 必读文件（任何 coding agent 开始任务前）
 
@@ -108,9 +111,10 @@ TradingAgents-AShare/
 
 ### Z Code 直接开发方式
 - 在 Z Code 中打开项目根目录后运行 `/tasks` 查看可领取任务。
-- 用户明确要求连续开发时，执行 `/tasks run`；每次只处理一个 `ready` 任务，并在通过测试和独立 Codex review 后再进入下一项。
-- 任一 review 为 UNKNOWN/超时/配置失败，或出现 P0/P1/P2 correctness finding、测试失败、脏工作区来源不明，立即停止并标记 `NEEDS_HUMAN`。
-- Z Code 不得自动 push，也不得把自己的说明当作 Codex review 结果。
+- 模型分工（2026-12-07 起，Codex 订阅停用期间）：主会话（GLM-5.4）负责规划、核验与结论；实现派给 `flash-worker`（GLM-5.3-Flash）；独立复审派给 `independent-reviewer`（GLM-5.4、只读、全新上下文）。两个子代理的返回值都是待核验输入。定义在 `.zcode/agents/`，细则见 `.zcode/rules/tradingagents-development.md`「模型分工」。
+- 用户明确要求连续开发时，执行 `/tasks run`；每次只处理一个 `ready` 任务，并在通过测试和独立复审后再进入下一项。
+- 脏工作区来源不明，或 review 为 UNKNOWN/超时/配置失败：立即停止并标记 `NEEDS_HUMAN`。出现 P0/P1/P2 correctness finding 或测试失败：按 `.zcode/rules/tradingagents-development.md` 修复并重新复审，最多两轮；仍不通过则停止并标记 `NEEDS_HUMAN`。
+- Z Code 不得自动 push。独立复审结论的唯一有效证据是复审报告原文加 `scripts/parse_independent_review.py` 的判定；主会话不得改判，也不得把自己的说明或子代理的自述当作复审结果。
 
 ## 安全红线
 

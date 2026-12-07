@@ -112,9 +112,19 @@ def sample_candidate():
     return c
 
 
-def test_default_tradeflow_db_path_points_to_project_root():
-    assert _get_tradeflow_db_path().endswith("TradingAgents-AShare/tradeflow.db")
-    assert not _get_tradeflow_db_path().endswith("TradingAgents-AShare/api/tradeflow.db")
+def test_default_tradeflow_db_path_points_to_project_root(monkeypatch):
+    # 期望值从服务模块位置向上三级推导仓库根，不写死仓库文件夹名
+    # （rsync 临时副本里目录名不同）。纯路径解析，不开任何库；
+    # 先丢弃测试隔离注入的 TRADEFLOW_DB_PATH 再取默认值。
+    import api.services.tradeflow_service as _tf_service
+    from pathlib import Path
+
+    repo_root = Path(_tf_service.__file__).resolve().parents[2]
+    monkeypatch.delenv("TRADEFLOW_DB_PATH", raising=False)
+    default_path = Path(_get_tradeflow_db_path()).resolve()
+    assert default_path == (repo_root / "tradeflow.db").resolve()
+    # 不指向 api/tradeflow.db
+    assert default_path != (repo_root / "api" / "tradeflow.db").resolve()
 
 
 def test_legacy_tradeflow_candidate_schema_does_not_500(tmp_path):

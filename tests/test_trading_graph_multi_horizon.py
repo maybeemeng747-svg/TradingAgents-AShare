@@ -116,6 +116,12 @@ class TestBuildHorizonResult:
 class TestPropagateAsync:
     def setup_method(self):
         self.ta = _make_mock_graph_class()
+        # propagate_async 尾部会无条件调用 _log_state_dual / _log_state，
+        # 以 cwd 相对路径把结果写进 eval_results/{ticker}/TradingAgentsStrategy_logs/
+        # （受保护的红线目录）。这些用例只验证返回值与调用契约，不验证落盘，
+        # 因此在实例上把两处落盘方法遮蔽为空操作，避免测试运行重写真实文件。
+        self.ta._log_state_dual = lambda *args, **kwargs: None
+        self.ta._log_state = lambda *args, **kwargs: None
 
     def _fake_state(self, horizon: str) -> dict:
         return {

@@ -56,7 +56,7 @@ P3   → 盘后 Review + 策略命中率复盘
 - 不跨任务做大重构
 - 不自由发挥做不在任务池里的功能
 - 不把 `REQUEST_TASKS` 草案自动改成 `ready`
-- **不跳过 Codex review** — 任何 commit 之前必须跑 `codex review --uncommitted`，无论自动还是手动（2026-06-04 教训：手动恢复测试失败时漏了 PERF-004 和 DATA-P1-SOURCE-GAP-AUDIT 的 review）
+- **不跳过独立复审** — 任何代码 commit 之前必须取得独立复审 PASS，无论自动还是手动（2026-06-04 教训：手动恢复测试失败时漏了 PERF-004 和 DATA-P1-SOURCE-GAP-AUDIT 的 review）。Codex 订阅停用期间（2026-12-07 起）通道是 ZCode 内的 `independent-reviewer`，判定以 `scripts/parse_independent_review.py` 为准；`scripts/auto_dev_loop.sh` 仍内置 `codex review`，停用期间不得启动
 
 ## 无任务时的 REQUEST_TASKS 协议
 
@@ -130,14 +130,18 @@ Codex 审核时不只看 diff，还要同时检查：
 
 没有写清验收命令的任务，自动开发只能按默认 smoke 测试执行，不能自行扩大到全量 pytest、全市场扫描或深度 TA。
 
-### 强制 Codex Review 规则（2026-06-04）
+### 强制独立复审规则（2026-06-04 制定，2026-12-07 调整通道）
 
-**任何代码 commit 之前，必须先跑 `codex review --uncommitted`。**
+**任何代码 commit 之前，必须先取得独立复审 PASS。**
+
+判定口径：复审报告原文加 `scripts/parse_independent_review.py` 的判定，退出码 0 才算 PASS；FAIL、UNKNOWN 都不允许提交。主会话和执行器都不得改判。
+
+当前通道（Codex 订阅停用期间，2026-12-07 起）：ZCode 内的 `independent-reviewer` 子代理（GLM-5.4、只读、全新上下文），流程见 `.zcode/rules/tradingagents-development.md`。Codex 订阅恢复后是否切回 `codex review`，由用户指定；未指定前沿用当前通道。
 
 适用范围：
-- 自动开发循环（脚本已内置）
+- 自动开发循环：`scripts/auto_dev_loop.sh` 仍内置 `codex review`，停用期间不得启动；恢复自动循环前须先把它的复审步骤接到当前通道
 - 手动恢复测试失败后的提交
-- 主控/OpeNClaw/OpenCode/Codex 任何一方的提交
+- 主控/OpenClaw/OpenCode/ZCode 任何一方的提交。ZCode 之外的执行器没有该子代理，提交前须由用户在 ZCode 里派发复审，或等待 Codex 恢复
 - bugfix、hotfix、半成品收尾
 
 不可跳过的情况：

@@ -37,13 +37,13 @@ git status --short --branch
 ## 参数为 TASK-ID
 
 - 仅当该任务当前为 `ready` 且依赖满足时执行。
-- 严格按项目规则完成实现、测试、运行档案和独立 Codex review。
+- 严格按项目规则完成实现、测试、运行档案和独立复审（`independent-reviewer`，见 `.zcode/rules/tradingagents-development.md`「模型分工」）。
 - 非 ready、依赖不满足或存在状态冲突时停止，不擅自改状态。
 
 ## 参数为 run
 
 - 进入连续模式，按 P0 到 P3、同优先级按文档顺序领取。
-- 一次只处理一个任务并完成测试与 Codex review 闭环。
+- 一次只处理一个任务并完成测试与独立复审闭环。
 - PASS 后选择性提交并重新读取任务池；失败、UNKNOWN、超时、额度或配置异常立即停止。
 - 不自动 push，不调用 live LLM，不写生产数据库，不修改知识库或其他项目。
 

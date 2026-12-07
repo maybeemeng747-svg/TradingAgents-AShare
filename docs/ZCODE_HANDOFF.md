@@ -14,17 +14,19 @@
 可直接发送：
 
 ```text
-你现在接管 TradingAgents-AShare 的代码实现工作。当前工作区必须是
+你现在接管 TradingAgents-AShare 的开发编排工作。当前工作区必须是
 /Users/maybee/TradingAgents-AShare。先执行 /tasks，只读核对 git 状态、项目规则和
-docs/TASKS.md；没有 ready 任务就停止，不要自行创建或释放任务。你负责实现与测试，
-Codex 负责独立 review。任何测试失败、P0/P1/P2 finding、review UNKNOWN/超时、脏树
-来源不明都要停止为 NEEDS_HUMAN。不得自动 push、不得读取或输出密钥、不得写生产
-数据库、不得修改 prompts。用户明确说“开始连续开发”后再执行 /tasks run。
+docs/TASKS.md；没有 ready 任务就停止，不要自行创建或释放任务。按「模型分工」执行：
+你（主会话，GLM-5.4）负责规划、核验与结论，实现派给 flash-worker（GLM-5.3-Flash），
+独立复审派给 independent-reviewer（GLM-5.4，只读）。脏树来源不明、review UNKNOWN/超时/配置失败要
+立即停止为 NEEDS_HUMAN；测试失败或 P0/P1/P2 finding 按规则修复并重新复审，最多两轮，仍不通过才停止。
+复审结论以复审报告原文加 scripts/parse_independent_review.py 的判定为准，你无权改判。不得自动 push、
+不得读取或输出密钥、不得写生产数据库、不得修改 prompts。用户明确说“开始连续开发”后再执行 /tasks run。
 ```
 
 ## 连续开发
 
-任务池已经由 Codex/人工释放出 `ready` 后，发送：
+任务池出现 `ready` 任务后（人工解除门禁，或上游任务 PASS 后自动释放），发送：
 
 ```text
 /tasks run
@@ -35,11 +37,13 @@ Z Code 应按以下闭环逐项执行：
 ```text
 clean tree
   -> 读取一个 ready 任务
-  -> in_progress + 运行档案
-  -> 实现
-  -> 定向测试和必要回归
-  -> codex review --uncommitted
-  -> PASS 后选择性提交并标 done
+  -> in_progress + 运行档案 + 派发说明
+  -> flash-worker 实现（GLM-5.3-Flash）
+  -> 守卫：HEAD/暂存区未变、红线快照一致、改动只在允许路径 → 主会话读 diff、重跑隔离测试
+  -> 更新 DEVLOG 与运行档案
+  -> 取范围指纹与 protected 快照 → independent-reviewer 独立复审（GLM-5.4，只读）→ 守卫：HEAD/暂存区未变、范围指纹与红线快照一致
+  -> 报告原文存 docs/reviews/ → parse_independent_review.py 判定
+  -> PASS 后选择性提交并标 done（index 核对加 --allow-extra 豁免收口文档 docs/TASKS.md、docs/DEVLOG.md、运行档案；出现 UNREVIEWED_STAGED 即停）
   -> 释放满足依赖的下一项
   -> 重新检查 clean tree
 ```
@@ -48,6 +52,7 @@ clean tree
 
 ## 当前注意事项
 
+- 2026-12-07：Codex 订阅停用，独立复审改为 ZCode 内 `independent-reviewer`（GLM-5.4）子代理，实现改为 `flash-worker`（GLM-5.3-Flash）子代理，定义在 `.zcode/agents/`，分工细则见 `.zcode/rules/tradingagents-development.md`「模型分工」。`scripts/auto_dev_loop.sh` 仍依赖 `codex review`，停用期间不要启动。改动 `.zcode/agents/` 后先各派一次只读冒烟确认子代理已加载（2026-12-07 实测新建定义会热加载进当前会话；派发报 agent type not found 时新开会话）。
 - 2026-09-10 已释放 C-001-R1，后续七项按 `docs/TASKS.md` 新批次依赖领取；每次启动仍须重新运行解析器核对实时状态。
 - 连续开发会增加本地提交，push 仍由用户决定。
 - 重复任务详情已改为历史说明；历史实现提交不等于补修验收通过，按 `-R1` 当前任务卡执行。

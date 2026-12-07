@@ -1307,16 +1307,13 @@ class TestTrialReport:
         assert "不构成投资建议" in report
         assert "runtime_tier" in report
 
-    def test_report_written_to_docs(self, e2e_db, e2e_sqla_session):
-        """将验收报告写入 docs/tradeflow_trial_acceptance_v3.md。"""
+    def test_report_written_to_docs(self, e2e_db, e2e_sqla_session, tmp_path):
+        """渲染验收报告并写入 tmp_path（不再写 docs/ 已跟踪文档）。"""
         results = _run_trial_checks(e2e_db, e2e_sqla_session)
         assert all(r.passed for r in results), \
             f"Cannot write report with failed steps: {[r.step for r in results if not r.passed]}"
         report = _render_trial_report(results)
-        report_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "docs", "tradeflow_trial_acceptance_v3.md",
-        )
+        report_path = os.path.join(str(tmp_path), "tradeflow_trial_acceptance_v3.md")
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(report)
         assert os.path.exists(report_path)

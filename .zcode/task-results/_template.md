@@ -2,7 +2,7 @@
 task_id: TASK-ID
 status: needs_review
 commit: ""
-codex_review: not_run
+independent_review: not_run
 ---
 
 # Z Code 任务回执
@@ -17,10 +17,12 @@ codex_review: not_run
 - 退出码：
 - 结果：
 
-## Codex Review
+## 独立复审
 
-- 命令：`codex review --uncommitted`
-- 结果：`NOT_RUN | PASS | FINDINGS | UNKNOWN`
+- 复审员：`independent-reviewer`（GLM-5.4，只读，全新上下文）
+- 报告原文：`docs/reviews/<TASK_ID>-<YYYYMMDD>-independent-review.md`
+- 判定：`scripts/parse_independent_review.py <报告原文>` 的标准输出与退出码
+- 结果：`NOT_RUN | PASS | FINDINGS | UNKNOWN`（解析器 FAIL 记为 FINDINGS）
 - 档案：
 
 ## 遗留风险

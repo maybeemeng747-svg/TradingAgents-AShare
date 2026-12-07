@@ -1143,23 +1143,16 @@ class TestSafetyConstraints:
 
     def test_no_prod_db_written(self, e2e_db):
         """不写 tradingagents.db。"""
-        prod_db = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "tradingagents.db",
-        )
-        if os.path.exists(prod_db):
-            conn = sqlite3.connect(prod_db)
-            try:
-                row = conn.execute(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='tradeflow_paper_trades'"
-                ).fetchone()
-                # 表可以存在（其它测试可能创建过），但 e2e_db 路径必须不在生产目录
-                assert e2e_db != prod_db
-                assert "v008_tradeflow" in e2e_db
-            except Exception:
-                pass
-            finally:
-                conn.close()
+        # 不打开生产库（tests/conftest.py 的硬拦截会让用例直接失败）；
+        # 改为断言解析后的路径都不是生产库。
+        from pathlib import Path
+
+        from api.services.tradeflow_service import _get_prod_db_path
+        from tests.conftest import PROD_DB
+
+        assert Path(e2e_db).resolve() != PROD_DB
+        assert Path(_get_prod_db_path()).resolve() != PROD_DB
+        assert "v008_tradeflow" in e2e_db
 
     def test_no_forbidden_words_in_candidates(self, e2e_db):
         result = get_candidates(EFFECTIVE_TRADE_DATE, tf_db_path=e2e_db)
@@ -1498,16 +1491,13 @@ class TestTrialReport:
         # 合规确认
         assert "不构成投资建议" in report
 
-    def test_report_written_to_docs(self, e2e_db):
-        """将验收报告写入 docs/tradeflow_trial_acceptance_v2.md。"""
+    def test_report_written_to_docs(self, e2e_db, tmp_path):
+        """渲染验收报告并写入 tmp_path（不再写 docs/ 已跟踪文档）。"""
         results = _run_trial_checks(e2e_db)
         assert all(r.passed for r in results), \
             f"Cannot write report with failed steps: {[r.step for r in results if not r.passed]}"
         report = _render_trial_report(results)
-        report_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "docs", "tradeflow_trial_acceptance_v2.md",
-        )
+        report_path = os.path.join(str(tmp_path), "tradeflow_trial_acceptance_v2.md")
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(report)
         assert os.path.exists(report_path)

@@ -1,19 +1,47 @@
 """Pytest-wide safeguards.
 
-Some API smoke tests import the real FastAPI app and use ``api.database``.
-Without an early DATABASE_URL override those tests write to the local
-``tradingagents.db``. Keep test runs isolated by default.
+Why the hard production-DB guard exists: on 2026-12-07 a by-the-book
+``scripts/isolated_pytest.sh`` run wrote to the production ``tradeflow.db``
+— the script isolated only ``DATABASE_URL``, while
+``api/services/tradeflow_service.py`` falls back to the repo-root
+``tradeflow.db`` when ``TRADEFLOW_DB_PATH`` is unset, and one TestClient
+test then ran a real intraday observe against it.
+
+What this module does:
+
+  - default isolation: when ``DATABASE_URL`` / ``TRADEFLOW_DB_PATH`` are
+    unset (or point at the repo-root production DBs) they are redirected to
+    throwaway sqlite files inside one temp dir;
+  - a hard guard: a ``sys.addaudithook`` listens on ``sqlite3.connect`` and
+    raises ``RuntimeError("TA_PYTEST_PROD_DB_GUARD: ...")`` whenever a
+    connection target resolves to the repo-root ``tradingagents.db`` or
+    ``tradeflow.db``. There is no off switch on purpose.
+
+What it does NOT block: only ``sqlite3.connect`` calls targeting those two
+production files are intercepted. Renaming/copying a production DB to
+another path, or connecting through a driver other than ``sqlite3``, is
+outside this guard; those remain the job of
+``scripts/subagent_guard.py protected`` metadata comparisons. An
+interpreter started in a SUBPROCESS does not load this file either, so
+writes it makes to the production DBs are not blocked here — they are only
+caught after the fact by ``scripts/subagent_guard.py protected``.
 """
 
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROD_DB = (PROJECT_ROOT / "tradingagents.db").resolve()
+PROD_TF_DB = (PROJECT_ROOT / "tradeflow.db").resolve()
+
+_PROD_DB_GUARD_PREFIX = "TA_PYTEST_PROD_DB_GUARD"
+_PROD_DB_PATHS = frozenset({PROD_DB, PROD_TF_DB})
 
 
 def _is_prod_sqlite_url(url: str | None) -> bool:
@@ -25,12 +53,76 @@ def _is_prod_sqlite_url(url: str | None) -> bool:
     return Path(raw_path).resolve() == PROD_DB
 
 
-def _install_isolated_database_url() -> None:
+def _path_resolves_to(raw: str, target: Path) -> bool:
+    # Relative env values resolve against the current directory, so a plain
+    # ``TRADEFLOW_DB_PATH=tradeflow.db`` launched from the repo root is caught.
+    try:
+        return Path(raw).resolve() == target
+    except OSError:
+        return False
+
+
+def _sqlite_target_is_prod(database: object) -> bool:
+    """True when a ``sqlite3.connect`` target resolves to a production DB."""
+    if isinstance(database, bytes):
+        try:
+            database = os.fsdecode(database)
+        except UnicodeDecodeError:
+            return False
+    if not isinstance(database, (str, os.PathLike)):
+        return False
+    raw = os.fspath(database)
+    if raw in ("", ":memory:"):
+        return False
+    if raw.startswith("file:"):
+        # URI form: keep the path before query (?mode=ro) / fragment, then
+        # URL-decode (paths may come percent-encoded via pathname2url).
+        path_part = raw[len("file:"):].split("?", 1)[0].split("#", 1)[0]
+        path_part = urllib.parse.unquote(path_part)
+        if path_part in ("", ":memory:"):
+            return False
+        candidate = Path(path_part)
+    else:
+        candidate = Path(raw)
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return False
+    return resolved in _PROD_DB_PATHS
+
+
+def _prod_db_audit_hook(event: str, args: tuple) -> None:
+    if event == "sqlite3.connect" and args and _sqlite_target_is_prod(args[0]):
+        raise RuntimeError(
+            f"{_PROD_DB_GUARD_PREFIX}: refusing sqlite3.connect to a "
+            f"production database file ({args[0]!r}); tests must use the "
+            "isolated fixture DB (scripts/isolated_pytest.sh)."
+        )
+
+
+def _install_prod_db_guard() -> None:
+    # Audit hooks cannot be removed and no flag disables this one on purpose:
+    # a guard with an off switch is not a guard.
+    sys.addaudithook(_prod_db_audit_hook)
+
+
+def _install_isolated_databases() -> None:
+    temp_dir: Path | None = None
+
+    def _temp() -> Path:
+        nonlocal temp_dir
+        if temp_dir is None:
+            temp_dir = Path(tempfile.mkdtemp(prefix="tradingagents-pytest-"))
+        return temp_dir
+
     current = os.environ.get("DATABASE_URL")
-    if current and not _is_prod_sqlite_url(current):
-        return
-    temp_dir = Path(tempfile.mkdtemp(prefix="tradingagents-pytest-"))
-    os.environ["DATABASE_URL"] = f"sqlite:///{temp_dir / 'tradingagents-test.db'}"
+    if not current or _is_prod_sqlite_url(current):
+        os.environ["DATABASE_URL"] = f"sqlite:///{_temp() / 'tradingagents-test.db'}"
+
+    current_tf = os.environ.get("TRADEFLOW_DB_PATH")
+    if not current_tf or _path_resolves_to(current_tf, PROD_TF_DB):
+        os.environ["TRADEFLOW_DB_PATH"] = str(_temp() / "tradeflow-test.db")
 
 
-_install_isolated_database_url()
+_install_isolated_databases()
+_install_prod_db_guard()

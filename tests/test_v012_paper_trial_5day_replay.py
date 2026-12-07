@@ -1117,15 +1117,13 @@ class TestFiveDayReplayReport:
         # 合规
         assert "不构成投资建议" in report
 
-    def test_report_written_to_docs(self, replay_db):
+    def test_report_written_to_docs(self, replay_db, tmp_path):
+        """渲染 5 日回放验收报告并写入 tmp_path（不再写 docs/ 已跟踪文档）。"""
         results = _run_5day_replay(replay_db)
         assert all(r.passed for r in results), \
             f"Cannot write report with failed steps: {[r.step for r in results if not r.passed]}"
         report = _render_5day_report(results)
-        report_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "docs", "tradeflow_trial_5day_replay_acceptance.md",
-        )
+        report_path = os.path.join(str(tmp_path), "tradeflow_trial_5day_replay_acceptance.md")
         with open(report_path, "w", encoding="utf-8") as f:
             f.write(report)
         assert os.path.exists(report_path)

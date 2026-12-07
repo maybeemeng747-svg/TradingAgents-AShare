@@ -634,7 +634,11 @@ class TestAcceptanceTFP0001:
         assert result == "拓普集团"
         assert result != "601689.SH"
 
-    def test_observe_run_returns_json_not_405(self):
+    def test_observe_run_returns_json_not_405(self, monkeypatch, tmp_path):
+        # 2026-12-07 incident: without an explicit TRADEFLOW_DB_PATH this
+        # endpoint observed against the production repo-root tradeflow.db.
+        monkeypatch.setenv("TRADEFLOW_DB_PATH", str(tmp_path / "tradeflow-observe.db"))
+
         from api.main import app
         from fastapi.testclient import TestClient
 
