@@ -8,6 +8,19 @@
 - P3 处置：候选路径“无法冻结”的注释已改准；已加 `analysis_time` 断言。同类日历依赖在 `tests/test_score001b_r1_snapshot_fixes.py` 与 `tests/test_score001b_snapshot_api_adapter.py` 另有 6 处，断言不看状态所以不会失败，未立项。
 - 档案：`docs/task_runs/SCORE-001-R2-20261207-201239/task.md`。
 
+## 2026-12-08 | 生产 `tradeflow.db` 测试信号清理（用户授权 36 行，脚本经两轮独立复审）
+
+- 授权与范围：用户 2026-12-08 决定按主会话建议清理 2026-12-07 事故写入的测试信号。删除范围是 `tradeflow_signals` 中 9 个目标秒共 36 行：`2026-12-07T22:33:35`、`22:34:12` 各 4 行，`2026-07-07`、`07-09`、`07-10`、`07-14`、`07-16`、`07-29`、`09-16` 各 4 行（id 671–686、691–710）；2026-06-02 的 4 行候选保留。
+- 脚本 `scripts/cleanup_tradeflow_test_signals.py`（实现方 `flash-worker`）：默认只读预演；选择规则四条同时满足才选中（来源/类型/状态、目标秒、每批恰 4 行且股票集合固定、历史日期当天恰 1 批），任一不符即放弃该批，合计不等于预期即拒绝执行；`--apply` 先在线备份到 `var/db_backups/`（文件名到微秒、`O_EXCL` 独占创建、绝不覆盖）并做 `quick_check`，再在单事务内重选并按 id 删除，提交后复核；备份源与校验连接只读，生产库只在删除事务一步以可写打开；备份后的失败统一输出带 `error_phase`、`committed`、`deleted_ids`、`backup_path` 的 JSON 加一行 ERROR。测试 `tests/test_cleanup_tradeflow_test_signals.py` 21 条，全部在临时库上。
+- 主会话核验：隔离测试 29 passed；对真实库只读预演 36 行 `MATCH`、文件大小与修改时间不变；对抗检查（持写锁零删除、成功后重复执行被拒、批次被改状态时整次拒绝）；在生产库副本上真实执行 `--apply`（只有 `tradeflow_signals` 变化、备份与删除前逐表一致、完整性 ok、二次执行被拒），副本随即删除。
+- 独立复审（`independent-reviewer`，GLM-5.4，同一复审员两轮）：第 1 轮 **FAIL**，2 条 P2、2 条 P3（空选择时提交后复核误报且同名备份可被覆盖；备份后的失败路径零测试；备份后失败只吐 traceback；预演对 WAL 库生成附属文件），报告 `docs/reviews/CLEANUP-TF-SIGNALS-20261208-independent-review.md`，解析器 `FAIL P0=0 P1=0 P2=2 P3=2`。修复前三项并补 13 个用例；WAL 附属文件一项接受为已知限制（生产库是 rollback-journal 模式）。第 2 轮 **PASS**，无 P0–P2，5 条 P3，报告 `docs/reviews/CLEANUP-TF-SIGNALS-20261208-r2-independent-review.md`，解析器 `PASS`、退出码 0。两轮范围指纹分别为 `043caeb2…` 与 `661ce53c…`，复审前后 HEAD、暂存区与红线路径快照一致。
+- 第 2 轮 5 条 P3 的处置：均未改码。备份步骤没有截止时间（CPython 的 `Connection.backup()` 在源库被占时静默重试），本次执行套了 120 秒外部超时；备份失败时可能残留 0 字节或部分写入的占位文件且输出不提其路径，事后不要把备份目录里的异常文件当备份用；空操作报告退出码 0 但 `verified: false`；备份文件权限 0644 宽于生产库的 0600，本次备份事后已 `chmod 600`；提交后复核抛异常、COMMIT 被读连接阻塞等几条分支行为正确但没有测试钉住。
+- 执行（2026-12-08 20:49:06）：`--apply` 退出码 0，删除 36 行，id 与授权清单逐一相同，提交后复核通过；逐表摘要比对只有 `tradeflow_signals` 变化（710 → 674），其余 7 张表不变，`integrity_check` 为 ok；备份 `var/db_backups/tradeflow.pre-test-signal-cleanup-20261208-204906-793843.db`（`quick_check` ok，与删除前逐表一致）；执行后 `--expect-rows 0` 预演 `MATCH`。
+- 执行前的只读核对与更正：信号行 `evidence_json.trade_date` 是调用时传入的日期，测试写死 `2026-06-02`，所以“证据交易日为 2026-06-02”的行可以按运行日期与真实运行区分（真实运行的证据交易日等于运行日期）。这类行共 508 行：60 行写于 2026-06-02 当天（按日期无法判断性质），448 行写于之后；后者删去本次 36 行后还有 **412 行在授权范围外**（6 月 392 行、07-01 16 行、07-15 4 行，id 687–690）。2026-12-07 条所列 8 个历史日期里的 07-15 一批未纳入本次授权（主会话转录遗漏），是否清理由用户另行决定。此前口头汇报的“约 460 行”不准，以本条为准。
+- 4 行候选（trade_date 2026-06-02）的 `observe_state`、`observe_trigger_count`、`observe_first_trigger_time`、`updated_at` 被历次测试改写，无备份可还原，按用户决定保留。模拟盘账本与 4 笔模拟交易不涉及这 4 只标的，未被触碰。
+- 主会话直接编辑：模块 docstring 里范围外同类行的数量一处（更正为上面的精确数字），其余改动均由实现方完成。
+- 守卫说明：`tradingagents.db-wal` 的修改时间在子代理运行期间三次变化，均经与 18:41 备份的只读逐表比对归因为线上写入（海瑞代理 18:55 导入持仓；用户 19:04–20:05 的 600156.SH 分析），不是测试或子代理所为。后端在跑时这类快照差异会反复出现，只能逐次归因，不能直接放过。
+
 ## 2026-12-07 | 复审通道切换：5.4 复审 + 5.3-Flash 实现（Codex 订阅停用）
 
 - 用户决定 Codex 订阅停用期间按智谱官方运营 2026-11-23 的模型搭配建议执行：主会话（GLM-5.4）规划、核验与结论；实现派给 `flash-worker`（GLM-5.3-Flash）；独立复审派给 `independent-reviewer`（GLM-5.4、只读、全新上下文），主会话逐条复核。子代理定义在 `.zcode/agents/`，写法照海瑞项目的 `flash-runner`。ZCode 子代理元数据 `profileSnapshot.modelSelection` 记录：实现工实际运行于 GLM-5.3-Flash，复审员运行于 GLM-5.4，推理档位均为 max。
