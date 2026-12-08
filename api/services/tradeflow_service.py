@@ -588,6 +588,7 @@ def _enrich_candidate_with_stage_adjudication(item: dict) -> dict:
     try:
         from api.services.stage_service_adapter import (
             build_stage_adjudication as _build_adjudication,
+            resolve_candidate_confirmation_context,
         )
         snap = item.get("research_score_snapshot")
         timing_card = item.get("entry_timing_card")
@@ -600,6 +601,7 @@ def _enrich_candidate_with_stage_adjudication(item: dict) -> dict:
             veto_result=veto if isinstance(veto, dict) else None,
             has_position=None,
             current_playbook_stage=None,
+            **resolve_candidate_confirmation_context(item),
         )
         item["playbook_stage_adjudication"] = adjudication
     except Exception:

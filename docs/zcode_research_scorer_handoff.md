@@ -128,6 +128,16 @@ NORMAL_NO_DATA / FAILED`。历史回放必须按 `as_of <= analysis_time` 读取
 
 ## 4. 知识库开发任务
 
+### 4.0a 2026-11-04 正式真实快照交付注记（供 SCORE-006 释放）
+
+> 上表为 2026-07-14 实审原文，保留供审计。截至 2026-11-04：
+>
+> - knowledge 正式目录已有用户批准发布的 `603127.SH.20261029.v02`（JSON + HMAC + MD；`PUBLISHED` / `consumable=true`）。
+> - 跨项目留证：`~/Documents/Codex/project-followup/2026-11-03/KNOWLEDGE-SCORE-006-PUBLISH-EVIDENCE.md`。
+> - TA 侧释放申请：`docs/knowledge_reports/score006-release-request-2026-11-04.md`；`docs/TASKS.md` 中 SCORE-006 已置 **ready（未领取）**。
+> - 本注记不宣称 ZC-RS-000~006 任务卡在 ZCode 仓库内全部关闭，也不宣称八类对抗 fixture 已由 TA 跑过；只记录「至少一份真实正式快照」门禁已满足。
+> - 603629 若仍在 `drafts/`，继续不得单独冒充生产验收。
+
 ### 4.0 2026-07-14 磁盘实审结论与执行顺序
 
 本次按实际文件复核，不按对话汇报判定完成度：

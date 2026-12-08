@@ -78,8 +78,8 @@ S4/S5 说明：service 层断言用全量四卡输入（含证据计数/确认/�
 
 ## 6. 剩余真实快照 / 真实交易日门禁清单（SCORE-006 前置，本报告不替代）
 
-- [ ] ZCode 交付并人工确认至少一份真实 `research_score_snapshot`（ZC-RS-005/006），
-      真实知识库只读 smoke 回放（不得用 fixture 冒充）
+- [x] ZCode 交付并人工确认至少一份真实 `research_score_snapshot`（ZC-RS-005/006）— **2026-11-04**：`603127.SH.20261029.v02` 已用户批准 publish（见 `score006-release-request-2026-11-04.md`）
+- [ ] 真实知识库只读 smoke 回放（不得用 fixture 冒充）— 仍属 SCORE-006 执行项；释放申请不替代
 - [ ] 真实交易日回放：SCORE-002 入场时机卡、SCORE-003 组合适配卡接真实账户上下文
       （权限/持仓/现金），SCORE-004 接真实市场事件（首次大跌/跌停未打开）
 - [ ] `score_change`（上一快照 delta）从真实快照序列接入 service adapter

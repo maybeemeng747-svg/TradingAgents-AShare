@@ -206,6 +206,67 @@ def extract_stage_inputs(
     return inputs, input_status
 
 
+# [SCORE-006] research_score_integration_e2e
+CONFIRMATION_KEYS = (
+    "confirm_evidence_count",
+    "has_confirm_status",
+    "has_retreat_condition",
+)
+
+
+def extract_confirmation_context(contract: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Read structured confirmation facts without coercing three-state values.
+
+    ``confirmation_context`` is the preferred nested producer contract.  The
+    legacy top-level shape remains accepted for backward compatibility.  A
+    missing key stays missing; explicit ``0``/``False`` and illegal values are
+    preserved for the mapper to audit instead of being converted to truthiness.
+    """
+    if not isinstance(contract, dict):
+        return {}
+    source = contract.get("confirmation_context")
+    if not isinstance(source, dict):
+        source = contract
+    return {key: source[key] for key in CONFIRMATION_KEYS if key in source}
+
+
+def resolve_report_confirmation_context(
+    result_data: Optional[Dict[str, Any]],
+    playbook_contract: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Resolve the report producer output, failing closed when it is absent.
+
+    ``create_report`` passes the raw optional contract while the normal report
+    assembly also stores its normalized copy in ``result_data``.  Reading both
+    paths closes the wiring gap without deriving facts from report prose.
+    """
+    resolved: Dict[str, Any] = {}
+    for source in (playbook_contract, result_data.get("playbook_contract")
+                   if isinstance(result_data, dict) else None):
+        context = extract_confirmation_context(source)
+        for key, value in context.items():
+            resolved.setdefault(key, value)
+    return resolved
+
+
+def resolve_candidate_confirmation_context(item: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Read only an explicit candidate producer payload; otherwise stay unknown."""
+    if not isinstance(item, dict):
+        return {}
+    evidence = item.get("evidence")
+    sources = (
+        item.get("confirmation_context"),
+        evidence.get("confirmation_context") if isinstance(evidence, dict) else None,
+        item.get("playbook_contract"),
+        evidence.get("playbook_contract") if isinstance(evidence, dict) else None,
+    )
+    for source in sources:
+        context = extract_confirmation_context(source)
+        if context:
+            return context
+    return {}
+
+
 def extract_report_stage_context(
     result_data: Any,
 ) -> Dict[str, Any]:
@@ -364,6 +425,20 @@ def build_stage_adjudication(
         inputs["has_position"] = (
             has_position if position_status_label == "ok" else None
         )
+    score_change_summary = None
+    if input_status[STAGE_INPUT_RESEARCH] == "ok":
+        summary = research_score_snapshot["snapshot"].get("score_change_summary")
+        if isinstance(summary, dict):
+            score_change_summary = summary
+            delta = summary.get("delta")
+            if isinstance(delta, dict):
+                changes = [
+                    delta.get(key)
+                    for key in ("research_evidence_confidence", "thesis_quality")
+                ]
+                if all(type(value) in (float, int) and -100 <= value <= 100 for value in changes):
+                    if min(changes) < 0:
+                        inputs["score_change"] = "down"
     inputs["current_playbook_stage"] = current_playbook_stage
     inputs["confirm_evidence_count"] = confirm_evidence_count
     inputs["has_confirm_status"] = has_confirm_status
@@ -438,7 +513,24 @@ def build_stage_adjudication(
     payload = dict(adjudication)
     payload["stage_data_status"] = stage_data_status
     payload["input_status"] = dict(input_status)
+    payload["score_cards"] = {
+        "research_evidence_confidence": inputs["research_evidence_confidence"],
+        "thesis_quality": inputs["thesis_quality"],
+        "entry_timing": _available_card_score(entry_timing_card, "entry_timing"),
+        "portfolio_fit": (
+            _available_card_score(portfolio_fit_card, "portfolio_fit")
+            if input_status[STAGE_INPUT_PORTFOLIO] == "ok" else None
+        ),
+    }
+    if score_change_summary is not None:
+        payload["research_score_change"] = score_change_summary
     return payload
+
+
+def _available_card_score(card: Any, key: str) -> Optional[float]:
+    if isinstance(card, dict) and _normalize_card_status(card.get("data_status"))[1]:
+        return _read_0_100(card.get(key))
+    return None
 
 
 def evidence_unknown_flags(adjudication: Dict[str, Any]) -> bool:

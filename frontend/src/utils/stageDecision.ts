@@ -263,6 +263,14 @@ export function dedupeStrings(values: unknown): string[] {
 
 // ── 载荷归一化 ───────────────────────────────────────────────────────────────
 // 空/非字典/只有调试字段没有语义字段的载荷 → null（UI 回退旧渲染，不显示空壳）。
+// [SCORE-006] research_score_integration_e2e
+export const STAGE_SCORE_LABELS = {
+    research_evidence_confidence: '证据可信度',
+    thesis_quality: '投资逻辑',
+    entry_timing: '入场时机',
+    portfolio_fit: '账户适配',
+} as const
+
 export function normalizeAdjudication(raw: unknown): PlaybookStageAdjudication | null {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
     const source = raw as Record<string, unknown>
@@ -296,6 +304,25 @@ export function normalizeAdjudication(raw: unknown): PlaybookStageAdjudication |
         invalidation_conditions: invalidationConditions,
         stage_data_status: asText(source.stage_data_status),
         unsupported_enums: unsupportedEnums.length ? unsupportedEnums : undefined,
+    }
+    if (source.score_cards && typeof source.score_cards === 'object' && !Array.isArray(source.score_cards)) {
+        const rawScores = source.score_cards as Record<string, unknown>
+        normalized.score_cards = Object.fromEntries(Object.keys(STAGE_SCORE_LABELS).map(key => {
+            const score = rawScores[key]
+            return [key, typeof score === 'number' && score >= 0 && score <= 100 ? score : null]
+        }))
+    }
+    if (source.research_score_change && typeof source.research_score_change === 'object') {
+        const change = source.research_score_change as Record<string, unknown>
+        const delta: Record<string, number> = {}
+        if (change.delta && typeof change.delta === 'object') {
+            const rawDelta = change.delta as Record<string, unknown>
+            for (const key of ['research_evidence_confidence', 'thesis_quality']) {
+                const value = rawDelta[key]
+                if (typeof value === 'number' && value >= -100 && value <= 100) delta[key] = value
+            }
+        }
+        normalized.research_score_change = { delta, reasons: dedupeStrings(change.reasons) }
     }
     if (typeof source.version === 'number') normalized.version = source.version
     return normalized

@@ -61,6 +61,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 # 复用 KB-014 来源可信度分层，不建立第二套 A-E 等级。
 from tradingagents.dataflows.citation_policy import SOURCE_QUALITY_TIERS
+from tradingagents.dataflows.research_snapshot_integrity import (
+    effective_revocations,
+    formal_timestamp,
+    verify_formal_snapshot,
+)
 # 复用 KB-001 默认知识根目录解析。
 from tradingagents.dataflows.local_knowledge_lint import default_knowledge_root
 
@@ -110,6 +115,8 @@ VALID_THESIS_STATUSES: Tuple[str, ...] = (
 #: 快照禁止携带的动作/交易字段——命中即 fail closed（SCORE-001 安全契约）。
 FORBIDDEN_ACTION_FIELDS: Tuple[str, ...] = (
     "action",
+    "decision",
+    "action_label",
     "execution_action",
     "playbook_stage",
     "planned_position",
@@ -342,6 +349,7 @@ class ResearchScoreQueryResult:
     knowledge_root: str = ""
     query: Dict[str, Any] = field(default_factory=dict)
     errors: List[str] = field(default_factory=list)
+    verified_score_delta: Optional[Dict[str, float]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         snap = self.snapshot.to_dict() if self.snapshot else None
@@ -894,34 +902,65 @@ def _candidate_snapshot_files(
     sym_dir = snapshots_root / sym
     if not sym_dir.exists() or not sym_dir.is_dir():
         return candidates
-    for path in sym_dir.rglob("*.json"):
-        if not path.is_file():
-            continue
-        if _contains_drafts_component(path):
-            continue
-        if not _is_within_directory(snapshots_root, path):
-            continue
-        candidates.append(path)
+    def _raise_walk_error(error: OSError) -> None:
+        raise error
+
+    # Path.rglob() may silently skip an unreadable directory. That would let a
+    # hidden formal publication disappear and expose a legacy fallback.
+    for directory, _, filenames in os.walk(
+        sym_dir, followlinks=False, onerror=_raise_walk_error
+    ):
+        for filename in filenames:
+            if not filename.endswith(".json"):
+                continue
+            path = Path(directory) / filename
+            if "--" in path.stem and path.parent == sym_dir:
+                # Retain canonical publication names so a broken/escaping symlink
+                # cannot disappear from the formal store and expose a fallback.
+                candidates.append(path)
+                continue
+            if not path.is_file():
+                continue
+            if _contains_drafts_component(path):
+                continue
+            if not _is_within_directory(snapshots_root, path):
+                continue
+            candidates.append(path)
     return candidates
 
 
-def _read_json_safe(path: Path) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    """只读解析 JSON；失败返回 (None, error)。"""
+def _read_json_safe(path: Path) -> Tuple[Optional[Dict[str, Any]], bytes, Optional[str]]:
+    """Read and decode the exact bytes used for detached integrity checking."""
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except json.JSONDecodeError as exc:
-        return None, f"JSON 解析失败: {exc}"
-    except OSError as exc:
-        return None, f"读取失败: {exc}"
+        raw = path.read_bytes()
+        data = json.loads(raw)
+    except (ValueError, OSError) as exc:
+        return None, b"", type(exc).__name__
     if not isinstance(data, dict):
-        return None, "根节点非 JSON 对象"
-    return data, None
+        return None, raw, "根节点非 JSON 对象"
+    return data, raw, None
 
 
 def _extract_as_of(data: Dict[str, Any]) -> Optional[date]:
     """从原始 dict 抽取 as_of date（不触发完整校验）。"""
     return _parse_date_str(_safe_str(data.get("as_of")))
+
+
+# [SCORE-006] research_score_integration_e2e
+def _formal_snapshot_delta(current: ResearchScoreSnapshot, previous: ResearchScoreSnapshot):
+    """Compare two verified, comparable publications without mixing the cards."""
+    if (
+        current.score_change.previous_snapshot_id != previous.snapshot_id
+        or current.status != STATUS_HAS_DATA
+        or previous.status != STATUS_HAS_DATA
+        or (current.rubric_id, current.rubric_version)
+        != (previous.rubric_id, previous.rubric_version)
+    ):
+        return None
+    old, new = previous.scores.to_dict(), current.scores.to_dict()
+    if any(value is None for value in (*old.values(), *new.values())):
+        return None
+    return {key: round(new[key] - old[key], 8) for key in old}
 
 
 # ── 主查询逻辑 ────────────────────────────────────────────────────────
@@ -969,7 +1008,7 @@ def query_research_score_snapshot(
         query={"symbol": sym, "analysis_time": analysis_time.isoformat()},
     )
 
-    if not sym:
+    if not sym or Path(sym).name != sym or sym in {".", "..", "DRAFTS"}:
         result.status = STATUS_NORMAL_NO_DATA
         result.errors.append("未提供查询 symbol")
         return result
@@ -992,7 +1031,13 @@ def query_research_score_snapshot(
             "drafts 目录存在，生产 loader 已排除（SCORE-001 安全契约）"
         )
 
-    candidates = _candidate_snapshot_files(snapshots_root, sym)
+    try:
+        candidates = _candidate_snapshot_files(snapshots_root, sym)
+    except OSError as exc:
+        result.status = STATUS_FAILED
+        result.degradation_reasons.append("FORMAL_STORE_ENUMERATION_FAILED")
+        result.errors.append(f"正式快照目录枚举失败: {type(exc).__name__}")
+        return result
     if not candidates:
         result.status = STATUS_NORMAL_NO_DATA
         result.errors.append(f"无正式快照: {snapshots_root / sym}")
@@ -1001,11 +1046,50 @@ def query_research_score_snapshot(
     # 第一遍：读取每个候选的 as_of，过滤未来快照，按 as_of 倒序。
     # 未来快照不进入"最新合法"候选（fail closed），但记录到 errors 供审计。
     # [SCORE-001B-R1] 区分"无候选文件"与"有候选文件但全部读取失败"。
-    readable: List[Tuple[date, Path, Dict[str, Any]]] = []
+    readable = []
+    formal = []
+    formal_seen = False
     had_candidates_on_disk = bool(candidates)
     had_read_errors = False
     for path in candidates:
-        data, err = _read_json_safe(path)
+        canonical_publication = "--" in path.stem
+        if canonical_publication and (
+            path.is_symlink() or path.parent.is_symlink() or snapshots_root.is_symlink()
+            or not path.is_file() or not _is_within_directory(snapshots_root, path)
+        ):
+            result.status = STATUS_FAILED
+            result.degradation_reasons.append("FORMAL_PATH_UNSAFE")
+            return result
+        data, raw, err = _read_json_safe(path)
+        is_formal = canonical_publication or bool(data and {
+            "contract_version", "snapshot_status", "consumable", "signature", "approval_receipt"
+        }.intersection(data))
+        formal_seen = formal_seen or is_formal
+        if is_formal:
+            try:
+                if err or path.parent != snapshots_root / sym or snapshots_root.is_symlink():
+                    raise ValueError("FORMAL_STORE_INVALID")
+                as_of = _extract_as_of(data)
+                if as_of is None:
+                    raise ValueError("FORMAL_TIMESTAMP_INVALID")
+                verify_formal_snapshot(data, raw, path)
+                created = formal_timestamp(data.get("created_at"))
+                cutoff = formal_timestamp(data.get("source_cutoff_at"))
+                approved = formal_timestamp(data["approval_receipt"]["approved_at"])
+                if not cutoff <= created <= approved:
+                    raise ValueError("FORMAL_TIMESTAMP_INVALID")
+                if as_of > analysis_time.date():
+                    continue
+                if approved <= analysis_time:
+                    formal.append((as_of, created, approved, path, data))
+            except (ValueError, OSError, OverflowError) as exc:
+                result.status = STATUS_FAILED
+                result.degradation_reasons.append(
+                    exc.args[0] if type(exc) is ValueError and str(exc).startswith("FORMAL_")
+                    else "FORMAL_STORE_INVALID"
+                )
+                return result
+            continue
         if err:
             # 损坏文件不阻断其它候选，但记录。
             result.errors.append(f"{path.name}: {err}")
@@ -1023,7 +1107,46 @@ def query_research_score_snapshot(
             continue
         readable.append((as_of_date, path, data))
 
-    if not readable:
+    if formal_seen:
+        if not formal:
+            return result
+        try:
+            revoked = effective_revocations(snapshots_root, analysis_time)
+            ordered = sorted(formal, key=lambda entry: entry[:3], reverse=True)
+            ids = [entry[4].get("snapshot_id") for entry in ordered]
+            if any(not isinstance(value, str) or not value for value in ids) or len(set(ids)) != len(ids):
+                raise ValueError("FORMAL_DUPLICATE_OR_INVALID_ID")
+            as_of, created, approved, path, data = ordered[0]
+            if data["snapshot_id"] in revoked:
+                raise ValueError("FORMAL_REVOKED")
+            chosen = _validate_snapshot_dict(
+                data, expected_symbol=sym, analysis_time=analysis_time,
+                knowledge_root=root, snapshot_path=path,
+            )
+            prior_id = chosen.score_change.previous_snapshot_id
+            for prior_date, prior_created, prior_approved, prior_path, prior_data in ordered[1:]:
+                if prior_data["snapshot_id"] != prior_id or prior_id in revoked:
+                    continue
+                if (prior_date, prior_created) >= (as_of, created) or prior_approved > approved:
+                    break
+                previous = _validate_snapshot_dict(
+                    prior_data, expected_symbol=sym, analysis_time=analysis_time,
+                    knowledge_root=root, snapshot_path=prior_path,
+                )
+                result.verified_score_delta = _formal_snapshot_delta(chosen, previous)
+                break
+        except SnapshotValidationError as exc:
+            result.status = STATUS_FAILED
+            result.degradation_reasons.append(exc.reason_code)
+            return result
+        except (ValueError, OSError) as exc:
+            result.status = STATUS_FAILED
+            result.degradation_reasons.append(
+                exc.args[0] if type(exc) is ValueError and str(exc).startswith("FORMAL_")
+                else "FORMAL_REVOCATION_STORE_INVALID"
+            )
+            return result
+    elif not readable:
         # [SCORE-001B-R1] 有候选文件但全部读取/解析失败 → FAILED（非 NORMAL_NO_DATA）。
         if had_candidates_on_disk and had_read_errors:
             result.status = STATUS_FAILED
@@ -1034,31 +1157,32 @@ def query_research_score_snapshot(
             result.status = STATUS_NORMAL_NO_DATA
         return result
 
-    readable.sort(key=lambda triple: triple[0], reverse=True)
+    if not formal_seen:
+        readable.sort(key=lambda triple: triple[0], reverse=True)
 
-    # 第二遍：对最新候选做完整契约校验；失败则逐个降级尝试更旧版本。
-    last_error: Optional[str] = None
-    chosen: Optional[ResearchScoreSnapshot] = None
-    for as_of_date, path, data in readable:
-        try:
-            chosen = _validate_snapshot_dict(
-                data,
-                expected_symbol=sym,
-                analysis_time=analysis_time,
-                knowledge_root=root,
-                snapshot_path=path,
-            )
-            break
-        except SnapshotValidationError as exc:
-            last_error = f"{path.name} [{exc.reason_code}]: {exc.message}"
-            result.errors.append(last_error)
-            result.degradation_reasons.append(exc.reason_code)
-            continue
+        # 第二遍：对最新候选做完整契约校验；失败则逐个降级尝试更旧版本。
+        last_error: Optional[str] = None
+        chosen: Optional[ResearchScoreSnapshot] = None
+        for as_of_date, path, data in readable:
+            try:
+                chosen = _validate_snapshot_dict(
+                    data,
+                    expected_symbol=sym,
+                    analysis_time=analysis_time,
+                    knowledge_root=root,
+                    snapshot_path=path,
+                )
+                break
+            except SnapshotValidationError as exc:
+                last_error = f"{path.name} [{exc.reason_code}]: {exc.message}"
+                result.errors.append(last_error)
+                result.degradation_reasons.append(exc.reason_code)
+                continue
 
-    if chosen is None:
-        # 所有候选都校验失败 → fail closed。
-        result.status = STATUS_FAILED
-        return result
+        if chosen is None:
+            # 所有候选都校验失败 → fail closed。
+            result.status = STATUS_FAILED
+            return result
 
     # 应用 loader 侧过期安全网（仅对 HAS_DATA/LOW_CONFIDENCE 降级到 STALE；
     # 不覆盖快照自身已声明的 FAILED/NORMAL_NO_DATA）。
@@ -1355,11 +1479,21 @@ def snapshot_to_api_dict(result: ResearchScoreQueryResult) -> Dict[str, Any]:
     # 分数变化摘要。
     sc = snap.score_change
     score_change_summary: Optional[Dict[str, Any]] = None
-    if sc and (sc.previous or sc.current or sc.reasons):
+    if sc and (
+        sc.previous_snapshot_id or sc.previous or sc.current or sc.reasons
+    ):
         score_change_summary = {
             "previous_snapshot_id": sc.previous_snapshot_id,
             "reasons": [_strip_strong_action_verbs(r) for r in (sc.reasons or [])][:5],
         }
+
+    if score_change_summary is not None and result.status == STATUS_HAS_DATA:
+        delta = result.verified_score_delta
+        if delta is not None:
+            score_change_summary["delta"] = delta
+            score_change_summary["direction"] = (
+                "down" if min(delta.values()) < 0 else "up" if max(delta.values()) > 0 else "flat"
+            )
 
     # [SCORE-001B-R1] 所有文本字段清洗强动作词。
     base["snapshot"] = {

@@ -20,6 +20,7 @@ import {
     reasonLabel,
     reasonTone,
     stageView,
+    STAGE_SCORE_LABELS,
 } from '@/utils/stageDecision'
 
 interface StageDecisionPanelProps {
@@ -119,6 +120,33 @@ export default function StageDecisionPanel({ adjudication }: StageDecisionPanelP
                     </span>
                 )}
             </div>
+
+            {view.score_cards && (
+                <dl className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4" aria-label="四卡评分">
+                    {Object.entries(STAGE_SCORE_LABELS).map(([key, label]) => {
+                        const score = view.score_cards?.[key]
+                        const delta = view.research_score_change?.delta?.[key]
+                        return (
+                            <div key={key}>
+                                <dt className="text-slate-500 dark:text-slate-400">{label}</dt>
+                                <dd>
+                                    {score == null ? '缺数据' : score.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                                    {delta != null && (
+                                        <span className="ml-1 text-slate-500 dark:text-slate-400">
+                                            ({delta > 0 ? '+' : ''}{delta.toLocaleString('zh-CN', { maximumFractionDigits: 2 })})
+                                        </span>
+                                    )}
+                                </dd>
+                            </div>
+                        )
+                    })}
+                </dl>
+            )}
+            {!!view.research_score_change?.reasons?.length && (
+                <ul aria-label="研究分变化原因" className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                    {view.research_score_change.reasons.map(reason => <li key={reason}>{reason}</li>)}
+                </ul>
+            )}
 
             {/* 具体数据状态横幅：FAILED/STALE/未知枚举各说各话，不统一「数据不足观察」 */}
             {status.tone !== 'ok' && status.status && (

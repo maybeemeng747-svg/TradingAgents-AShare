@@ -255,7 +255,7 @@ def test_legacy_db_without_column_auto_migrates(tmp_path, monkeypatch):
 # ─────────────────────── create / read / list / restart ───────────────────────
 
 
-def _create_report(Session, *, report_id=None, result_data=None):
+def _create_report(Session, *, report_id=None, result_data=None, playbook_contract=None):
     from api.services import report_service
 
     db = Session()
@@ -268,6 +268,7 @@ def _create_report(Session, *, report_id=None, result_data=None):
             result_data=result_data or _production_style_result_data(),
             user_id="u-score005b",
             report_id=report_id,
+            playbook_contract=playbook_contract,
         )
     finally:
         db.close()
@@ -280,6 +281,38 @@ def _require_payload(obj, where: str) -> dict:
         assert key in payload, f"{where} 缺键 {key}: keys={sorted(payload)}"
     assert payload.get("version") == 1, f"{where} version 戳错误: {payload.get('version')!r}"
     return payload
+
+
+def test_create_report_uses_explicit_confirmation_plan(tmp_path, monkeypatch):
+    from api.services import stage_service_adapter
+
+    received = {}
+    build = stage_service_adapter.build_stage_adjudication
+
+    def capture(**kwargs):
+        received.update(kwargs)
+        return build(**kwargs)
+
+    monkeypatch.setattr(stage_service_adapter, "build_stage_adjudication", capture)
+    engine, Session, _ = _make_sessionmaker(tmp_path, "confirmation-plan.db")
+    try:
+        data = _production_style_result_data()
+        data["has_confirm_status"] = "true"
+        plan = {
+            "confirm_evidence_count": 0,
+            "has_confirm_status": False,
+            "has_retreat_condition": True,
+        }
+        row = _create_report(Session, result_data=data, playbook_contract=plan)
+        stored = row.result_data["playbook_contract"]
+        assert {key: stored[key] for key in plan} == plan
+        assert received["confirm_evidence_count"] == 0
+        assert received["has_confirm_status"] is False
+        assert received["has_retreat_condition"] is True
+        reasons = _require_payload(row, "create")["stage_reason_codes"]
+        assert "CONFIRM_STATUS_INVALID" not in reasons
+    finally:
+        engine.dispose()
 
 
 def test_create_persists_adjudication_with_version(tmp_path):

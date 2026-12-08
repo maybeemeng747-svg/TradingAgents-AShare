@@ -52,6 +52,27 @@ const SEVEN_STAGES: Array<[string, string, string]> = [
 afterEach(cleanup)
 
 describe('StageDecisionPanel', () => {
+    it('shows four separate scores, valid zero, missing values and research delta', () => {
+        render(<StageDecisionPanel adjudication={makeAdjudication({
+            score_cards: {
+                research_evidence_confidence: 93,
+                thesis_quality: 40.87,
+                entry_timing: 0,
+                portfolio_fit: null,
+            },
+            research_score_change: {
+                delta: { thesis_quality: -3.26 },
+                reasons: ['证据质量下调'],
+            },
+        })} />)
+        expect(screen.getByText('93')).toBeTruthy()
+        expect(screen.getByText('40.87')).toBeTruthy()
+        expect(screen.getByText('(-3.26)')).toBeTruthy()
+        expect(screen.getByText('0')).toBeTruthy()
+        expect(screen.getByText('缺数据')).toBeTruthy()
+        expect(screen.getByText('证据质量下调')).toBeTruthy()
+    })
+
     it.each(SEVEN_STAGES)('七阶段 %s 渲染阶段标签「%s」+ 底层动作 %s 小标签', (stage, label, action) => {
         const { container } = render(
             <StageDecisionPanel adjudication={makeAdjudication({

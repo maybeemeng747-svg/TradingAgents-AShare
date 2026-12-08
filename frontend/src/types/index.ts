@@ -383,6 +383,11 @@ export interface PlaybookStageAdjudication {
     invalidation_conditions?: string[]
     stage_data_status?: string
     input_status?: Record<string, string>
+    score_cards?: Record<string, number | null>
+    research_score_change?: {
+        delta?: Record<string, number>
+        reasons?: string[]
+    }
     version?: number | null
     unsupported_enums?: string[]
     [key: string]: unknown

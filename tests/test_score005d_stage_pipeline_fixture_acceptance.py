@@ -16,10 +16,8 @@ SCORE-005B ``create_report``/读取响应 → SCORE-005C 前端 view-model
 tmp_path 隔离库并显式断言不碰生产 tradingagents.db / tradeflow.db。
 
 已知接线边界（非 fail-open，详见验收报告 wiring gap 清单）：
-  - 报告持久化链（attach_report_stage_adjudication）尚不透传
-    confirm_evidence_count / has_confirm_status / has_retreat_condition /
-    score_change（属 SCORE-006 真实快照接线）。S4/S5 的 service 层断言
-    用全量四卡输入，持久化/API 层断言用报告链可表达输入——两层阶段/
+  - S4/S5 的旧报告 fixture 未包含显式确认字段。service 层断言用全量
+    四卡输入，持久化/API 层保留原始旧报告输入——两层阶段/
     动作必须一致，原因码均落入保守族（frozen_unknown），绝不因此进入
     confirm/attack。
 """
@@ -331,10 +329,14 @@ class TestScenarioMatrix:
                 Session, fixture, veto_result, report_id=f"{scenario_id}-1"
             )
             persisted = row.playbook_stage_adjudication
-            assert persisted == expected["api_payload"], (
+            expected_api_payload = {
+                **expected["api_payload"],
+                "score_cards": service_payload["score_cards"],
+            }
+            assert persisted == expected_api_payload, (
                 f"{scenario_id} 持久化载荷与黄金 api_payload 不一致:\n"
                 f"实际: {json.dumps(persisted, ensure_ascii=False, sort_keys=True)}\n"
-                f"期望: {json.dumps(expected['api_payload'], ensure_ascii=False, sort_keys=True)}"
+                f"期望: {json.dumps(expected_api_payload, ensure_ascii=False, sort_keys=True)}"
             )
             assert row.result_data["playbook_stage_adjudication"] == persisted
 
@@ -801,9 +803,11 @@ class TestFaultInjection:
             row = _create_report_from_fixture(
                 Session, fixture, veto_result, report_id="rb-1"
             )
-            assert row.playbook_stage_adjudication == fixture["expected"][
-                "api_payload"
-            ]
+            _, service_payload = _resolver_and_service_layers(fixture, veto_result)
+            assert row.playbook_stage_adjudication == {
+                **fixture["expected"]["api_payload"],
+                "score_cards": service_payload["score_cards"],
+            }
         finally:
             engine.dispose()
 

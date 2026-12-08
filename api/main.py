@@ -6138,25 +6138,7 @@ def _attach_report_data_blockers_for_response(report: Any) -> Any:
             normalized_contract.playbook_stage = top_level_stage
         setattr(report, "playbook_stage", normalized_contract.playbook_stage)
         setattr(report, "playbook_summary", playbook_contract_summary(normalized_contract))
-        # [SCORE-005B] stage_api_persistence_contract — mirror the persisted
-        # seven-stage adjudication onto the response. The dedicated column
-        # value wins; the result_data copy is the fallback for rows saved
-        # before the column existed. Strictly read-only: no recomputation,
-        # no backfill into storage, no fabrication for missing payloads.
-        persisted_adjudication = getattr(
-            report, "playbook_stage_adjudication", None
-        )
-        response_adjudication = (
-            persisted_adjudication
-            if isinstance(persisted_adjudication, dict)
-            else result_data.get("playbook_stage_adjudication")
-        )
-        if isinstance(response_adjudication, dict):
-            setattr(
-                report,
-                "playbook_stage_adjudication",
-                report_service.mark_unsupported_stage_enums(response_adjudication),
-            )
+        report_service.attach_persisted_stage_for_response(report, result_data)
         setattr(report, "data_blockers", result_data.get("data_blockers"))
         setattr(report, "data_blocker_summary", result_data.get("data_blocker_summary"))
         setattr(

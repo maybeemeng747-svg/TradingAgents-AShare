@@ -155,6 +155,9 @@ class PlaybookContract:
     trial_lot_status: Optional[str] = None
     confirm_lot_status: Optional[str] = None
     attack_lot_status: Optional[str] = None
+    confirm_evidence_count: Optional[int] = None
+    has_confirm_status: Optional[bool] = None
+    has_retreat_condition: Optional[bool] = None
 
     # ── 操作许可 ──
     allow_add: Optional[bool] = None
@@ -302,6 +305,9 @@ def playbook_contract_from_dict(data: Optional[Dict[str, Any]]) -> PlaybookContr
 
     stage = normalize_playbook_stage(data.get("playbook_stage"))
 
+    count = data.get("confirm_evidence_count")
+    confirm = data.get("has_confirm_status")
+    retreat = data.get("has_retreat_condition")
     return PlaybookContract(
         playbook_stage=stage,
         industry_evidence_score=_clamp_score(data.get("industry_evidence_score")),
@@ -317,6 +323,9 @@ def playbook_contract_from_dict(data: Optional[Dict[str, Any]]) -> PlaybookContr
         trial_lot_status=_normalize_lot_status(data.get("trial_lot_status"), TRIAL_LOT_STATUSES),
         confirm_lot_status=_normalize_lot_status(data.get("confirm_lot_status"), CONFIRM_LOT_STATUSES),
         attack_lot_status=_normalize_lot_status(data.get("attack_lot_status"), ATTACK_LOT_STATUSES),
+        confirm_evidence_count=count if type(count) is int and count >= 0 else None,
+        has_confirm_status=confirm if isinstance(confirm, bool) else None,
+        has_retreat_condition=retreat if isinstance(retreat, bool) else None,
         allow_add=_normalize_bool(data.get("allow_add")),
         allow_replenish=_normalize_bool(data.get("allow_replenish")),
         allow_chase=_normalize_bool(data.get("allow_chase")),

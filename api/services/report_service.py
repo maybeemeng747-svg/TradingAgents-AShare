@@ -911,7 +911,9 @@ def attach_report_research_score_snapshot(
         if not symbol:
             return result_data
 
-        resolved_symbol = str(symbol).strip()
+        from tradingagents.tradeflow.symbol_utils import normalize_tradeflow_symbol
+
+        resolved_symbol = normalize_tradeflow_symbol(str(symbol))
         if not resolved_symbol:
             return result_data
 
@@ -952,6 +954,8 @@ def attach_report_research_score_snapshot(
 def attach_report_stage_adjudication(
     result_data: Optional[Dict[str, Any]],
     symbol: Optional[str] = None,
+    *,
+    playbook_contract: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Attach [SCORE-005A] playbook stage adjudication to report result_data.
 
@@ -979,6 +983,7 @@ def attach_report_stage_adjudication(
         from api.services.stage_service_adapter import (
             build_stage_adjudication as _build_adjudication,
             extract_report_stage_context as _extract_context,
+            resolve_report_confirmation_context,
         )
 
         snap = result_data.get("research_score_snapshot")
@@ -991,6 +996,7 @@ def attach_report_stage_adjudication(
             has_position=ctx["has_position"],
             current_playbook_stage=ctx["current_playbook_stage"],
             position_fact_status=ctx.get("position_fact_status"),
+            **resolve_report_confirmation_context(result_data, playbook_contract),
         )
         if not isinstance(adjudication, dict) or not adjudication.get(
             "stage_reason_codes"
@@ -1083,6 +1089,20 @@ def mark_unsupported_stage_enums(adjudication: Any) -> Any:
     marked = dict(adjudication)
     marked["unsupported_enums"] = unsupported
     return marked
+
+
+# [SCORE-006] research_score_integration_e2e
+def attach_persisted_stage_for_response(report: Any, result_data: dict) -> None:
+    """Restore the persisted stage projection for detail responses without backfill."""
+    adjudication = getattr(report, "playbook_stage_adjudication", None)
+    if not isinstance(adjudication, dict):
+        adjudication = result_data.get("playbook_stage_adjudication")
+    if isinstance(adjudication, dict):
+        response = mark_unsupported_stage_enums(adjudication)
+        if isinstance(report, ReportDB):
+            set_committed_value(report, "playbook_stage_adjudication", response)
+        else:
+            report.playbook_stage_adjudication = response
 
 
 def _resolve_report_analysis_time(trade_date: Optional[str]) -> datetime:
@@ -1680,7 +1700,7 @@ def create_report(
     # 调用同文件的 attach_report_stage_adjudication（复用已挂载的
     # research_score_snapshot 调用适配器构建七阶段载荷）。
     result_data = attach_report_stage_adjudication(
-        result_data, symbol=symbol,
+        result_data, symbol=symbol, playbook_contract=playbook_contract,
     )
 
     # [SCORE-005B] stage_api_persistence_contract — stamp the payload schema
