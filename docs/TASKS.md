@@ -12,13 +12,13 @@
 - `in_progress`：已有 OpenCode/OpenClaw/Codex 半成品或人工正在处理，自动开发不得重复领取。
 - `blocked`：前置任务、人工确认、权限或成本条件未满足。
 - `done`：已完成并有 commit / 验收记录。
-- `proposed`：候选任务草案，只能人工或 Codex 确认后转为 `ready`。
+- `proposed`：候选任务草案，只能人工或独立复审确认后转为 `ready`。
 
 ### 自动领取顺序
 
 1. 自动脚本只领取 `状态=ready` 的任务。
 2. 同优先级按文档顺序领取；批量模式会在任务完成后继续领取下一个 `ready` 任务，直到无任务或某个任务失败。
-3. 工作区不干净时必须停止，先进入人工/Codex review，不允许覆盖半成品。
+3. 工作区不干净时必须停止，先进入人工或独立复审，不允许覆盖半成品。
 4. 每个任务必须写入 `docs/task_runs/<TASK_ID>-YYYYMMDD-HHMMSS/` 运行档案。
 5. 通过任务必须同时更新 `docs/TASKS.md`、`docs/DEVLOG.md`。
 
@@ -37,15 +37,19 @@
 
 SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不表示 review PASS。SCORE-005B~005D 现在继续 blocked-auto；仅在 A 的测试及独立 review 真正 PASS 后才按既有依赖规则解锁，本包不授权执行 B~D。PLAYBOOK 真实交易日、SCORE-006 真实快照及 Investoday 授权人工门禁均保持不变。全程 fixture/mock，不调用 live LLM、行情或飞书，不写生产数据库、知识库或海瑞目录，不自动 push；任何 P0/P1/P2 correctness finding、UNKNOWN、失败或来源不明脏树均停止。
 
+> **2026-11-03 状态同步注记（非新执行授权）**：上段为 2026-10-09 历史执行包约束原文，保留供审计。截至 2026-10-21，SCORE-005/A/B/C/D 均已 done（证据见队列表与 docs/reviews/SCORE-005*）；详情段过期 ready/blocked-auto/blocked-review 已按复审档案校正。AUTO-009 仍 blocked-human，不因本次巡检自动恢复调度。禁止领取已完成的 SCORE-005C/D，不自动 push。
+>
+> **2026-11-04 SCORE-006 释放申请注记**：用户批准并正式 publish `603127.SH.20261029.v02` 后，调度侧向本仓库申请释放 SCORE-006。真实快照门禁已满足（PUBLISHED + consumable + hairui READY_CONSUMABLE；见 `docs/knowledge_reports/score006-release-request-2026-11-04.md`）。SCORE-006 本地状态改为 **ready（未领取）**；执行仍须先 fixture 再真实只读 smoke，不得用 fixture 冒充验收。本申请不授权 push，不启动 claim/实现。
+
 #### 2026-12-07 用户授权批次（Codex 订阅停用后的首轮，串行）
 
 | 顺序 | 事项 | 优先级 | 状态 | 说明 |
 |---|---|---|---|---|
 | 1 | `SCORE-001-R2` 快照测试日历腐坏补修 | P1 | done | 只改测试；2026-12-07 独立复审 PASS，门禁 555 passed |
 | 2 | 规则与子代理改动单独提交（非任务卡） | — | done | 5.4 复审 + 5.3-Flash 实现；3 轮独立复审（第 2 轮 FAIL 暴露隔离缺口，复审员的测试运行写入了生产 `tradeflow.db`；第 3 轮 PASS），2026-12-08 提交；事故与 10 条建议级后续事项（`ZCODE-GUARD-R1`）见 `docs/DEVLOG.md` 的 2026-12-07 条；测试信号清理已执行（2026-12-08 删除 36 行，脚本经两轮独立复审后 PASS，提交 `05c73c8`；授权范围外的同类 412 行待用户决定，见 2026-12-08 条） |
-| 3 | `SCORE-006` 续做与收口 | P1 | in_progress | 在现有工作树续做；复审员改为 `independent-reviewer`；复审 PASS 后允许非验收提交，任务保持 `in_progress`；证据门禁改为恢复使用 TA 后指定交易日做真实回放，第二份正式快照待知识库侧发布 |
-| 4 | push 备份到 `myfork` | — | 待执行 | 第 2、3 项入库后各推一次（用户 2026-12-07 授权） |
-| 5 | `AUTO-009` 修复轮 4（ADR-008 B+C） | P1 | blocked-human | 预算已授权，排在 SCORE-006 入库之后；领取前按规则改为 ready |
+| 3 | `SCORE-006` 续做与收口 | P1 | 第 2 轮独立复审 PASS（2026-12-08，无 P0–P2，13 条建议级）；候选已非验收提交 `c18e9a6`，任务保持 in_progress | 2026-12-08 用户决定：P2-1 由主会话把 14 个旧契约快照迁入知识库 `legacy/`（已执行，42 个文件哈希一致）；P2-3 接受为已知缺口并立 `SCORE-007` 候选卡；P2-2 已修复并核验。在现有工作树续做；复审员改为 `independent-reviewer`；复审 PASS 后允许非验收提交，任务保持 `in_progress`；证据门禁改为恢复使用 TA 后指定交易日做真实回放，第二份正式快照待知识库侧发布 |
+| 4 | push 备份到 `myfork` | — | 第 1 次已执行（2026-12-08，`76613f5`） | 第 2 次待 SCORE-006 入库（用户 2026-12-07 授权） |
+| 5 | `AUTO-009` 修复轮 4（ADR-008 B+C） | P1 | blocked-human | 预算已授权；2026-12-08 用户同意不必等 SCORE-006 入库，即可提前开工；领取前按规则改为 ready |
 
 约束：单执行器串行；实现派 `flash-worker`（GLM-5.3-Flash），独立复审派 `independent-reviewer`（GLM-5.4，只读）；不调用 live LLM、不写生产数据库、不改 prompts、不改知识库；任何 P0/P1/P2 finding、测试失败或 UNKNOWN 立即停止。
 
@@ -103,7 +107,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 | 3 | `SCORE-005A` 七阶段裁决生产服务接线 | P1 | **done（2026-10-17 独立复审 PASS：门禁 284/449/311 + 33 对抗探针全过；复审通道 OpenCode plan/zhipu-glm-5.3，与实现方 glm-5.3-flash 分离）** | 25-35 |
 | 4 | `SCORE-005B` 七阶段字段 API 与持久化往返契约 | P1 | **done — 2026-10-19 round1 独立复审 PASS（无 P0/P1/P2，4 条 P3 建议，见 docs/reviews/SCORE-005B-20261019-round1-PASS.txt）** | 35-50 |
 | 5 | `SCORE-005C` 报告与候选详情七阶段前端展示 | P1 | **done — 2026-10-20 独立复审 round1 FAIL（P1：TradeFlow response schema 在 HTTP 边界剥离字段）→ R1 授权修复（api/tradeflow_schemas.py +5、边界回归 3 用例、TestClient 实证穿透）→ 主控复核 PASS，见 docs/reviews/SCORE-005C-20261020-round1-R1-PASS.txt** | 35-50 |
-| 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **done — 2026-10-21 主控复核 PASS（后端门禁 350 + 前端 vitest 223 + build ✓ 主控独立复跑；九场景×四层一致、veto 不可绕过、五类故障注入 fail-closed；FIXTURE_ONLY 零生产代码 diff，见 docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md 与 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt）；SCORE-006 保持 blocked-human 等真实快照** | 35-50 |
+| 6 | `SCORE-005D` 四卡到七阶段离线端到端对抗验收 | P1 | **done — 2026-10-21 主控复核 PASS（后端门禁 350 + 前端 vitest 223 + build ✓ 主控独立复跑；九场景×四层一致、veto 不可绕过、五类故障注入 fail-closed；FIXTURE_ONLY 零生产代码 diff，见 docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md 与 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt）；2026-11-04 SCORE-006 已因正式快照交付申请释放为 ready（未领取），见 score006-release-request-2026-11-04.md** | 35-50 |
 | 7 | `B-003-R1` 飞书文档链接与根节点写入补修 | P2 | **done（Codex 独立 review PASS，commit 4df042f，215 passed）** | 20-40 |
 
 > **2026-09-16 五小时执行包**：SCORE-005 已在第十五轮 Codex 独立复审中通过，直接下游 `SCORE-005A` 释放为 ready；`SCORE-005B~005D` 继续按 A→B→C→D 串行依赖自动释放。剩余实现工时约 150-215 分钟；计入每节点独立 review、修复缓冲和状态收口，预计约 245-360 分钟（约 4.1-6 小时）。均使用 fixture/mock，不需要 live LLM、付费接口、生产数据库或真实飞书发送。每项 review PASS 后才可释放下一项；UNKNOWN、超时、测试失败或来源不明脏树立即停止。`PLAYBOOK-002` 的真实交易日回放前置仍未满足，继续 blocked-human；本批不实现计划仓位百分比、三笔法数量或观察仓生命周期。
@@ -1104,7 +1108,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 179b. `SCORE-005B`：七阶段字段 API 与持久化往返契约（P1，done — 2026-10-19 round1 独立复审 PASS）。
 179c. `SCORE-005C`：报告与候选详情七阶段前端展示（P1，done — 2026-10-20 独立复审 round1 FAIL 后 R1 修复 HTTP 边界契约，主控复核 PASS，档案 docs/task_runs/SCORE-005C-20261020-190000/）。
 179d. `SCORE-005D`：四卡到七阶段离线端到端对抗验收（P1，done — 2026-10-21 主控复核 PASS，档案 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt 与 docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md；fixture-only）。
-180. `SCORE-006`：研究评分接入端到端对抗回放（P1，blocked-human，依赖 SCORE-005 与 ZCode 正式发布的真实快照）。
+180. `SCORE-006`：研究评分接入端到端对抗回放（P1，in_progress — 2026-11-04 已单任务领取，见 docs/task_runs/SCORE-006-20261104-104552/）。
 181. `FUND-001`：标的身份与公司画像硬门禁（P0，blocked-review，第一版待 FUND-001A 补修）。
 182. `FUND-002`：财务期间口径结构化与单季度确定性计算（P0，blocked-review，第一版待 FUND-004B 补修）。
 183. `FUND-003`：财务异动官方解释与会计口径证据上下文（P0，blocked-review，第一版待 FUND-003A 补修）。
@@ -6819,7 +6823,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### AUTO-009: 人工阻塞状态解析 fail-closed 补修（P1）
 - **描述**：补修 2026-10-02 项目审计 F10，阻止状态说明里的“闭环/已由/✓”把人工阻塞误分类为 done，导致依赖下游绕过人工确认。
 - **优先级**：P1
-- **状态**：blocked-human — NEEDS_HUMAN；三轮独立复审均 FAIL，未验收通过；2026-10-09 Codex 已选择 ADR-008 的 B+C，设计阻塞已解决，但原一小时预算到界，等待新执行预算授权。17f4c62/1e0ff1b/d787bf4 与 ab883f4 现场保留；SCORE-005A 修复轮 6 未领取。
+- **状态**：blocked-human — NEEDS_HUMAN；三轮独立复审均 FAIL，未验收通过；2026-10-09 Codex 已选择 ADR-008 的 B+C，设计阻塞已解决，但原一小时预算到界，等待新执行预算授权。17f4c62/1e0ff1b/d787bf4 与 ab883f4 现场保留。（2026-12-07 归档勘误：本行原写“SCORE-005A 修复轮 6 未领取”已过期——修复轮 6 已于 2026-10-17 独立复审 PASS 标 done，提交 6c5ec7f；第四轮 ADR-008 实现仍未开工，resolver 停在 d787bf4。会话归档见 docs/reviews/session-archive-20261207-score005a-auto009.md）
 - **human_gate**：true
 - **depends_on**：AUTO-008
 - **auto_release**：false
@@ -6844,7 +6848,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### SCORE-005A: 七阶段裁决生产服务接线（P1）
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
-- **状态**：blocked-review — 2026-10-16 修复轮 6 实现完成（未提交）：三态门禁 284/449/311 passed、主控 7 项独立探针全过、diff-check 干净；Codex 复审通道不可用（账号 400），待独立复审 PASS 后按 2026-10-08 授权提交
+- **状态**：done — 2026-10-17 独立复审 PASS（修复轮 6 闭环；门禁 284/449/311 + 对抗探针通过；复审通道与实现方分离）。历史授权说明：2026-10-16 曾为 blocked-review（Codex 通道 400），以队列/179a 与当日复审收口为准；禁止按过期详情状态再次领取
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
@@ -6909,7 +6913,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### SCORE-005C: 报告与候选详情七阶段前端展示（P1）
 - **描述**：在现有报告详情与 TradeFlow 候选详情中展示七阶段、动作语义、否决原因和升级/降级/证伪条件，让用户能看懂“为什么现在观察、何时升级、什么情况退出”。
 - **优先级**：P1
-- **状态**：ready — SCORE-005B 已 2026-10-19 round1 review PASS，按 A→B→C→D 串行依赖释放
+- **状态**：done — 2026-10-20 独立复审 round1 FAIL（P1：TradeFlow response schema 在 HTTP 边界剥离字段）→ R1 修复后主控复核 PASS，见 docs/reviews/SCORE-005C-20261020-round1-R1-PASS.txt 与 docs/task_runs/SCORE-005C-20261020-190000/。历史授权说明：详情曾误留可领取态；以队列表 179c 与复审 PASS 为准，禁止再领取已完成的 SCORE-005C
 - **前置条件**：SCORE-005B、UI-014-R1 完成。
 - **depends_on**：SCORE-005B, UI-014-R1
 - **auto_release**：true
@@ -6928,7 +6932,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### SCORE-005D: 四卡到七阶段离线端到端对抗验收（P1）
 - **描述**：用版本化 fixture 串起四卡、SCORE-004 veto、SCORE-005 resolver、服务接线、持久化/API 与前端 view-model，证明整条七阶段链在缺数据和冲突场景下不会 fail-open。本任务只验 fixture 链，不冒充 SCORE-006 的真实知识快照验收。
 - **优先级**：P1
-- **状态**：blocked-auto — 等待 SCORE-005C 独立 Codex review PASS
+- **状态**：done — 2026-10-21 主控复核 PASS（fixture-only；后端门禁 350 + 前端 vitest 223 + build ✓；见 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt 与 docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md）。历史授权说明：详情曾误留 blocked-auto；队列表 179d 已于 c5b1ce5 置 done，不得重新开发或领取 C/D
 - **前置条件**：SCORE-005C、V-015 完成。
 - **depends_on**：SCORE-005C, V-015
 - **auto_release**：true
@@ -6947,14 +6951,18 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### SCORE-006: 研究评分接入端到端对抗回放（P1）
 - **描述**：从知识快照读取到 TradeFlow 评分、账户适配、硬门禁、七阶段、TA 报告/API/前端做完整回放，证明分层职责和失败降级真实生效。
 - **优先级**：P1
-- **状态**：blocked-human — 等待 SCORE-005 与 ZCode 发布至少一份真实 `research_score_snapshot` 后人工释放
-- **前置条件**：SCORE-005、REPORT-UX-006、V-014 完成；ZC-RS-005 与 ZC-RS-006 由 ZCode 交付并提供至少一份真实快照，经人工确认。
+- **状态**：in_progress — 2026-12-07 独立复审第 1 轮 FAIL（无 P0/P1，3 条已确认 P2：真实知识库 15 个标的的旧正式命名快照从可读变成 FAILED、候选列表路径裁决输入不完整且与详情不一致、三项确认事实仍无生产者且自动分析入口不传；另有 8 条 P3），报告见 `docs/reviews/SCORE-006-20261207-independent-review.md`；修复与处置（2026-12-08）：P2-2 已修复并经主会话核验（列表路径不再注入裁决，新增回归，门禁 556 passed）；P2-1 用户授权主会话把 14 个旧契约快照迁入知识库 `legacy/`（42 个文件迁移前后哈希一致，TA 侧只读复核 14 个标的由 FAILED 变为 NORMAL_NO_DATA）；P2-3 用户决定接受为已知缺口并立 `SCORE-007`（proposed）。三项处置经第 2 轮独立复审逐条判定成立（2026-12-08）：第 2 轮 **PASS**，无 P0–P2，13 条建议级，报告 `docs/reviews/SCORE-006-20261208-r2-independent-review.md`；候选已于 2026-12-08 非验收提交（`c18e9a6`），任务保持 in_progress，不代表验收通过。注意：不带 trusted key 时候选对 603127.SH、603629.SH 返回 FAILED / `FORMAL_KEY_UNAVAILABLE`（基线 HAS_DATA / LOW_CONFIDENCE），线上生效前需配置快照验签密钥。2026-12-07 用户授权在现有工作树续做并收口：独立对抗复审改由 `independent-reviewer`（GLM-5.4，只读，全新上下文）执行，主会话逐条复核；复审 PASS 且无 P0/P1/P2 后允许非验收提交（代码入库、任务保持 in_progress、不代表验收）；证据门禁见下方「证据门禁（2026-12-07 调整）」。历史：2026-11-04 单任务领取，基线 `c5b1ce5`，释放证据见 `docs/knowledge_reports/score006-release-request-2026-11-04.md`；11-04 独立复审 FAIL（两条 P1、一条 P2），两条 P1 已经同日回执复核，P2 接线补修于 11-05 实现、尚待复审；运行档案见 `docs/task_runs/SCORE-006-20261104-104552/task.md`，验收记录见 `docs/knowledge_reports/research-score-integration-acceptance-2026-11-04.md`。
+- **前置条件**：SCORE-005、REPORT-UX-006、V-014 完成；ZC-RS-005 与 ZC-RS-006 由 ZCode 交付并提供至少一份真实快照，经人工确认。 — **2026-11-04 更新**：机器依赖已 done；真实快照 `603127.SH.20261029.v02` 已用户批准 publish（见释放申请）。
 - **depends_on**：SCORE-005, REPORT-UX-006, V-014
 - **auto_release**：false
 - **执行约束**：
   - 先 fixture，再真实知识库只读 smoke；真实目录不可用不得用 fixture 冒充通过。
   - 不调用 live LLM、不写生产数据库、不修改知识库、不改 prompts。
-  - 验收采用实现、用户操作、风控/数据真实性三视角；Codex 必须对抗审查。
+  - 验收采用实现、用户操作、风控/数据真实性三视角；独立对抗复审由 `independent-reviewer`（GLM-5.4，只读，全新上下文）执行，主会话逐条复核（2026-12-07 用户批准替代 Codex）。
+- **证据门禁（2026-12-07 调整）**：
+  - 正式 delta 需要第二份可消费正式快照，待知识库侧发布。
+  - `603127.SH@2026-11-03` 同日候选行、账户权限/预算与完整市场否决证据已不存在，无法补采；改为恢复使用 TA 后由用户指定一个交易日做一次真实回放。
+  - 三项未闭合前不标 done；非验收提交不代表验收通过。
 - **实现要点**：
   1. 至少回放：高研究低时机、高研究好时机但无权限、高分但超配/缺现金、仅传闻、首次大跌、研究分下降、核心逻辑证伪、数据缺失八类。
   2. 验证知识快照不携带/不覆盖动作，动态数据变化只影响 timing/fit，静态研究变化有 delta 与原因。
@@ -6982,6 +6990,29 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **验收方式**：
   - 原先失败的 3 条确定性通过；SCORE 门禁十文件加 `tests/test_deepseek_v41_upgrade.py` 在隔离环境（临时库、`KNOWLEDGE_ROOT` 指向空目录）全部通过；`git diff --check` 通过。
 - **代码标注要求**：`# [SCORE-001-R2] frozen_snapshot_clock`
+
+### SCORE-007: 候选与自动分析入口的三项确认事实生产者（P2）
+- **描述**：SCORE-006 把 `confirm_evidence_count`、`has_confirm_status`、`has_retreat_condition` 三项确认事实接入了七阶段裁决，但目前只有报告入口的显式入参（`POST /v1/reports` 的 `playbook_contract`、`create_report` 的显式参数）能把它们传进来。生产代码没有任何地方生产这三项：自动分析链路的 `create_report` 调用（`api/main.py:3337`、`:3598`）不传，候选详情也没有可信来源。结果是真实运行里这三项恒为“未知”，裁决按缺源处理——方向保守，但确认事实对阶段与动作实际不起作用。本任务先定生产者，再补接线。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户决定接受为 SCORE-006 的已知缺口并立卡（SCORE-006 第 1 轮独立复审 P2-3）。生产者放在哪个环节尚需用户设计决定，确认后才能转为可领取。
+- **前置条件**：SCORE-006 非验收提交入库（已完成，2026-12-08 提交 `c18e9a6`）。
+- **设计输入（SCORE-006 第 2 轮复审，2026-12-08）**：
+  1. 报告手动入口在契约明确未持仓、时机与适配可用、否决结果为空时，三项确认事实缺失仍得 trial/ENTER，且阶段数据状态标 ok 而不是未知（只有原因码 `CONFIRM_EVIDENCE_COUNT_UNKNOWN`）；证据数显式为 0 同样是 trial/ENTER。位置 `tradingagents/tradeflow/playbook_stage_mapper.py:639-644`、`api/services/stage_service_adapter.py:502-507`。这是 SCORE-005/005A 的既有设计，两个生产入口到不了；设计生产者时决定是否一并收口。
+  2. `_enrich_candidates_with_stage_adjudication` 现在没有调用方；重新接回列表路径会复现 SCORE-006 第 1 轮 P2-2。SCORE-006 的新回归只钉住了 `get_candidates`，没覆盖 `get_candidates_tiered` 及其 main、filtered 桶。
+  3. SCORE-005A 的状态汇总会把带 `CONFIRM_EVIDENCE_COUNT_INVALID` 的 observe/WAIT 标成 ok。
+- **depends_on**：SCORE-006
+- **auto_release**：false
+- **待用户决定**：
+  1. 三项确认事实由哪个环节产出：知识快照的证据计数、报告结构化抽取、人工确认录入，或组合。
+  2. 候选详情的可信来源字段与校验方式。
+- **执行约束**：
+  - 不得从 `positive_category_count`、失效价、观察状态等散字段推断确认事实；缺源保持未知。
+  - 缺失、`false`、`0` 与非法值各有 fixture 覆盖；先 fixture，再真实只读 smoke。
+  - 不改 `tradingagents/prompts/`（如需改，单独走审批）。
+- **验收方式**：
+  - 自动分析与候选详情两条入口各有一条端到端用例，证明确认事实被生产并进入裁决；缺源用例保持未知。
+  - SCORE 门禁与相关回归在隔离环境全部通过；独立复审 PASS。
+- **登记**：2026-12-08 主会话起草，用户同意立项；范围待确认。
 
 ## B. 待办
 

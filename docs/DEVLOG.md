@@ -1,12 +1,12 @@
 # 修改日志
 
-## 2026-12-07 | SCORE-001-R2 快照测试日历腐坏补修（独立复审 PASS）
+## 2026-12-08 | SCORE-006 第 2 轮独立复审 PASS 与非验收提交
 
-- 根因：SCORE-001/001B 的 3 条测试让生产代码取真实“现在”作分析时间，夹具 as_of 固定 2026-07-13，loader 的 120 天过期安全网使它们自 2026-11-11 起必然得到 STALE。
-- 修复（只改测试）：loader 用例冻结 loader 模块时钟，并钉住 `analysis_time == "2026-07-20T12:00:00+00:00"`；报告附件用例显式传 `trade_date`，候选富化用例带 `trade_date`；两条服务层用例各补一条回退路径断言（状态只能是 HAS_DATA 或 STALE）。生产代码、过期阈值、`TestLoaderStaleness` 均未改。
-- 证据：主会话复跑门禁 11 文件 `555 passed in 3.00s`（隔离环境，`KNOWLEDGE_ROOT` 指向空目录），`git diff --check` 退出码 0。实现方 `flash-worker`（GLM-5.3-Flash）；独立复审 `independent-reviewer`（GLM-5.4）：PASS，无 P0/P1/P2。复审员把时钟伪造到 2027、2035、2099 年各跑一遍门禁均为 555 passed，并用突变测试确认用例是因冻结时钟而通过。
-- P3 处置：候选路径“无法冻结”的注释已改准；已加 `analysis_time` 断言。同类日历依赖在 `tests/test_score001b_r1_snapshot_fixes.py` 与 `tests/test_score001b_snapshot_api_adapter.py` 另有 6 处，断言不看状态所以不会失败，未立项。
-- 档案：`docs/task_runs/SCORE-001-R2-20261207-201239/task.md`。
+- 第 2 轮独立复审（`independent-reviewer`，GLM-5.4，全新上下文）：**PASS**，无 P0–P2，13 条建议级。报告原文 `docs/reviews/SCORE-006-20261208-r2-independent-review.md`；解析器判定 `PASS`、退出码 0。范围 23 个路径，指纹 `ecb1157a…` 前后一致。复审员自跑门禁：后端 11 文件 `556 passed`、SCORE-006 文件 `23 passed`、列表路径既有回归 `214 passed`、前端 tsc / vitest `224 passed` / vite build 通过、`git diff --check` 通过、时钟拨到 2027 年 `363 passed`。
+- 第 1 轮三条 P2 的处置逐条判定成立：列表路径不再注入裁决；14 个旧契约快照在知识库 `legacy/` 下与原 blob 逐一相同，基线与候选 loader 都是 `NORMAL_NO_DATA`；三项确认事实无生产者时保持未知，文档没有写成已解决。更早两条 P1 的修复仍成立。
+- 提交 `c18e9a6`：23 个范围内路径按复审时的原样入库，属非验收提交，任务保持 `in_progress`，证据门禁仍是 blocked-evidence。收口记录（运行档案、任务卡、本条）在其后的文档提交里。
+- 需要用户知道：不带 trusted key 时，候选对 603127.SH、603629.SH 返回 `FAILED / FORMAL_KEY_UNAVAILABLE`（基线 HAS_DATA / LOW_CONFIDENCE）。线上后端 2026-11-11 启动时加载的就是这份候选，用户 2026-12-08 的 600156.SH 报告已带候选格式的裁决载荷。要让研究评分在线上生效，需在后端环境配置快照验签密钥（主会话不读取也不持有该密钥）。13 条建议级的原文见报告，均未改；其中与确认事实有关的三点已记入 `SCORE-007` 卡的设计输入。
+- 复审员申报的一次越界（用临时索引执行 `git add`，向 `.git/objects` 写入两个当时未被引用的 blob）已核实不影响索引、HEAD 与工作树；这两个 blob 就是随后提交的同名文件。详见运行档案。
 
 ## 2026-12-08 | 上游对照调查的选择性吸收立卡（用户指示布置）
 
@@ -27,6 +27,31 @@
 - 4 行候选（trade_date 2026-06-02）的 `observe_state`、`observe_trigger_count`、`observe_first_trigger_time`、`updated_at` 被历次测试改写，无备份可还原，按用户决定保留。模拟盘账本与 4 笔模拟交易不涉及这 4 只标的，未被触碰。
 - 主会话直接编辑：模块 docstring 里范围外同类行的数量一处（更正为上面的精确数字），其余改动均由实现方完成。
 - 守卫说明：`tradingagents.db-wal` 的修改时间在子代理运行期间三次变化，均经与 18:41 备份的只读逐表比对归因为线上写入（海瑞代理 18:55 导入持仓；用户 19:04–20:05 的 600156.SH 分析），不是测试或子代理所为。后端在跑时这类快照差异会反复出现，只能逐次归因，不能直接放过。
+
+## 2026-12-08 | TA 运行模型切换为智谱 GLM-5.4 + GLM-5.3-Flash（用户授权，主会话写入）
+
+- 用户 2026-12-08 决定并授权主会话代为写入：provider `openai`（兼容模式），base_url `https://open.bigmodel.cn/api/coding/paas/v4`（智谱 Coding Plan），快档 `glm-5.3-flash`，深档 `glm-5.4`；研究员、交易员、研究总监、风控经理等决策角色都在深档；辩论与风控轮数不变（2 / 1）。此前配置是 DeepSeek（`deepseek-v4-flash` / `deepseek-v4-pro`，2026-09-02 保存）。
+- 执行方式：先只读预演；用 SQLite 在线备份 API 备份到 `var/db_backups/tradingagents.pre-llm-config-20261208-184141.db`（`quick_check` 为 ok）；经 TA 自己的 `auth_service.upsert_user_llm_config` 写入，与设置页保存相同，未做 warmup；`scripts/audit_llm_config.py` 核验。密钥沿用已存的 `openai:https://open.bigmodel.cn/api/coding/paas/v4` scope，全程未读取明文。配置每次请求从库里读取，无需重启后端。
+- 探测（用户确认共 2 次）：`glm-5.3-flash` 与 `glm-5.4` 各 1 次，探测语与设置页相同（`Reply with the single word OK.`），均返回 OK，分别 67 与 62 个 token、1.5 秒与 1.9 秒；TA 给非推理模型固定传的 `temperature=0` 被接受，两个模型默认带思考（`reasoning_tokens` 45 与 40）。
+- 注意：TA 与 ZCode 现在共用同一个智谱 Coding Plan 的 5 小时额度池。回切 DeepSeek 只需在设置页改回，旧值在上述备份里。一次性脚本放在仓库外的 `/tmp/ta-stage/`（`switch_llm_config.py`、`probe_llm.py`），未入库。
+- 坑：从 `/tmp` 启动的脚本里 `load_dotenv()` 按脚本所在位置查找 `.env`，找不到仓库的那份，表现为已存密钥解密为空；必须显式传入 `.env` 路径。
+- 切换后的首次真实分析（用户 19:04 在 TA 内发起，600156.SH）：19:04:42 开始、20:05:05 结束，`completed`，结论 HOLD、方向偏空、置信度 65、止损价 8.1，端到端无报错。耗时 60.4 分钟；库内此前 57 次成功分析的耗时中位数 12.5 分钟、九成分位 20.2、最长 36.9（以 `reports` 行的 `updated_at - created_at` 估算，只读查询）。两个可能原因未能区分：TA 未传关闭思考的参数，`glm-5.4` 默认带思考，每个决策角色的调用都比 DeepSeek 慢；分析期间主会话的独立复审与实现工在同一额度池里运行，可能触发限速。单次样本，不下结论；是否关闭思考、改用 Flash 或回切 DeepSeek 由用户决定，主会话未改任何配置。
+
+## 2026-12-08 | 用户对 2026-12-07 遗留事项的六项决定与执行
+
+- 用户决定：(1) 清理生产 `tradeflow.db` 的测试信号，按主会话建议；(2) SCORE-006 P2-1 授权主会话迁移旧契约快照；(3) SCORE-006 P2-3 接受为已知缺口并立候选卡；(4) 全量测试既有问题立项；(5) 同意 `AUTO-009` 修复轮 4 提前开工；(6) TA 模型切换（见上一条）。
+- P2-1 执行：14 个标的（002409.SZ、002428.SZ、600141.SH、600206.SH、600378.SH、600392.SH、600584.SH、600703.SH、601869.SH、603078.SH、603186.SH、603256.SH、603650.SH、605589.SH）各 3 个文件共 42 个，从知识库 `research_score_snapshots/<标的>/` 迁入 `legacy/<标的>/`，原目录清空后删除；依据该目录 README 的 `legacy/` 约定，文件只迁移不改写，迁移前后逐个比对 SHA-256 一致。迁入原因追加到知识库的 `wiki/log.md`（仅追加）。知识库仓库未 commit，其中别的会话未提交的摄取改动未触碰。TA 侧只读复核：14 个标的由 `FAILED / FORMAL_VERSION_UNSUPPORTED` 变为 `NORMAL_NO_DATA`。复审报告写的是 15 个标的，其列举的也是 14 个，以实际目录为准。
+- 立卡（均为 proposed，需用户确认范围后才能领取）：`SCORE-007`（三项确认事实的生产者）、`TEST-HYGIENE-001`（全量套件副作用清零）、`TEST-HYGIENE-002`（22 个既有失败清账）、`ZCODE-GUARD-R1`（门禁工具的建议级加固）。`scripts/task_dependency_resolver.py dry-run` 确认没有可领取项。
+- 更正：2026-12-07 条与任务表把第 3 轮复审的建议级事项记为 11 条，实际是 10 条（`grep -c '^- \[P3\]'` 报告原文）。任务表已改；已提交的 `76613f5` 中的 DEVLOG 文本未改写，以本条为准。
+- 待办：`tradeflow.db` 清理脚本（默认预演、先备份、经复审后执行）；SCORE-006 第 2 轮独立复审、非验收提交与第 2 次 push；`AUTO-009` 修复轮 4。
+
+## 2026-12-07 | SCORE-001-R2 快照测试日历腐坏补修（独立复审 PASS）
+
+- 根因：SCORE-001/001B 的 3 条测试让生产代码取真实“现在”作分析时间，夹具 as_of 固定 2026-07-13，loader 的 120 天过期安全网使它们自 2026-11-11 起必然得到 STALE。
+- 修复（只改测试）：loader 用例冻结 loader 模块时钟，并钉住 `analysis_time == "2026-07-20T12:00:00+00:00"`；报告附件用例显式传 `trade_date`，候选富化用例带 `trade_date`；两条服务层用例各补一条回退路径断言（状态只能是 HAS_DATA 或 STALE）。生产代码、过期阈值、`TestLoaderStaleness` 均未改。
+- 证据：主会话复跑门禁 11 文件 `555 passed in 3.00s`（隔离环境，`KNOWLEDGE_ROOT` 指向空目录），`git diff --check` 退出码 0。实现方 `flash-worker`（GLM-5.3-Flash）；独立复审 `independent-reviewer`（GLM-5.4）：PASS，无 P0/P1/P2。复审员把时钟伪造到 2027、2035、2099 年各跑一遍门禁均为 555 passed，并用突变测试确认用例是因冻结时钟而通过。
+- P3 处置：候选路径“无法冻结”的注释已改准；已加 `analysis_time` 断言。同类日历依赖在 `tests/test_score001b_r1_snapshot_fixes.py` 与 `tests/test_score001b_snapshot_api_adapter.py` 另有 6 处，断言不看状态所以不会失败，未立项。
+- 档案：`docs/task_runs/SCORE-001-R2-20261207-201239/task.md`。
 
 ## 2026-12-07 | 复审通道切换：5.4 复审 + 5.3-Flash 实现（Codex 订阅停用）
 
@@ -52,6 +77,39 @@
 - 最终核验（主会话，真实工作树）：工具测试 125 passed；10 个 TradeFlow 文件 442 passed；SCORE 门禁 556 passed；api smoke 与 runtime tier 157 passed；v007/v008/v010/v012/multi_horizon/tf_p0_003 248 passed 加 1 条既有失败；按副本配方原样跑两个文件 60 passed、1 skipped。每组前后红线快照一致，`git status` 无新增改动，`git diff --check` 退出码 0。实现方三次返回的第一行分别是 `BLOCKED`、「完成」、「完成」，后两次不符合约定的状态词，内容均由主会话逐项核验后才采信。
 - 独立复审第 3 轮（23:53 派出，2026-12-08 00:14 返回，同一 `independent-reviewer`）：**PASS**，无 P0/P1/P2，11 条 P3。报告原文 `docs/reviews/REVIEW-CHANNEL-20261208-independent-review.md`（`cp` 自子代理输出文件，15,240 字节，sha256 一致）；`scripts/parse_independent_review.py` 判定 `PASS`，退出码 0。复审前后 HEAD、暂存区、25 个文件的范围指纹与红线快照均未变。第 1、2 轮的全部阻塞级发现均被判为关闭，逐条处置见报告。
   - 11 条 P3 本轮不改（范围指纹已绑定，改动会使结论作废），列为后续事项：硬拦截对带主机名的 `file://localhost/` URI、APFS 大小写变体文件名、`:memory:` 连接上的 `ATTACH DATABASE` 三种写法放行；`--noconftest` 或把用例放在 `tests/` 之外会让硬拦截整体失效；解析器对“行首裸写的高级别发现后面跟一个方括号低级别标签”的行只计低级别，三节标题加重复填充也能过完整性检查；守卫的暂存清单默认带重命名检测，`--allow-extra` 不限于文档；两个脚本权限是 644，按规则直接调用会退出 126；脚本测试没有钉住新增的三项保证；`PYTEST_PLUGINS` 未清空；规则没写子代理输出文件的位置，复审返回后没有重比 `git status` 基线；复审员定义里“格式不严会被判 UNKNOWN”对发现行不准确；四个拦截用例在拦截失效时会真的打开生产库。另：第 2 轮报告用新解析器重判时，计数变为 4 条 P1、4 条 P2、11 条 P3（发现行里举例用的标签也被计入），结论仍是 FAIL；上文记的 1、3、10 是旧解析器的输出。
+- 提交 `76613f5`（29 个文件：25 个复审范围文件、2 份复审报告、`docs/TASKS.md` 与本条 DEVLOG 的部分暂存），暂存后 `scripts/subagent_guard.py index --against` 核对与复审前范围指纹一致。2026-12-08 00:30 push 到 `myfork/local/tradingagents-custom`，远端与本地一致。SCORE-006 的未提交改动仍留在工作树，未纳入本次提交。
+
+## 2026-11-05 | SCORE-006 P2 接线补修与复审准备
+
+- 报告阶段接线现在同时读取正常报告已规范化的嵌套 `playbook_contract` 与创建调用方计划；候选阶段只读取明确的 `confirmation_context`/`playbook_contract` 结构，并在裁决载荷保留 `confirm_evidence_count`、`has_confirm_status`、`has_retreat_condition` 三态事实。
+- 新增报告/候选往返回归，覆盖缺失、非法、显式 `false`、零；候选没有可信生产字段时仍为未知。未把 `positive_category_count`、失效价或 fixture 当作确认事实生产者。
+- 本轮定向回归 420 passed（含新增 22 条 SCORE-006）；正式快照前版、2026-11-03 同日候选与完整生产账户/市场链仍为 `blocked-evidence`。P2 接线修复待独立复审确认，任务保持 `in_progress`，未提交、未 push。
+
+## SCORE-006 | 报告确认事实接入显式交易计划
+
+- 报告创建接线只消费调用方显式传入的三项确认事实；保持零、false、未知分离。候选缺可信来源时保持未知，不采用散字段或事后人工回放自动补值。
+- 隔离五文件回归 180 passed；报告创建入口及 PLAYBOOK-001 契约 123 passed；均 0 skipped。报告补修待复审，候选接线及真实回放仍未验收，不标 done。
+
+## 2026-11-04 | SCORE-006 独立复审打回与续跑补修
+
+- 独立只读 `codex review --uncommitted` 完成，见 `docs/reviews/SCORE-006-20261104-independent-review-FAIL.md`。两条 P1 已用隔离签名 fixture 复现，确认字段缺可信生产者记为 P2。
+- 已补正式快照枚举权限 fail-closed、未来正文先验签、仅 previous_snapshot_id 的可信 delta 摘要；新增隔离回归。定向 110 passed，完整后端 542 passed；前端 224 passed，typecheck/build 与 diff 检查通过。
+- P2 的确认三态仍缺可核验正常生产事实来源；正式前版、同日候选行及完整账户和市场事实仍缺，记为 `blocked-evidence`。任务保持 `in_progress`，未 commit、未 push。
+
+## 2026-11-04 | SCORE-006 实现候选、真实只读 smoke 与部分交易日回放
+
+- 单任务领取 `SCORE-006`，基线 `c5b1ce5`，保留原释放记录。新增正式快照验签与时间/撤销检查、双正式版本 delta、确认字段接线、四卡展示和报告详情旧列只读回退。
+- 后端基线 350 passed，最终十文件 539 passed。前端 vitest 224 passed，typecheck/build 与 `git diff --check` 通过。
+- 正式 v02 的报告与候选只读 smoke 返回 `HAS_DATA`。2026-11-03 真实日线与同日券商快照完成部分回放，尚缺完整候选因子、账户预算/权限和首次大跌证据。正式快照前版为草案，delta 留空。272 条生产旧行只读验证为 S9。
+- 详见 `docs/knowledge_reports/research-score-integration-acceptance-2026-11-04.md` 与 `docs/task_runs/SCORE-006-20261104-104552/task.md`。状态保持 `in_progress` 等真实门禁与独立复审；未提交、未 push、未领取 AUTO-009。
+
+## 2026-11-04 | SCORE-006 释放申请（真实快照门禁已满足，本地 ready 未领取）
+
+- **触发**：用户批准并正式 publish `603127.SH.20261029.v02` 后，指令「向 TA 申请释放 SCORE-006」。
+- **证据**：正式 JSON/HMAC/MD + approval receipt；producer/hairui 均为可消费；详见 `docs/knowledge_reports/score006-release-request-2026-11-04.md` 与 Codex `KNOWLEDGE-SCORE-006-PUBLISH-EVIDENCE.md`。
+- **本仓库变更（docs-only）**：`docs/TASKS.md` 将 SCORE-006 从 `blocked-human` 改为 `ready`（历史总表/队列表注记同步）；更新 `docs/zcode_research_scorer_handoff.md` 与 SCORE-005D §6 第一项勾选说明；本 DEVLOG 条。
+- **边界**：未 claim、未实现 SCORE-006、未跑 release 脚本、未改生产 DB/prompts/knowledge/.env/hairui .env、**未 commit、未 push**。释放只解除「无正式真实快照」门禁；真实只读 smoke / 交易日回放 / wiring gap 仍属 SCORE-006 执行范围。
+
 
 ## 2026-10-17 | SCORE-005A 修复轮 6 独立复审 PASS，闭环提交（auto-dev-loop 续跑）
 

@@ -16,15 +16,15 @@ python scripts/audit_llm_config.py
 
 ## 推荐默认
 
-TA 日常分析建议使用 **DeepSeek V4.1 Flash**；代码执行器仍可优先使用智谱 Coding Plan，两者用途分开：
+2026-12-08 起本机 TA 日常分析使用 **智谱 Coding Plan**：深档 GLM-5.4（研究员、交易员、研究总监、风控经理等决策角色），快档 GLM-5.3-Flash（信息收集、意图解析、报告抽取）。它与 ZCode 共用同一个额度池；需要把 TA 用量与代码执行器分开时改用 **DeepSeek V4.1 Flash**（两档均 `deepseek-flash`）。当前本机配置：
 
 | 字段 | 值 |
 |------|----|
 | provider | `openai` |
-| base_url | `https://api.deepseek.com/v1` |
-| quick_model | `deepseek-flash` |
-| deep_model | `deepseek-flash` |
-| key_scope | `openai:https://api.deepseek.com/v1` |
+| base_url | `https://open.bigmodel.cn/api/coding/paas/v4` |
+| quick_model | `glm-5.3-flash` |
+| deep_model | `glm-5.4` |
+| key_scope | `openai:https://open.bigmodel.cn/api/coding/paas/v4` |
 
 ## 已整理端点
 
@@ -32,8 +32,8 @@ TA 日常分析建议使用 **DeepSeek V4.1 Flash**；代码执行器仍可优�
 |----|------|----------|----------|-------|------|------|
 | `openai` | OpenAI | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | `gpt-4o` | 官方 OpenAI |
 | `zhipu` | Zhipu AI | `openai` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.5-air` | `glm-4.5` | 标准智谱 |
-| `zhipu-coding` | Zhipu Coding Plan | `openai` | `https://open.bigmodel.cn/api/coding/paas/v4` | `glm-4.5-air` | `glm-5-turbo` | 建议本地默认 |
-| `deepseek` | DeepSeek V4.1 Flash | `openai` | `https://api.deepseek.com/v1` | `deepseek-flash` | `deepseek-flash` | 官方当前低成本模型；优先空闲时段运行 |
+| `zhipu-coding` | Zhipu Coding Plan | `openai` | `https://open.bigmodel.cn/api/coding/paas/v4` | `glm-5.3-flash` | `glm-5.4` | 本机当前默认（2026-12-08 两模型探测通过，默认带思考） |
+| `deepseek` | DeepSeek V4.1 Flash | `openai` | `https://api.deepseek.com/v1` | `deepseek-flash` | `deepseek-flash` | 备选；与代码执行器分开用量时使用，优先空闲时段运行 |
 | `moonshot` | Moonshot AI (Kimi) | `openai` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | `moonshot-v1-32k` | Kimi |
 | `xiaomi-mimo` | Xiaomi MiMo | `mimo` | `https://api.xiaomimimo.com/v1` | `mimo-v2.5` | `mimo-v2.5-pro` | MiMo 专用适配器 |
 | `xiaomi-token-plan` | Xiaomi MiMo Token Plan | `mimo` | `https://token-plan-cn.xiaomimimo.com/v1` | `mimo-v2.5` | `mimo-v2.5-pro` | Token Plan，MiMo 专用适配器 |

@@ -19,16 +19,18 @@ python scripts/audit_llm_config.py
 
 ## 当前本机主配置快照
 
-最后审计时间：2026-09-15
+最后审计时间：2026-12-08
 
 | 字段 | 当前值 |
 |------|--------|
 | provider | `openai` |
-| base_url | `https://api.deepseek.com/v1` |
-| quick_model | `deepseek-flash` |
-| deep_model | `deepseek-flash` |
+| base_url | `https://open.bigmodel.cn/api/coding/paas/v4` |
+| quick_model | `glm-5.3-flash` |
+| deep_model | `glm-5.4` |
 | max_debate_rounds | `2` |
 | max_risk_discuss_rounds | `1` |
+
+2026-12-08 由用户决定并授权切换（此前为 DeepSeek `deepseek-v4-flash` / `deepseek-v4-pro`）。两个模型各做过 1 次探测，见 `docs/DEVLOG.md` 2026-12-08 条。
 
 当前主用户保存的 key scope：
 
@@ -50,7 +52,16 @@ python scripts/audit_llm_config.py
 
 ## 推荐默认
 
-当前 TA 日常分析建议使用 DeepSeek V4.1 Flash：
+当前本机主配置（2026-12-08 起，用户选择）：智谱 Coding Plan 上决策档用 GLM-5.4、快档用 GLM-5.3-Flash，即上面的「当前本机主配置快照」。
+
+```text
+provider=openai
+base_url=https://open.bigmodel.cn/api/coding/paas/v4
+quick_model=glm-5.3-flash
+deep_model=glm-5.4
+```
+
+备选是 DeepSeek V4.1 Flash（成本更低，且不与代码执行器抢额度）：
 
 ```text
 provider=openai
