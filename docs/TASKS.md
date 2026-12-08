@@ -42,12 +42,28 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 | 顺序 | 事项 | 优先级 | 状态 | 说明 |
 |---|---|---|---|---|
 | 1 | `SCORE-001-R2` 快照测试日历腐坏补修 | P1 | done | 只改测试；2026-12-07 独立复审 PASS，门禁 555 passed |
-| 2 | 规则与子代理改动单独提交（非任务卡） | — | done | 5.4 复审 + 5.3-Flash 实现；3 轮独立复审（第 2 轮 FAIL 暴露隔离缺口，复审员的测试运行写入了生产 `tradeflow.db`；第 3 轮 PASS），2026-12-08 提交；事故、清理待办与 11 条建议级后续事项见 `docs/DEVLOG.md` 的 2026-12-07 条 |
+| 2 | 规则与子代理改动单独提交（非任务卡） | — | done | 5.4 复审 + 5.3-Flash 实现；3 轮独立复审（第 2 轮 FAIL 暴露隔离缺口，复审员的测试运行写入了生产 `tradeflow.db`；第 3 轮 PASS），2026-12-08 提交；事故与 10 条建议级后续事项（`ZCODE-GUARD-R1`）见 `docs/DEVLOG.md` 的 2026-12-07 条；测试信号清理已执行（2026-12-08 删除 36 行，脚本经两轮独立复审后 PASS，提交 `05c73c8`；授权范围外的同类 412 行待用户决定，见 2026-12-08 条） |
 | 3 | `SCORE-006` 续做与收口 | P1 | in_progress | 在现有工作树续做；复审员改为 `independent-reviewer`；复审 PASS 后允许非验收提交，任务保持 `in_progress`；证据门禁改为恢复使用 TA 后指定交易日做真实回放，第二份正式快照待知识库侧发布 |
 | 4 | push 备份到 `myfork` | — | 待执行 | 第 2、3 项入库后各推一次（用户 2026-12-07 授权） |
 | 5 | `AUTO-009` 修复轮 4（ADR-008 B+C） | P1 | blocked-human | 预算已授权，排在 SCORE-006 入库之后；领取前按规则改为 ready |
 
 约束：单执行器串行；实现派 `flash-worker`（GLM-5.3-Flash），独立复审派 `independent-reviewer`（GLM-5.4，只读）；不调用 live LLM、不写生产数据库、不改 prompts、不改知识库；任何 P0/P1/P2 finding、测试失败或 UNKNOWN 立即停止。
+
+#### 2026-12-08 上游对照调查选择性吸收批次（用户指示布置，串行）
+
+来源：2026-12-08 侧会话对三家上游的只读对照调查（直接上游 KylinMountain/TradingAgents-AShare、祖先 TauricResearch/TradingAgents、同栈的 simonlin1212/TradingAgents-astock v0.5.22），交接材料由用户转达并指示“布置任务后接着开发”。主会话立卡前逐条抽查了下列 A 档证据的代码位置，全部属实；B 档是设计类，按规则先请用户确认范围。卡片在 `UPSTREAM-081-005` 之后。
+
+| 顺序 | 任务 | 优先级 | 状态 | 说明 |
+|---|---|---|---|---|
+| 1 | `UPSTREAM-1208-001` 回测提交重复传参必崩 | P1 | ready | 一行修复加一条回归测试；与 SCORE-006 的文件不重叠 |
+| 2 | `UPSTREAM-1208-002` 兜底数据源的时点诚实（含两处 JSON 写盘缺 UTF-8） | P1 | ready | 回测与复盘结果可信的前提，与 001 有关联 |
+| 3 | `UPSTREAM-1208-003` 模型调用韧性：截断检测、重试范围、并发上限可配 | P2 | ready | 全部离线替身验收，不做 live LLM |
+| 4 | `UPSTREAM-1208-004` 辩论历史重复注入与评级解析边界 | P2 | ready | 在代码侧修，不改提示词模板 |
+| 5 | `UPSTREAM-1208-005` 东财请求统一节流 | P3 | ready | 依赖 002（同一个文件） |
+| 6 | `UPSTREAM-1208-006` 记忆反思死代码处置 | P3 | blocked-human | 待用户在“删除”与“由 007 取代”之间选择 |
+| — | `UPSTREAM-1208-007` 至 `015`、`TEST-HYGIENE-003` | P2–P3 | proposed | 设计类；范围经用户确认后才能转为 ready |
+
+执行顺序：SCORE-006 入库之后先做 001 与 002（两个 P1，其中 001 一行可修），再做 `AUTO-009` 修复轮 4，然后 003、004、005。这是主会话的建议顺序，用户可以调整；未表态时按此执行。约束同上一批次；另加：不整仓 merge、不 cherry-pick，沿用 `UPSTREAM-081-xxx` 的选择性吸收做法；任何 live LLM 调用前先向用户说明 provider、base_url、模型名与次数。
 
 #### Z Code 连续开发批次（2026-09-10）
 
@@ -499,6 +515,177 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **验收方式**：记录官方 URL、权限/价格/限流/许可证、字段日期和复权口径；用最小真实查询区分权限不足与无数据；未通过审计时保持禁用。
 
 > `v0.8.1` 暂不吸收项：DeepSeek 一等厂商（本地已有更严格显式授权门禁）、biased BUY 修复（本地否定作用域覆盖更完整）、Docker 同容器部署（当前本地 launchd/独立 scheduler 更易审计）、推荐厂商 Promo Banner 和大版本依赖升级。概念板块异动扫描已被上游 Revert，禁止恢复。
+
+### UPSTREAM-1208-001: 回测提交重复传参必崩修复（P1）
+- **描述**：`api/services/backtest_service.py:27` 定义 `_set(job_id: str, **kwargs: Any)`，`submit()`（`:237-238`）调用时写成 `_set(job_id, job_id=job_id, ...)`，同一个参数传了两遍，`POST /v1/backtest` 一提交就 500（`TypeError: _set() got multiple values for argument 'job_id'`）。参考直接上游 KylinMountain #234（13d3697）的修法：把 `job_id` 改成仅位置参数。2026-12-08 侧会话用独立脚本复现，没有打线上接口；主会话抽查了代码位置。
+- **优先级**：P1
+- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：true
+- **预计耗时**：10-20 分钟（实现与定向测试；复审等待另计）。
+- **允许修改**：`api/services/backtest_service.py`、新增回归测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：`api/main.py`（其中有 SCORE-006 未提交改动）、回测算法与数据源、生产数据库、prompts。
+- **验收方式**：新增回归测试证明 `submit()` 不再抛 `TypeError`，用临时库与替身，不调用真实 LLM、不碰生产库；相关既有回测测试经 `scripts/isolated_pytest.sh` 通过；`git diff --check`；独立复审 PASS。注意回测整体可用还依赖 SCORE-006 入库，结果可信依赖 `UPSTREAM-1208-002`。
+- **代码标注要求**：`# [UPSTREAM-1208-001] backtest_submit_fix`
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-002: 兜底数据源的时点诚实（P1）
+- **描述**：基本面估值与财报三表在两个兜底数据源里接收了分析日却从不使用：`tradingagents/dataflows/providers/cn_akshare_provider.py` 的 `get_fundamentals`、`get_balance_sheet`、`get_cashflow`、`get_income_statement`；`tradingagents/dataflows/providers/cn_astock_provider.py` 的同名四个函数加 `get_insider_transactions`；`tradingagents/agents/utils/fundamental_data_tools.py` 里三个财报工具的 `curr_date` 是可选参数。当天分析不受影响；回看历史日期（回测、复盘）且走到兜底时会读到后来才公布的数据，报告里看不出来。主源 `cn_tushare_provider.py` 的 `_statement` 已按分析日过滤，不在本任务范围。顺带修 KylinMountain #237 指出的两处 `json.dump` 缺 `encoding="utf-8"`（`tradingagents/graph/trading_graph.py:485-489`、`553-557`，只在 Windows 上会崩）。
+- **优先级**：P1
+- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：true
+- **预计耗时**：60-100 分钟。
+- **实现要点**：
+  1. 先产出清单：所有接收 `curr_date` 的数据接口，逐个标明“按时点截断 / 实时快照并告警 / 未实现存根”，写进运行档案；`cn_tushare_provider.py` 的 `get_indicators` 与 L1210 起三个同样不读日期参数的函数一并归类，但不改 Tushare 行为。
+  2. 财报按“公告日在分析日当日或之前”截断，不按报告期。公告日会被后续报表改写、批量入库日、法定披露截止日这三处容易改错，动手前先读 simonlin v0.5.22 的 `CHANGELOG.md` 中 v0.5.21 一节。
+  3. 无法按时点截断的实时数据（估值、资金流、一致预期、内部交易）必须在返回正文顶部明确标注“实时快照，不是分析日时点数据”，不得收了日期不用。
+  4. 三个财报工具的 `curr_date` 改为必填并透传；新增任何接收 `curr_date` 的接口都要满足第 2 或第 3 条。
+  5. 不改提示词模板。
+- **允许修改**：两个兜底 provider、`fundamental_data_tools.py` 及其直接相关的工具路由、`trading_graph.py` 的两处 `json.dump`、对应测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：Tushare 契约与默认 provider 顺序、prompts、生产数据库、无关 provider、评分与门禁逻辑。
+- **验收方式**：fixture 覆盖“分析日晚于公告日则可见”“早于公告日则不可见”“公告日缺失时保守不可见或显式告警”；每个接收 `curr_date` 的接口都有一条时点测试；实时快照类接口有顶部告警断言；主源 Tushare 既有测试不变；两处 `json.dump` 带 UTF-8 编码；定向回归经 `scripts/isolated_pytest.sh` 通过；独立复审 PASS。
+- **代码标注要求**：`# [UPSTREAM-1208-002] point_in_time_honesty`
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-003: 模型调用韧性——截断检测、重试范围、并发上限可配（P2）
+- **描述**：三处同类缺口。(1) 输出被截断不检测：`tradingagents`、`api` 里没有任何 `finish_reason` / `stop_reason` 检查，`tradingagents/llm_clients/openai_client.py:99-141` 在 OpenAI 兼容路径上不传 `max_tokens`，报告写到一半结束时看起来像模型没写完；当前运行的 `glm-5.4` 默认带思考，相关性比 DeepSeek 时期高，但没有实测过是否真的发生过截断。参考 simonlin v0.4.1 的 `warn_if_truncated`。(2) 重试范围偏窄：`tradingagents/llm_clients/rate_limiter.py:86-111` 的 `_classify_error` 只认 429、5xx、超时，连接类错误和 408、409 第一次就抛出；参考 simonlin v0.5.19，400/401/404/422 仍第一次就抛。(3) 并发上限写死：`rate_limiter.py:25` 的 `_max_concurrent = 3`，`set_max_concurrent` 没有调用方，也没有环境变量或设置项。
+- **优先级**：P2
+- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：true
+- **预计耗时**：40-60 分钟。
+- **实现要点**：截断（如 `finish_reason == "length"`）必须在日志和报告正文里明确标注“输出被截断”，不静默、不当作完整结论；重试按 OpenAI SDK 的同一套判据，保留指数退避与次数上限，总耗时有界；并发上限支持环境变量（如 `TA_MAX_CONCURRENCY`）在首次获取信号量前生效，缺省值保持 3，非法值回退默认并告警。不改模型默认厂商、配置读取路径与思考参数。
+- **允许修改**：`openai_client.py`、`rate_limiter.py`、截断标注直接相关的报告落盘或日志位置、对应测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：模型配置与厂商目录、prompts、强动作门禁、生产数据库、调度配置。
+- **验收方式**：单测覆盖截断标注、连接错误与 408 重试、401/400/422 不重试、环境变量解析与非法值回退；`tests/test_llm_rate_limiter.py` 等既有回归经 `scripts/isolated_pytest.sh` 通过；全程离线替身，不做 live LLM；独立复审 PASS。
+- **代码标注要求**：`# [UPSTREAM-1208-003] llm_resilience`
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-004: 辩论历史重复注入与评级解析边界（P2）
+- **描述**：(1) `tradingagents/agents/utils/debate_utils.py:252` 把最新发言追加进 `history`，`:266-267` 又把同一段写进 `current_response`；`tradingagents/prompts/zh.py:112-113`（多头）与 `:148-149`（空头）同时注入 `{history}` 和 `{current_response}`，`en.py:30-31`、`52-53` 同理。除第一轮外每次发言被注入两遍（默认 2 轮辩论）。(2) 评级解析两处漏洞：`tradingagents/graph/signal_processing.py:974-981` 的标签列表里没有“评级”，`_has_non_negated_action_keyword`（L278-318）又要求通用动作词前面有语境词，于是 `最终评级：买入`、`最终评级：卖出`、`强烈买入`、`清仓` 都返回 UNKNOWN（失败关闭，不会误交易，但会丢信号）；L225 的英文边界只排除字母数字和连字符，没有跳过 markdown 收尾星号，`建议：**Sell**-off risk remains elevated` 被判成 SELL。参考 simonlin `agents/utils/rating.py` 的 `parse_rating` 与 v0.5.2、v0.5.10–v0.5.14 的边界修复。
+- **优先级**：P2
+- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：true
+- **预计耗时**：30-50 分钟。
+- **实现要点**：重复注入在代码侧修（传给模板前去掉 `history` 里与 `current_response` 重复的那条，或只注入其一），不改提示词模板；评级解析补“评级”标签与 markdown 星号边界，保持“否定句、条件句不触发”的既有约束；解析结果仍经既有强动作门禁，不得因为新识别出的词绕过门禁。
+- **允许修改**：`debate_utils.py`、`signal_processing.py`、对应测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：`tradingagents/prompts/`（需走审批）、强动作门禁与评分逻辑、生产数据库。
+- **验收方式**：表驱动测试覆盖至少 16 条边界字符串（含 `**Sell**-off`、`最终评级：买入/卖出`、`强烈买入`、`清仓`、否定句、全角冒号）；辩论 prompt 渲染测试断言同一发言在渲染文本中只出现一次；既有否定与条件句用例不变；定向回归经 `scripts/isolated_pytest.sh` 通过；独立复审 PASS。
+- **代码标注要求**：`# [UPSTREAM-1208-004] debate_and_rating_parsing`
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-005: 东财请求统一节流（P3）
+- **描述**：`tradingagents/dataflows/providers/cn_astock_provider.py:40` 的 `_RATE_LIMIT_INTERVAL = 0.2` 按端点各算，文件里 13 处 `requests.get(` 没有东财统一节流入口。参考 simonlin v0.2.11 的 `_em_get`（最小间隔 1 秒加 0.1–0.5 秒随机抖动，复用 Keep-Alive 会话）；其引用的社区实测封禁阈值为每秒超过 5 次、并发 10、1 分钟 200 次、5 分钟 300 次。主源是 Tushare，只在 Tushare 不可用、集中走东财时有风险。
+- **优先级**：P3
+- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **前置条件**：`UPSTREAM-1208-002`（改同一个文件，串行以免交叉）。
+- **depends_on**：UPSTREAM-1208-002
+- **auto_release**：true
+- **预计耗时**：20-30 分钟。
+- **允许修改**：`cn_astock_provider.py` 的请求入口、对应测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：返回内容契约、Tushare 主源、默认 provider 顺序、生产数据库。
+- **验收方式**：所有东财 HTTP 调用经统一入口；用替身时钟断言最小间隔与抖动范围；429 或封禁响应有退避；既有 provider 测试不变；定向回归经 `scripts/isolated_pytest.sh` 通过；独立复审 PASS。
+- **代码标注要求**：`# [UPSTREAM-1208-005] em_throttle`
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-006: 记忆反思死代码处置（P3）
+- **描述**：`tradingagents/graph/trading_graph.py:559` 定义了 `reflect_and_remember`，全仓库非测试代码没有调用方；写入只发生在 `graph/reflection.py`，所以 bull、bear、research_manager、trader、risk_manager 五处 `memory.get_memories(...)` 永远读到空，提示词里的“历史复盘经验”永远是空的。不会出错，但“从历史决策学习”在 TA 图里并不存在，留着会让人误以为有。
+- **优先级**：P3
+- **状态**：blocked-human — NEEDS_HUMAN：待用户在“直接删除死代码与空的记忆读取”和“由 `UPSTREAM-1208-007` 的逐笔决策日志取代”之间选择。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **预计耗时**：删除约 10-20 分钟；取代则并入 007。
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-007: 逐笔决策日志与绩效统计（P2）
+- **描述**：现状只有 TradeFlow 层规则版的策略命中率，`post_market_review.py:784` 到 3 个样本就给建议。可借鉴 simonlin 的 `tradingagents/agents/utils/memory.py`（追加式决策日志，下次同股运行时用真实行情结算）与 `tradingagents/performance.py`，三条口径值得照搬：只统计有方向的评级（看空评级跌了算对）；样本少于 20 条自动标注“基本是噪音”；检验各档评级的平均超额收益是否单调。结算口径参考原版 v0.7.0/v0.7.1：从决策日之后的第一个收盘价开始，只按最终收盘价结算，长假后能结算；A 股还要考虑 T+1 与涨跌停买不进。与 `UPSTREAM-1208-006` 二选一或衔接。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：`UPSTREAM-1208-006` 的处置决定。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-008: 缺失数据清单与单独重试（P2）
+- **描述**：现状用证据状态标出缺口，然后整单重跑。可借鉴 simonlin 的 `tradingagents/dataflows/missing_data.py`（在 ToolNode 外包一层记录器，可单独重试且不重调模型）。注意它依赖 LangGraph 1.0 的 `wrap_tool_call`，落地前要先核对本地 LangGraph 版本。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-009: 分角色模型配置（P2）
+- **描述**：现状 `tradingagents/default_config.py:12-16` 四档模型走同一个端点。可借鉴 simonlin v0.5.0、v0.5.15 的 `role_llms`：多头和空头可用不同厂商与 Key，避免同一个模型自我附和。涉及设置页与密钥存储，需先出设计。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-010: 决策 Agent 结构化输出与模型能力表（P2）
+- **描述**：现状全仓库没有用到 `with_structured_output`。可借鉴 simonlin 的 `agents/schemas.py` 与 `llm_clients/capabilities.py`（处理 DeepSeek V4 不接受 `tool_choice`、MiniMax 无 json_mode、`<think>` 污染正文）。约束：不能破坏 ADR-007 和现有的 `execution_action`、Buy/Risk Level 契约。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-011: 分析师预算上限（P3）
+- **描述**：现状只有图级 `recursion_limit`（`default_config.py:26`，默认 100）。可借鉴原版 v0.5.2 的单分析师工具轮数上限（默认 20）。与 `UPSTREAM-1208-003` 的截断检测部分重合。
+- **优先级**：P3
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-012: TA 图里的政策角色评估（P3）
+- **描述**：现状政策主题在 TradeFlow 层（`topic_registry`、`topic_lifecycle`），TA 图里没有对应角色；simonlin 有独立的政策分析师。未核对：候选进入 TA 时政策证据是否已经带进去，这决定要不要加角色。涉及提示词，必须走审批。
+- **优先级**：P3
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：先只读核对政策证据进入 TA 的路径。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-013: 模型目录刷新与 DeepSeek 别名修正（P2）
+- **描述**：`tradingagents/llm_clients/model_catalog.py:14` 的目录版本停在 2026-09-15；预置仍是 `glm-4.5-air`、`glm-5-turbo`、`gpt-4o`、`claude-sonnet-4-5`、`gemini-2.5`；`default_config.py:12-13` 的默认值是 `gpt-4o` / `gpt-4o-mini`；实际运行配置已是 `glm-5.3-flash` / `glm-5.4`。与 2026-12-07 记下的一条 P2 相邻：`model_catalog.py:20-25` 把仍在售的 `deepseek-v4-pro` 当作已退役别名，读取时静默改写成 `deepseek-flash`，用户在 TA 内选不回 V4 Pro（`tests/test_deepseek_v41_upgrade.py` 需同步）。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready，其中“是否恢复 V4 Pro 可选”需要用户决定（主会话 2026-12-07 的建议是保持 Flash 默认）。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-014: 原版 v1.0 三个设计思想的借鉴评估（P3）
+- **描述**：原版 TauricResearch/TradingAgents v1.0 起整体重写为 TypeScript 终端工具，没有 A 股数据适配，只能借鉴设计、无法代码级移植。三个值得评估的思想：观点压力测试（反方论证、事前验尸、与他人共识的差异、什么会推翻观点）；逐数字引用到具体工具调用和日期；预算用完时用已有材料写出结论并说明缺什么，而不是直接失败。涉及提示词，必须走审批。
+- **优先级**：P3
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+### UPSTREAM-1208-015: “今天”的时区统一（P3）
+- **描述**：146 处不带时区的 `datetime.now()` 分布在 `tradingagents/graph`、`dataflows`、`agents`（其中 78 处在 `fixture_replay.py`），另有 23 处引用 Asia/Shanghai；侧会话没有逐处核对。simonlin v0.5.9 把“今天”固定按 Asia/Shanghai 计算。先只读盘点并分类，再决定改哪些。
+- **优先级**：P3
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+
+> 2026-12-08 对照调查明确不吸收：Investoday、You.com 数据源（需第三方 Key 与授权，`UPSTREAM-081-005` 仍 blocked）；KylinMountain PR #213 盘中概念板块扫描 v2（未合并、遗留缺陷未清，本地有禁令）；原版 v1.0 的代码（TypeScript，无 A 股数据）；mootdx、百度概念板块；simonlin v0.3.0 删除价位输出、Streamlit 界面与命令行；大版本前端依赖升级（此前已定不吸收）。已核实本地没有问题、不必再排查的项见侧会话交接材料与项目记忆 `upstream-repos-baseline`。
 
 ### B-002-R1: 调度回调报告字段补修（P2）
 - **描述**：定时分析回调必须携带已持久化的 risk/score/metric 字段，避免 OpenClaw 收到残缺报告。
@@ -7357,3 +7544,52 @@ Phase 3（优化期）：C-006 + C-008
   6. Codex 独立 review PASS 后，才通知海瑞解除 HR-MF-01 阻塞（通知动作由用户/跨仓通道执行，本任务只产出证据）。
 - **实现约束**：只读验证不进入海瑞仓库；重启与鉴权实跑属 live 操作，须先征得用户确认；测试须覆盖"三方任一不一致即失败"。
 - **登记**：2026-09-07 主控AI 登记，孟批准派单计划。
+
+### TEST-HYGIENE-001: 全量测试套件的副作用清零（P2）
+- **描述**：全量 `tests/`（285 个文件、约 13,900 条用例、约 5 分钟）运行后仍会改动工作树：重写 `docs/tradeflow_reviews/` 下 3 份已跟踪的复盘文档、在 `tradingagents/portfolio/analysis/delta_log/` 写 3 个 JSON、重写生产缓存 `.cache/knowledge_cache.json`。2026-12-07 在工作树里的一次全量运行还重写了 `eval_results/` 下的日志并重新生成了 `docs/` 下 4 份验收文档（涉及的 5 条用例已随 `76613f5` 修复）。副作用清零之前，规则禁止在工作树里跑全量，只能在临时副本里跑。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户同意立项；范围与拆分待用户确认后才能转为可领取。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **执行约束**：
+  - 只改测试与测试基础设施；确需改生产代码的写入路径（例如缓存目录可配置）时单列并说明理由。
+  - 不删用例，不把断言改成恒真；输出一律指到 `tmp_path` 或 `scripts/isolated_pytest.sh` 的临时目录。
+  - 验证只在临时副本里跑全量：运行前后比对副本内的文件清单，新增或修改的文件只允许是字节码缓存。
+- **验收方式**：
+  - 临时副本全量运行后，除 `__pycache__` 与 `.pytest_cache` 外零新增、零修改。
+  - 定向回归与 SCORE 门禁在隔离环境全部通过；独立复审 PASS；规则「不运行全量 `tests/`」条目据实更新。
+- **登记**：2026-12-08 主会话起草，用户同意立项。
+
+### TEST-HYGIENE-002: 全量套件既有失败清账（P2）
+- **描述**：2026-12-07 修复后的全量运行仍有 22 个既有失败，全量没有绿色基线：`test_auto007_dependency_aware_claim.py` 3 条与 `test_auto_dev_loop_static.py` 5 条（主工作树守卫缺失或不可执行）、`test_c003_short_strategy_filter.py` 1 条、`test_data025` / `test_data027` / `test_kb018` 共 3 条（找不到名为 `python` 的可执行文件）、`test_decision_replay.py` 1 条（163.61 与 180.0 的容差不符）、`test_hy008_half_year_e2e_acceptance.py` 5 条、`test_hy011_half_year_metadata_sanity.py` 1 条、`test_kb009_research_attention_decay.py` 1 条（浮点阈值）、`test_trading_graph_multi_horizon.py` 1 条（`tradingagents/graph/setup.py:246` 的 `KeyError: create_fundamentals_integrity_gate`，在干净的 `f800ae5` 导出里同样失败）。逐条判定是修测试、修代码，还是登记为已知失败。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-08 用户同意立项；需逐条判定后才能转为可领取，建议按模块拆成小卡。
+- **前置条件**：TEST-HYGIENE-001（先能在临时副本里稳定复现全量结果）。
+- **depends_on**：TEST-HYGIENE-001
+- **auto_release**：false
+- **执行约束**：每条失败先给出根因与归类（测试过时、代码缺陷、环境依赖），再决定修法；不删用例，不放宽断言掩盖缺陷；环境类问题（如 `python` 可执行名）优先在 `scripts/isolated_pytest.sh` 里统一处理。
+- **验收方式**：临时副本全量运行 0 failed，或剩余失败逐条有登记在案的理由并经用户确认；独立复审 PASS。
+- **登记**：2026-12-08 主会话起草，用户同意立项。
+
+### ZCODE-GUARD-R1: 子代理门禁工具的建议级加固（P3）
+- **描述**：`76613f5` 的第 3 轮独立复审留下 10 条建议级事项（`docs/reviews/REVIEW-CHANNEL-20261208-independent-review.md`）。要点：`tests/conftest.py` 的硬拦截对带主机名的 `file://localhost/` URI、APFS 大小写变体文件名、`:memory:` 连接上的 `ATTACH DATABASE` 放行；`--noconftest` 或 `tests/` 目录之外的用例不受硬拦截；解析器对“行首裸写的高级别发现后面跟一个方括号低级别标签”的行只计低级别，三节标题加重复填充也能过完整性检查；守卫的暂存路径清单默认带重命名检测，`--allow-extra` 不限于文档；两个脚本权限是 644，按规则直接调用会退出 126；脚本测试没有钉住新增的三项保证；`PYTEST_PLUGINS` 未清空；规则没写子代理输出文件的位置，复审返回后没有重比 `git status` 基线；复审员定义里“格式不严会被判 UNKNOWN”对发现行不准确；四个拦截用例在拦截失效时会真的打开生产库。
+- **优先级**：P3
+- **状态**：proposed — 2026-12-08 用户同意立项。其中硬拦截的三种绕过写法、`--noconftest`、解析器漏计、脚本权限四项建议优先做。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **执行约束**：每项修复都要带能复现原问题的用例；加固方向只能更严，不得为了通过而放宽；探针只在临时目录里做，不触碰生产库。
+- **验收方式**：10 条逐条有处置结论（已修或有理由保留）；三个工具的测试与 SCORE 门禁在隔离环境全部通过；独立复审 PASS。
+- **登记**：2026-12-08 主会话起草，用户同意立项。
+
+### TEST-HYGIENE-003: 一致性守卫测试与变异验红（P3）
+- **描述**：2026-12-08 上游对照调查建议的两种测试做法。(1) 一致性守卫测试：分析师绑定的工具必须都注册进工具节点；版本号多处一致；凡是按分析日做时点处理的工具，`@tool` 必须暴露并转发日期。(2) 每次修复做变异验红：改动后故意还原修复，确认对应用例变红，再恢复，并把结果写进运行档案。
+- **优先级**：P3
+- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
+- **前置条件**：`UPSTREAM-1208-002`（第一批守卫对象是时点处理的接口）。
+- **depends_on**：无
+- **auto_release**：false
+- **执行约束**：只加测试与测试基础设施；守卫测试失败必须指向真实缺口，不得为了通过而放宽；变异验红只在临时副本或隔离环境里做。
+- **验收方式**：三类一致性守卫各有能复现缺口的用例；独立复审 PASS。
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
