@@ -36,7 +36,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Depends, Query, Request,
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_serializer, field_validator
 from sqlalchemy.orm import Session
 import pandas as pd
 
@@ -6450,9 +6450,21 @@ class BacktestRequest(BaseModel):
     start_date: str
     end_date: str
     selected_analysts: List[str] = ["market", "news", "fundamentals", "sentiment"]
-    hold_days: int = 5
-    sample_interval: int = 7
+    hold_days: int = Field(5, ge=1, le=365, description="持有天数")  # [UPSTREAM-1208-001] backtest_submit_fix
+    sample_interval: int = Field(7, ge=1, le=365, description="采样间隔天数")
     config_overrides: Optional[Dict[str, Any]] = None
+
+    @field_validator("start_date", "end_date")
+    @classmethod
+    def _validate_strict_yyyy_mm_dd(cls, value: str) -> str:
+        # [UPSTREAM-1208-001] backtest_submit_fix
+        try:
+            parsed = datetime.strptime(value, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError("日期必须为严格的 YYYY-MM-DD 格式，例如 2026-01-05") from None
+        if parsed.strftime("%Y-%m-%d") != value:
+            raise ValueError("日期必须为严格的 YYYY-MM-DD 格式，例如 2026-01-05")
+        return value
 
 
 @app.post("/v1/backtest")
@@ -6463,15 +6475,18 @@ def submit_backtest(
 ) -> Dict:
     """提交历史回测任务，返回 job_id."""
     config = _build_runtime_config(request.config_overrides or {}, user_id=current_user.id, db=db)
-    job_id = _bt.submit(
-        symbol=request.symbol,
-        start_date=request.start_date,
-        end_date=request.end_date,
-        selected_analysts=request.selected_analysts,
-        hold_days=request.hold_days,
-        sample_interval=request.sample_interval,
-        config=config,
-    )
+    try:  # [UPSTREAM-1208-001] backtest_submit_fix
+        job_id = _bt.submit(
+            symbol=request.symbol,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            selected_analysts=request.selected_analysts,
+            hold_days=request.hold_days,
+            sample_interval=request.sample_interval,
+            config=config,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"job_id": job_id, "status": "pending"}
 
 

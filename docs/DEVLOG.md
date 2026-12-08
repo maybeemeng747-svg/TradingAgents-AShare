@@ -1,5 +1,13 @@
 # 修改日志
 
+## 2026-12-08 | UPSTREAM-1208-001 回测提交重复传参必崩修复（两轮独立复审，第 2 轮 PASS）
+
+- 缺陷：`api/services/backtest_service.py` 的 `submit()` 调用 `_set(job_id, job_id=job_id, ...)`，同一个参数传了两遍，`POST /v1/backtest` 一提交就抛 `TypeError`；`tests/` 里此前没有任何测试引用回测。主会话领取前隔离复现。
+- 最终改动：`_set` 的 `job_id` 改为仅位置参数；新增 `MAX_BACKTEST_DATES = 30` 与 `_validate_submit_args`（`symbol` 非空白、日期严格 `YYYY-MM-DD`、起止有序、`hold_days` 与 `sample_interval` 为 1..365 的整数），`submit()` 先校验再登记、不起线程；`_get_trading_dates` 加间隔守卫、循环内越界即抛、步数上限 `7 * (MAX_BACKTEST_DATES + 1)`；`_run_backtest` 把未预期异常落为 `status=failed`；`api/main.py` 的 `BacktestRequest` 加字段约束与严格日期校验，端点把 `ValueError` 映射为 422。测试 `tests/test_upstream1208_001_backtest_submit.py` 29 条。
+- 范围为什么比卡片写的大：第 1 轮独立复审 FAIL（1 条 P1、1 条 P2）。这行修复让回测接口第一次真正可用，同文件两条既有路径随之可达——采样间隔 0 会让日期循环死循环且内存持续增长、负数溢出，而入口不校验；线程异常无人接住，任务永久停在 running。两条随本卡修复；任务卡原先禁改 `api/main.py` 的理由（SCORE-006 未提交改动）已消失，修订为只许改请求模型约束与端点错误映射。读取与删除路由无鉴权、同文件 48 条路由无鉴权依赖、并发线程无上限，另立 `UPSTREAM-1208-016`（blocked-human，待用户定访问控制口径）。
+- 证据：主会话隔离测试 `116 passed`（29 + 冒烟 87）；采样函数穷举 28,105 组与参考实现零差异。第 2 轮独立复审 PASS，无 P0–P2，5 条建议级：复审员自跑 `116 passed`，穷举 86,870 组加 30 万组随机零差异，接口矩阵 53 种非法输入全部 422、25 种合法输入全部 200，13 种变异各自被抓住，确认 `api/main.py` 只改了声明的三处。报告 `docs/reviews/UPSTREAM-1208-001-20261208-independent-review.md` 与 `…-r2-…`。5 条建议级均未改码，处置见运行档案 `docs/task_runs/UPSTREAM-1208-001-20261208-214812/`。
+- 线上说明：后端进程仍是 2026-11-11 启动的那个，没有加载本次修复；重启后回测接口才可用。未 push。
+
 ## 2026-12-08 | SCORE-006 第 2 轮独立复审 PASS 与非验收提交
 
 - 第 2 轮独立复审（`independent-reviewer`，GLM-5.4，全新上下文）：**PASS**，无 P0–P2，13 条建议级。报告原文 `docs/reviews/SCORE-006-20261208-r2-independent-review.md`；解析器判定 `PASS`、退出码 0。范围 23 个路径，指纹 `ecb1157a…` 前后一致。复审员自跑门禁：后端 11 文件 `556 passed`、SCORE-006 文件 `23 passed`、列表路径既有回归 `214 passed`、前端 tsc / vitest `224 passed` / vite build 通过、`git diff --check` 通过、时钟拨到 2027 年 `363 passed`。
