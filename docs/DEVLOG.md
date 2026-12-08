@@ -1,5 +1,15 @@
 # 修改日志
 
+## 2026-12-09 | UPSTREAM-1208-002 兜底数据源的时点诚实——三轮独立复审均 FAIL，标 NEEDS_HUMAN，候选改动未提交
+
+- 结论：规则给的两轮修复名额用完，第 3 轮独立复审仍判 FAIL（2 条 P2、3 条建议级），主会话按规则停止。候选改动 7 个文件留在工作树，未暂存、未提交，线上没有加载；任务卡改为 blocked-human，后续任务（AUTO-009、UPSTREAM-1208-003 至 005）没有启动。本次提交只有文档：任务卡、本日志、运行档案与三份复审报告。
+- 候选改动做了什么：两个兜底数据源的财报三表只保留分析日之前已公布的报告期（公告日规则参考 simonlin1212/TradingAgents-astock v0.5.21，Apache-2.0；共享模块 `tradingagents/dataflows/providers/point_in_time.py`）；估值画像与股东名单这类无法截断的实时数据，在给了历史分析日时于正文第一行加告警；astock 全球快讯丢弃分析日之后的条目；三个财报工具的 `curr_date` 改为仅关键字、必填且拒绝空白，`get_fundamentals` 工具同样拒绝空白；`trading_graph.py` 两处写文件的 `open` 加 `encoding="utf-8"`。新测试 136 条，回归 `595 passed, 2 skipped`（改动前基线 459 passed、2 skipped）。当天分析的输出与改动前逐字节比较，三表只多一行溯源注释。
+- 三轮复审：第 1 轮 FAIL 是两条真实缺口——新浪路径缺公告日时按法定截止日放行却仍标“已按公告日核实”，以及“批量入库只认 2020-03-13”等守卫没有用例锁定；第 2、3 轮 FAIL 都以测试缺口为主，第 3 轮另有一条条件性的代码问题。复审员累计在仓库外副本做了 235 条变异，并用独立核对程序验证了 42 个标签与提示场景、12 个历史行序场景，当前代码全部正确。
+- 第 3 轮剩下的两条 P2：(1) astock `get_global_news` 新加的日期过滤取的是既有代码按本机时区格式化的快讯时间串，进程时区不是北京时间时会漏进分析日之后的快讯；线上进程是 +08:00、财联社端点目前 404，所以暂时潜伏，但 Docker 镜像没设 TZ。(2)“标签与提示按实际渲染的行计算”没有用例钉住“不可见行排在前面”这个历史分析日的主场景。修法都写在运行档案里，约一行代码加几条用例。
+- 主会话核验在复审前查出并已修的问题（各带复现证据，见运行档案）：新的无数据说明会被 `financial_fact_bundle` 判成查询失败；入库时间占位值（0、负数）会让报告期永久可见；越界时间戳会让调用崩溃；`pd.NaT`、夏令时空档、混入的整数会让解析出错；同花顺备用源的返回顺序不是按日期排的。
+- 复审期间探到、未立卡的范围外问题：astock 内部交易所用的东财报表 `RPT_INSIDER_SHAREHOLDERS` 已不存在，线上恒返回“无数据”且不触发降级；astock 全球新闻的财联社端点返回 404；`data_collector._infer_source_status` 把“没有已公布的报告期”说明判成 `HAS_DATA`（对 astock 原有的无数据文案也一样）；`yfinance`、`alpha_vantage` 的三张财报表收了分析日不用也不告警，且排在 `cn_astock` 之前。另确认一条与本卡无关的既有失败：`tests/test_trading_graph_multi_horizon.py::test_graph_setup_wires_market_analyst_without_name_errors`（`KeyError: 'create_fundamentals_integrity_gate'`）。
+- 过程记录：复审员在第 2 轮自报一条探针脚本漏了替换数据源，向新浪财报公开接口发了 3 次只读请求（无凭据、未写文件、未用作证据）；主会话在第 1 轮 FAIL 后曾对用户说“这是最后一个修复名额”，说早了，已在运行档案更正。成本：实现工四轮合计约 4500 万 token，三轮复审合计约 5000 万 token。
+
 ## 2026-12-08 | UPSTREAM-1208-001 回测提交重复传参必崩修复（两轮独立复审，第 2 轮 PASS）
 
 - 缺陷：`api/services/backtest_service.py` 的 `submit()` 调用 `_set(job_id, job_id=job_id, ...)`，同一个参数传了两遍，`POST /v1/backtest` 一提交就抛 `TypeError`；`tests/` 里此前没有任何测试引用回测。主会话领取前隔离复现。

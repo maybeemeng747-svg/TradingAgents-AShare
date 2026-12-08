@@ -60,7 +60,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 | 顺序 | 任务 | 优先级 | 状态 | 说明 |
 |---|---|---|---|---|
 | 1 | `UPSTREAM-1208-001` 回测提交重复传参必崩 | P1 | done（2026-12-08，第 1 轮复审 FAIL → 修复 → 第 2 轮 PASS，未 push） | 范围因第 1 轮复审扩大：提交入口校验、采样上限 30、线程失败态、接口层 422；鉴权与并发线程上限另立 `UPSTREAM-1208-016` |
-| 2 | `UPSTREAM-1208-002` 兜底数据源的时点诚实（含两处 JSON 写盘缺 UTF-8） | P1 | ready | 回测与复盘结果可信的前提，与 001 有关联 |
+| 2 | `UPSTREAM-1208-002` 兜底数据源的时点诚实（含两处 JSON 写盘缺 UTF-8） | P1 | blocked-human（NEEDS_HUMAN，2026-12-09：三轮复审均 FAIL，两轮修复名额用完，候选留在工作树未提交） | 回测与复盘结果可信的前提，与 001 有关联；`005` 依赖本卡，暂不能领 |
 | 3 | `UPSTREAM-1208-003` 模型调用韧性：截断检测、重试范围、并发上限可配 | P2 | ready | 全部离线替身验收，不做 live LLM |
 | 4 | `UPSTREAM-1208-004` 辩论历史重复注入与评级解析边界 | P2 | ready | 在代码侧修，不改提示词模板 |
 | 5 | `UPSTREAM-1208-005` 东财请求统一节流 | P3 | ready | 依赖 002（同一个文件） |
@@ -538,7 +538,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### UPSTREAM-1208-002: 兜底数据源的时点诚实（P1）
 - **描述**：基本面估值与财报三表在两个兜底数据源里接收了分析日却从不使用：`tradingagents/dataflows/providers/cn_akshare_provider.py` 的 `get_fundamentals`、`get_balance_sheet`、`get_cashflow`、`get_income_statement`；`tradingagents/dataflows/providers/cn_astock_provider.py` 的同名四个函数加 `get_insider_transactions`；`tradingagents/agents/utils/fundamental_data_tools.py` 里三个财报工具的 `curr_date` 是可选参数。当天分析不受影响；回看历史日期（回测、复盘）且走到兜底时会读到后来才公布的数据，报告里看不出来。主源 `cn_tushare_provider.py` 的 `_statement` 已按分析日过滤，不在本任务范围。顺带修 KylinMountain #237 指出的两处 `json.dump` 缺 `encoding="utf-8"`（`tradingagents/graph/trading_graph.py:485-489`、`553-557`，只在 Windows 上会崩）。
 - **优先级**：P1
-- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **状态**：blocked-human — NEEDS_HUMAN；三轮独立复审均 FAIL（2026-12-09），规则给的两轮修复名额已用完，未验收通过。候选改动留在工作树、未暂存、未提交（7 个文件：`tradingagents/dataflows/providers/point_in_time.py` 新建；`cn_akshare_provider.py`、`cn_astock_provider.py`、`tradingagents/agents/utils/fundamental_data_tools.py`、`tradingagents/graph/trading_graph.py` 修改；`tests/test_upstream1208_002_point_in_time.py`、`tests/test_upstream1208_002_providers.py` 新建）。回归 `595 passed, 2 skipped`。第 3 轮剩 2 条 P2：(1) astock `get_global_news` 新加的日期过滤取的是按本机时区格式化的时间串，进程时区不是北京时间时会漏进分析日之后的快讯——线上进程是 +08:00、财联社端点目前 404，所以暂时潜伏，但 Docker 镜像没设 TZ；(2)“标签与提示按实际渲染的行计算”没有用例钉住“不可见行排在前面”这个历史分析日的主场景，代码本身经复审员逐场景核对是正确的。另有 3 条建议级。待用户定：授权再做一轮修复与复审（约一行代码加几条用例），还是放弃这批候选。报告 `docs/reviews/UPSTREAM-1208-002-20261209-independent-review.md`、`…-r2-…`、`…-r3-…`。
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
@@ -551,6 +551,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
   5. 不改提示词模板。
 - **允许修改**：两个兜底 provider、`fundamental_data_tools.py` 及其直接相关的工具路由、`trading_graph.py` 的两处 `json.dump`、对应测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
 - **禁止修改**：Tushare 契约与默认 provider 顺序、prompts、生产数据库、无关 provider、评分与门禁逻辑。
+- **范围补充（2026-12-08 领取时，主会话）**：新增共享模块 `tradingagents/dataflows/providers/point_in_time.py`，放两个兜底 provider 共用的时点判定（分析日解析、公告日规则、法定披露截止日、实时快照告警）。规则只写一份，不在两个 provider 里各抄一遍。领取前盘点（证据见运行档案）确认三件事，据此定实现：akshare 的新浪财报封装本身带「公告日期」「更新日期」两列，astock 直连的新浪接口每期带 `publish_date`、`update_time`，所以两个 provider 的三张表都能真正按公告日截断；astock 的 `get_global_news` 分析日只进了标题、正文是实时快讯，按第 2 条丢弃分析日之后的条目；告警只在“给了分析日且早于今天”时出现，当天分析与不传日期的调用输出不变。
 - **验收方式**：fixture 覆盖“分析日晚于公告日则可见”“早于公告日则不可见”“公告日缺失时保守不可见或显式告警”；每个接收 `curr_date` 的接口都有一条时点测试；实时快照类接口有顶部告警断言；主源 Tushare 既有测试不变；两处 `json.dump` 带 UTF-8 编码；定向回归经 `scripts/isolated_pytest.sh` 通过；独立复审 PASS。
 - **代码标注要求**：`# [UPSTREAM-1208-002] point_in_time_honesty`
 - **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
