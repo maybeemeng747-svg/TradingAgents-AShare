@@ -6834,7 +6834,9 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### AUTO-009: 人工阻塞状态解析 fail-closed 补修（P1）
 - **描述**：补修 2026-10-02 项目审计 F10，阻止状态说明里的“闭环/已由/✓”把人工阻塞误分类为 done，导致依赖下游绕过人工确认。
 - **优先级**：P1
-- **状态**：blocked-human — NEEDS_HUMAN；三轮独立复审均 FAIL，未验收通过；2026-10-09 Codex 已选择 ADR-008 的 B+C，设计阻塞已解决，但原一小时预算到界，等待新执行预算授权。17f4c62/1e0ff1b/d787bf4 与 ab883f4 现场保留。（2026-12-07 归档勘误：本行原写“SCORE-005A 修复轮 6 未领取”已过期——修复轮 6 已于 2026-10-17 独立复审 PASS 标 done，提交 6c5ec7f；第四轮 ADR-008 实现仍未开工，resolver 停在 d787bf4。会话归档见 docs/reviews/session-archive-20261207-score005a-auto009.md）
+- **状态**：blocked-human — NEEDS_HUMAN；修复轮 4（2026-12-09 13:23 至 2026-12-10 01:10）独立复审三轮均 FAIL，两轮修复名额用完；候选改动与迁移后的任务池留在工作树，未验收、未提交代码；三轮报告见 docs/reviews/AUTO-009-20261209-independent-review.md、AUTO-009-20261209-r2-independent-review.md、AUTO-009-20261210-r3-independent-review.md，运行档案 docs/task_runs/AUTO-009-20261209-132319/；待孟决定是否再批一轮
+- **历史状态原文（2026-10-09 至 2026-12-09，前缀为 blocked-human）**：NEEDS_HUMAN；三轮独立复审均 FAIL，未验收通过；2026-10-09 Codex 已选择 ADR-008 的 B+C，设计阻塞已解决，但原一小时预算到界，等待新执行预算授权。17f4c62/1e0ff1b/d787bf4 与 ab883f4 现场保留。（2026-12-07 归档勘误：本行原写“SCORE-005A 修复轮 6 未领取”已过期——修复轮 6 已于 2026-10-17 独立复审 PASS 标 done，提交 6c5ec7f；第四轮 ADR-008 实现仍未开工，resolver 停在 d787bf4。会话归档见 docs/reviews/session-archive-20261207-score005a-auto009.md）
+- **修复轮 4 记录（2026-12-09 13:23 至 2026-12-10 01:10，前缀为 in_progress）**：ADR-008 B+C 的实现与真实池迁移已完成，候选改动（解析器、循环脚本、四个测试文件、协议文档、迁移后的任务池）留在工作树，未验收、未提交代码；四个测试文件共 501 条全绿。独立复审三轮均 FAIL（第 1 轮 P1=1、P2=5、P3=6；第 2 轮 P1=1、P2=2、P3=9；第 3 轮 P1=1、P2=2、P3=5），两轮修复名额用完。第 3 轮剩余的阻断级问题：开头列表之外的字段样子的行被静默忽略——后写的人工门禁、依赖、状态行不生效，相对 HEAD 是放行方向的回归；缩进的围栏或 HTML 块开头行被跳过后，其中顶格的示例行会被当成字段；release 翻转与 migrate 插行的行首锚定没有用例。详见运行档案 docs/task_runs/AUTO-009-20261209-132319/ 第 11–17 节。
 - **human_gate**：true
 - **depends_on**：AUTO-008
 - **auto_release**：false
