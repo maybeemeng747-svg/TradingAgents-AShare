@@ -10,6 +10,18 @@ import pandas as pd
 from stockstats import wrap
 
 from .base import BaseMarketDataProvider
+from .point_in_time import (  # [UPSTREAM-1208-002] point_in_time_honesty
+    THS_DEADLINE_HINT,
+    cannot_judge_notice,
+    local_iso_to_beijing,
+    none_visible_notice,
+    parse_date_column,
+    prepend_notice,
+    report_deadline,
+    resolve_as_of,
+    sina_provenance_header,
+    statement_visibility,
+)
 from ..trade_calendar import cn_market_phase, cn_no_data_reason, cn_today_str, is_cn_trading_day
 
 
@@ -140,6 +152,19 @@ class _AkshareLock:
 
 
 AKSHARE_CALL_LOCK = _AkshareLock(total=5, scheduled_max=3)
+
+
+class _NoPublishedAsOf(Exception):
+    """[UPSTREAM-1208-002] point_in_time_honesty
+
+    内部哨兵：财报各期在分析日之前没有一期已公布，带拼好的说明文本。
+    公开函数的 ``except _NoPublishedAsOf`` 必须写在通用 ``except Exception``
+    之前，接住后拼标题返回，不能被通用分支吞掉当作数据源失败。
+    """
+
+    def __init__(self, notice: str):
+        super().__init__(notice)
+        self.notice = notice
 
 
 class CnAkshareProvider(BaseMarketDataProvider):
@@ -689,6 +714,7 @@ class CnAkshareProvider(BaseMarketDataProvider):
         return result
 
     def get_fundamentals(self, ticker: str, curr_date: str = None) -> str:
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         with AKSHARE_CALL_LOCK:
             ak = self._ak()
             code = self._normalize_symbol(ticker)
@@ -812,7 +838,10 @@ class CnAkshareProvider(BaseMarketDataProvider):
                 parts.append(self._shrink_table(abstract_df[cols], max_rows=20, max_cols=10).to_markdown(index=False))
 
             if len(parts) > 1:
-                return "\n\n".join(parts)
+                # [UPSTREAM-1208-002] point_in_time_honesty
+                # 告警不塞进 parts：len(parts) > 1 是“有没有取到数据”的判断，
+                # 塞进去会让没取到数据时不再抛 NotImplementedError、打断路由降级。
+                return prepend_notice("\n\n".join(parts), as_of)
 
             raise NotImplementedError(
                 "cn_akshare is temporarily unavailable for fundamentals: "
@@ -836,7 +865,79 @@ class CnAkshareProvider(BaseMarketDataProvider):
         non_nan_cols = [c for c in df.columns if df[c].notna().any()]
         return df[non_nan_cols] if non_nan_cols else df
 
-    def _financial_report_sina(self, ticker: str, report_name: str) -> str:
+    def _sina_frame_as_of(
+        self, df: pd.DataFrame, as_of: str, *, noun: str, ticker: str, max_rows: int
+    ) -> tuple[pd.DataFrame, list[str]]:
+        """[UPSTREAM-1208-002] point_in_time_honesty
+
+        新浪财报宽表按时点截断：只保留“分析日之前已公布”的报告期。
+        返回 (df, assumed_periods)：df 已按报告期稳定降序排序（同一报告期
+        多行保持接口原顺序，不再依赖接口顺序）并丢掉「公告日期」「更新日期」；
+        assumed_periods 只统计排序后前 max_rows 行（与 _shrink_table 实际
+        渲染的行一致）里按法定披露截止日推定的报告期（YYYYMMDD 字符串，
+        新在前），供调用方拼溯源注释与提示行。
+        过滤后一行不剩时抛 _NoPublishedAsOf（调用方不得降级到同花顺）。
+        """
+        report = parse_date_column(df, "报告日")
+        if not report.notna().any():
+            # 整列缺失或全部解析失败：不是“没有一期公布”，是无法判断
+            raise _NoPublishedAsOf(cannot_judge_notice(as_of, noun=noun, ticker=ticker))
+        published = parse_date_column(df, "公告日期")
+        updated = local_iso_to_beijing(df, "更新日期")
+        visibility = statement_visibility(report, published, updated, as_of)
+        keep = visibility["available"]
+        if not keep.any():
+            raise _NoPublishedAsOf(
+                none_visible_notice(as_of, len(df), "新浪财报", noun=noun, ticker=ticker)
+            )
+        out = df.loc[keep].copy()
+        # 稳定降序：rank(method="first") 使同一报告期的多行保持接口原顺序
+        out = out.assign(_pit_report_rank=report.loc[keep].rank(ascending=False, method="first"))
+        out = out.sort_values("_pit_report_rank", kind="stable")
+        # 只统计会渲染出来的前 max_rows 行，被截掉的期不进提示、不决定标签
+        # 只统计会渲染出来的前 max_rows 行，被截掉的期不进提示、不决定标签
+        rendered = out.index[:max_rows]
+        assumed_periods = [
+            ts.strftime("%Y%m%d")
+            for ts, basis in zip(
+                report.loc[rendered], visibility.loc[rendered, "basis"]
+            )
+            if basis == "statutory_deadline"
+        ]
+        out = out.drop(columns=["_pit_report_rank"])
+        return out.drop(columns=["公告日期", "更新日期"], errors="ignore"), assumed_periods
+
+    def _ths_frame_as_of(
+        self, df: pd.DataFrame, as_of: str, *, noun: str, ticker: str
+    ) -> pd.DataFrame:
+        """[UPSTREAM-1208-002] point_in_time_honesty
+
+        同花顺摘要备用源没有公告日，只按法定截止日推定各期已公布。
+        """
+        report = parse_date_column(df, "report_date")
+        keep = report.notna() & (report_deadline(report) < pd.Timestamp(as_of))
+        if not keep.any():
+            raise _NoPublishedAsOf(
+                none_visible_notice(as_of, len(df), "同花顺摘要", noun=noun, ticker=ticker)
+            )
+        out = df.loc[keep].copy()
+        # 同花顺长表实测不按日期排序（最新一期可能排在旧年份之后）：
+        # 按解析出的报告期稳定降序，让 _shrink_table 取到“分析日之前已公布的
+        # 最新一期”。rank(method="first") 使同一报告期的多行保持接口原顺序。
+        out = out.assign(_pit_report_rank=report.loc[keep].rank(ascending=False, method="first"))
+        return out.sort_values("_pit_report_rank", kind="stable").drop(columns=["_pit_report_rank"])
+
+    @staticmethod
+    def _statement_noun(report_name: str) -> str:
+        """报表名 → 下游无数据标记里的名词（与 astock 文案一致）。"""
+        if "现金流量" in report_name:
+            return "cashflow"
+        if "利润表" in report_name:
+            return "income statement"
+        return "balance sheet"
+
+    def _financial_report_sina(self, ticker: str, report_name: str, as_of: str) -> str:
+        noun = self._statement_noun(report_name)  # [UPSTREAM-1208-002] point_in_time_honesty
         with AKSHARE_CALL_LOCK:
             ak = self._ak()
             symbol = self._sina_symbol(ticker)
@@ -845,18 +946,27 @@ class CnAkshareProvider(BaseMarketDataProvider):
                 df = ak.stock_financial_report_sina(stock=symbol, symbol=report_name)
                 if df is None or df.empty:
                     raise ValueError("empty dataframe")
+                # [UPSTREAM-1208-002] point_in_time_honesty：列筛选前先按时点截断
+                df, assumed_periods = self._sina_frame_as_of(
+                    df, as_of, noun=noun, ticker=ticker, max_rows=12
+                )
+                rendered = sina_provenance_header(as_of, assumed_periods)
                 # 现金流量表特殊处理：智能列筛选
                 if "现金流量" in report_name:
                     df = self._select_cashflow_cols(df)
-                    return self._shrink_table(df, max_rows=12, max_cols=20).to_markdown(index=False)
+                    return rendered + self._shrink_table(df, max_rows=12, max_cols=20).to_markdown(index=False)
                 if "利润表" in report_name:
                     df = self._select_income_statement_cols(df)
-                    return self._shrink_table(df, max_rows=12, max_cols=20).to_markdown(index=False)
+                    return rendered + self._shrink_table(df, max_rows=12, max_cols=20).to_markdown(index=False)
                 # 其他报表：剔除全 NaN 列，减少噪音
                 non_nan_cols = [c for c in df.columns if df[c].notna().any()]
                 if non_nan_cols and len(non_nan_cols) < len(df.columns):
                     df = df[non_nan_cols]
-                return self._shrink_table(df, max_rows=12, max_cols=18).to_markdown(index=False)
+                return rendered + self._shrink_table(df, max_rows=12, max_cols=18).to_markdown(index=False)
+            except _NoPublishedAsOf:
+                # [UPSTREAM-1208-002] point_in_time_honesty：不降级到同花顺，
+                # 也不被下面的通用分支吞掉当作数据源失败
+                raise
             except Exception as exc:
                 errors.append(f"stock_financial_report_sina: {type(exc).__name__}")
 
@@ -867,7 +977,15 @@ class CnAkshareProvider(BaseMarketDataProvider):
                 df = ak.stock_financial_abstract_new_ths(symbol=code, indicator=indicator)
                 if df is None or df.empty:
                     raise ValueError("empty dataframe")
-                return self._shrink_table(df, max_rows=12, max_cols=18).to_markdown(index=False)
+                # [UPSTREAM-1208-002] point_in_time_honesty
+                df = self._ths_frame_as_of(df, as_of, noun=noun, ticker=ticker)
+                ths_head = (
+                    f"<!-- source=ths_abstract as_of={as_of} point_in_time=statutory_deadline -->\n\n"
+                    f"{THS_DEADLINE_HINT}\n\n"
+                )
+                return ths_head + self._shrink_table(df, max_rows=12, max_cols=18).to_markdown(index=False)
+            except _NoPublishedAsOf:
+                raise  # [UPSTREAM-1208-002] point_in_time_honesty
             except Exception as exc:
                 errors.append(f"stock_financial_abstract_new_ths: {type(exc).__name__}")
 
@@ -924,6 +1042,7 @@ class CnAkshareProvider(BaseMarketDataProvider):
     def get_balance_sheet(
         self, ticker: str, freq: str = "quarterly", curr_date: str = None
     ) -> str:
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         with AKSHARE_CALL_LOCK:
             ak = self._ak()
             symbol = self._sina_symbol(ticker)
@@ -931,9 +1050,20 @@ class CnAkshareProvider(BaseMarketDataProvider):
             try:
                 df = ak.stock_financial_report_sina(stock=symbol, symbol="资产负债表")
                 if df is not None and not df.empty:
+                    # [UPSTREAM-1208-002] point_in_time_honesty：列筛选前先按时点截断
+                    df, assumed_periods = self._sina_frame_as_of(
+                        df, as_of, noun="balance sheet", ticker=ticker, max_rows=6
+                    )
                     df = self._select_balance_sheet_cols(df)
-                    return f"## Balance Sheet ({ticker})\n\n" + self._shrink_table(df, max_rows=6, max_cols=20).to_markdown(index=False)
+                    return (
+                        f"## Balance Sheet ({ticker})\n\n"
+                        + sina_provenance_header(as_of, assumed_periods)
+                        + self._shrink_table(df, max_rows=6, max_cols=20).to_markdown(index=False)
+                    )
                 raise ValueError("empty dataframe")
+            except _NoPublishedAsOf as exc:
+                # [UPSTREAM-1208-002] point_in_time_honesty：不降级到同花顺
+                return f"## Balance Sheet ({ticker})\n\n" + exc.notice
             except Exception as exc:
                 errors.append(f"stock_financial_report_sina: {type(exc).__name__}")
 
@@ -941,8 +1071,17 @@ class CnAkshareProvider(BaseMarketDataProvider):
             try:
                 df = ak.stock_financial_abstract_new_ths(symbol=code, indicator="按报告期")
                 if df is not None and not df.empty:
-                    return f"## Balance Sheet ({ticker})\n\n" + self._shrink_table(df, max_rows=6, max_cols=20).to_markdown(index=False)
+                    # [UPSTREAM-1208-002] point_in_time_honesty
+                    df = self._ths_frame_as_of(df, as_of, noun="balance sheet", ticker=ticker)
+                    return (
+                        f"## Balance Sheet ({ticker})\n\n"
+                        f"<!-- source=ths_abstract as_of={as_of} point_in_time=statutory_deadline -->\n\n"
+                        f"{THS_DEADLINE_HINT}\n\n"
+                        + self._shrink_table(df, max_rows=6, max_cols=20).to_markdown(index=False)
+                    )
                 raise ValueError("empty dataframe")
+            except _NoPublishedAsOf as exc:
+                return f"## Balance Sheet ({ticker})\n\n" + exc.notice  # [UPSTREAM-1208-002] point_in_time_honesty
             except Exception as exc:
                 errors.append(f"stock_financial_abstract_new_ths: {type(exc).__name__}")
 
@@ -953,13 +1092,21 @@ class CnAkshareProvider(BaseMarketDataProvider):
     def get_cashflow(
         self, ticker: str, freq: str = "quarterly", curr_date: str = None
     ) -> str:
-        table = self._financial_report_sina(ticker, "现金流量表")
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
+        try:
+            table = self._financial_report_sina(ticker, "现金流量表", as_of)
+        except _NoPublishedAsOf as exc:
+            return f"## Cashflow ({ticker})\n\n" + exc.notice
         return f"## Cashflow ({ticker})\n\n{table}"
 
     def get_income_statement(
         self, ticker: str, freq: str = "quarterly", curr_date: str = None
     ) -> str:
-        table = self._financial_report_sina(ticker, "利润表")
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
+        try:
+            table = self._financial_report_sina(ticker, "利润表", as_of)
+        except _NoPublishedAsOf as exc:
+            return f"## Income Statement ({ticker})\n\n" + exc.notice
         return f"## Income Statement ({ticker})\n\n{table}"
 
     def get_news(self, ticker: str, start_date: str, end_date: str) -> str:
@@ -1049,6 +1196,7 @@ class CnAkshareProvider(BaseMarketDataProvider):
     def get_insider_transactions(
         self, symbol: str, curr_date: str | None = None
     ) -> str:
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         ak = self._ak()
         code = self._normalize_symbol(symbol)
         errors = []
@@ -1057,9 +1205,13 @@ class CnAkshareProvider(BaseMarketDataProvider):
             with AKSHARE_CALL_LOCK:
                 df = ak.stock_main_stock_holder(stock=code)
             if df is not None and not df.empty:
-                return (
-                    f"## Insider Transactions for {symbol}\n\n"
-                    f"{df.head(20).to_markdown(index=False)}"
+                # [UPSTREAM-1208-002] point_in_time_honesty：实时快照，历史日期加告警
+                return prepend_notice(
+                    (
+                        f"## Insider Transactions for {symbol}\n\n"
+                        f"{df.head(20).to_markdown(index=False)}"
+                    ),
+                    as_of,
                 )
             errors.append("stock_main_stock_holder: empty dataframe")
         except Exception as exc:

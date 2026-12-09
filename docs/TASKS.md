@@ -60,7 +60,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 | 顺序 | 任务 | 优先级 | 状态 | 说明 |
 |---|---|---|---|---|
 | 1 | `UPSTREAM-1208-001` 回测提交重复传参必崩 | P1 | done（2026-12-08，第 1 轮复审 FAIL → 修复 → 第 2 轮 PASS，未 push） | 范围因第 1 轮复审扩大：提交入口校验、采样上限 30、线程失败态、接口层 422；鉴权与并发线程上限另立 `UPSTREAM-1208-016` |
-| 2 | `UPSTREAM-1208-002` 兜底数据源的时点诚实（含两处 JSON 写盘缺 UTF-8） | P1 | blocked-human（NEEDS_HUMAN，2026-12-09：三轮复审均 FAIL，两轮修复名额用完，候选留在工作树未提交） | 回测与复盘结果可信的前提，与 001 有关联；`005` 依赖本卡，暂不能领 |
+| 2 | `UPSTREAM-1208-002` 兜底数据源的时点诚实（含两处 JSON 写盘缺 UTF-8） | P1 | done（2026-12-09，四轮复审：前三轮 FAIL，用户特批一轮后第 4 轮 PASS，未 push） | 回测与复盘结果可信的前提，与 001 有关联；`005` 的依赖随之解除 |
 | 3 | `UPSTREAM-1208-003` 模型调用韧性：截断检测、重试范围、并发上限可配 | P2 | ready | 全部离线替身验收，不做 live LLM |
 | 4 | `UPSTREAM-1208-004` 辩论历史重复注入与评级解析边界 | P2 | ready | 在代码侧修，不改提示词模板 |
 | 5 | `UPSTREAM-1208-005` 东财请求统一节流 | P3 | ready | 依赖 002（同一个文件） |
@@ -538,7 +538,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### UPSTREAM-1208-002: 兜底数据源的时点诚实（P1）
 - **描述**：基本面估值与财报三表在两个兜底数据源里接收了分析日却从不使用：`tradingagents/dataflows/providers/cn_akshare_provider.py` 的 `get_fundamentals`、`get_balance_sheet`、`get_cashflow`、`get_income_statement`；`tradingagents/dataflows/providers/cn_astock_provider.py` 的同名四个函数加 `get_insider_transactions`；`tradingagents/agents/utils/fundamental_data_tools.py` 里三个财报工具的 `curr_date` 是可选参数。当天分析不受影响；回看历史日期（回测、复盘）且走到兜底时会读到后来才公布的数据，报告里看不出来。主源 `cn_tushare_provider.py` 的 `_statement` 已按分析日过滤，不在本任务范围。顺带修 KylinMountain #237 指出的两处 `json.dump` 缺 `encoding="utf-8"`（`tradingagents/graph/trading_graph.py:485-489`、`553-557`，只在 Windows 上会崩）。
 - **优先级**：P1
-- **状态**：blocked-human — NEEDS_HUMAN；三轮独立复审均 FAIL（2026-12-09），规则给的两轮修复名额已用完，未验收通过。候选改动留在工作树、未暂存、未提交（7 个文件：`tradingagents/dataflows/providers/point_in_time.py` 新建；`cn_akshare_provider.py`、`cn_astock_provider.py`、`tradingagents/agents/utils/fundamental_data_tools.py`、`tradingagents/graph/trading_graph.py` 修改；`tests/test_upstream1208_002_point_in_time.py`、`tests/test_upstream1208_002_providers.py` 新建）。回归 `595 passed, 2 skipped`。第 3 轮剩 2 条 P2：(1) astock `get_global_news` 新加的日期过滤取的是按本机时区格式化的时间串，进程时区不是北京时间时会漏进分析日之后的快讯——线上进程是 +08:00、财联社端点目前 404，所以暂时潜伏，但 Docker 镜像没设 TZ；(2)“标签与提示按实际渲染的行计算”没有用例钉住“不可见行排在前面”这个历史分析日的主场景，代码本身经复审员逐场景核对是正确的。另有 3 条建议级。待用户定：授权再做一轮修复与复审（约一行代码加几条用例），还是放弃这批候选。报告 `docs/reviews/UPSTREAM-1208-002-20261209-independent-review.md`、`…-r2-…`、`…-r3-…`。
+- **状态**：done — 2026-12-08 23:27 领取，2026-12-09 完成（运行档案 `docs/task_runs/UPSTREAM-1208-002-20261208-232718/`）。四轮独立复审：第 1 轮 FAIL 是两条真实缺口（新浪路径缺公告日时按法定截止日放行却仍标“已按公告日核实”；批量入库等守卫没有用例锁定），第 2、3 轮 FAIL 以测试缺口为主，第 3 轮另有一条条件性问题（财联社快讯按本机时区取时间串，非北京时间进程会漏进未来快讯）；规则给的两轮修复名额用完后曾标 NEEDS_HUMAN，用户 2026-12-09 12:25 授权再修一轮，第 4 轮 PASS，无 P0–P2，5 条建议级未改码（处置见运行档案）。报告 `docs/reviews/UPSTREAM-1208-002-20261209-r4-independent-review.md`，前三轮报告在同目录。回归 `615 passed, 2 skipped`。未 push。
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
@@ -7626,7 +7626,7 @@ Phase 3（优化期）：C-006 + C-008
 - **登记**：2026-12-08 主会话起草，用户同意立项。
 
 ### TEST-HYGIENE-003: 一致性守卫测试与变异验红（P3）
-- **描述**：2026-12-08 上游对照调查建议的两种测试做法。(1) 一致性守卫测试：分析师绑定的工具必须都注册进工具节点；版本号多处一致；凡是按分析日做时点处理的工具，`@tool` 必须暴露并转发日期。(2) 每次修复做变异验红：改动后故意还原修复，确认对应用例变红，再恢复，并把结果写进运行档案。另有一处具体待办来自 `UPSTREAM-1208-001` 第 2 轮复审：`tests/test_upstream1208_001_backtest_submit.py` 的若干守卫单独去掉后用例仍然通过（`pytest.raises` 没加 `match`，也没有到 completed 的成功路径用例）；两条用例用了公元 1 年的日期，依赖 `strftime` 对 `%Y` 补零，其它平台可能不同，宜改用 1000 年以后的周末日期。
+- **描述**：2026-12-08 上游对照调查建议的两种测试做法。(1) 一致性守卫测试：分析师绑定的工具必须都注册进工具节点；版本号多处一致；凡是按分析日做时点处理的工具，`@tool` 必须暴露并转发日期。(2) 每次修复做变异验红：改动后故意还原修复，确认对应用例变红，再恢复，并把结果写进运行档案。另有一处具体待办来自 `UPSTREAM-1208-001` 第 2 轮复审：`tests/test_upstream1208_001_backtest_submit.py` 的若干守卫单独去掉后用例仍然通过（`pytest.raises` 没加 `match`，也没有到 completed 的成功路径用例）；两条用例用了公元 1 年的日期，依赖 `strftime` 对 `%Y` 补零，其它平台可能不同，宜改用 1000 年以后的周末日期。`UPSTREAM-1208-002` 第 4 轮复审又留下两条：`tests/test_upstream1208_002_point_in_time.py` 的 `test_snapshot_notice_fetch_time_is_beijing` 用了切换进程时区的夹具，却少一行 `skipif(not hasattr(time, "tzset"))`，在 Windows 上会在夹具里报错；`tests/test_upstream1208_002_providers.py` 的 `test_astock_statements_empty_items_early_return_locked` 只断言子串，去掉早退后仍然通过，应改成断言整串相等。
 - **优先级**：P3
 - **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready。
 - **前置条件**：`UPSTREAM-1208-002`（第一批守卫对象是时点处理的接口）。

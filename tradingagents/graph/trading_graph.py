@@ -485,6 +485,7 @@ class TradingAgentsGraph:
         with open(
             f"eval_results/{ticker}/TradingAgentsStrategy_logs/dual_horizon_{trade_date}.json",
             "w",
+            encoding="utf-8",  # [UPSTREAM-1208-002] point_in_time_honesty
         ) as f:
             json.dump(entry, f, indent=4, ensure_ascii=False)
 
@@ -553,6 +554,7 @@ class TradingAgentsGraph:
         with open(
             f"eval_results/{safe_ticker}/TradingAgentsStrategy_logs/full_states_log_{trade_date}.json",
             "w",
+            encoding="utf-8",  # [UPSTREAM-1208-002] point_in_time_honesty
         ) as f:
             json.dump(self.log_states_dict, f, indent=4)
 

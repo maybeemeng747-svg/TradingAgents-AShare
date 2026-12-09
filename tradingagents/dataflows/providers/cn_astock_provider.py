@@ -23,6 +23,19 @@ import requests
 from stockstats import wrap
 
 from .base import BaseMarketDataProvider
+from .point_in_time import (  # [UPSTREAM-1208-002] point_in_time_honesty
+    BEIJING,
+    cannot_judge_notice,
+    date_digits,
+    epoch_to_beijing,
+    keeps_unparseable_dates,
+    none_visible_notice,
+    parse_date_column,
+    prepend_notice,
+    resolve_as_of,
+    sina_provenance_header,
+    statement_visibility,
+)
 from ..trade_calendar import cn_no_data_reason
 
 logger = logging.getLogger(__name__)
@@ -384,6 +397,7 @@ class CnAstockProvider(BaseMarketDataProvider):
 
     def get_fundamentals(self, ticker: str, curr_date: str = None) -> str:
         """Return company fundamentals from 东财 push2 + 新浪财报摘要."""
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         code = _extract_code(ticker)
         parts = [f"## Fundamentals for {ticker}"]
         errors = []
@@ -473,7 +487,10 @@ class CnAstockProvider(BaseMarketDataProvider):
                 errors.append(f"cninfo profile: {type(exc).__name__}")
 
         if len(parts) > 1:
-            return "\n\n".join(parts)
+            # [UPSTREAM-1208-002] point_in_time_honesty
+            # 告警不塞进 parts：len(parts) > 1 是“有没有取到数据”的判断，
+            # 塞进去会让没取到数据时不再抛 NotImplementedError、打断路由降级。
+            return prepend_notice("\n\n".join(parts), as_of)
 
         raise NotImplementedError(
             f"cn_astock is temporarily unavailable for fundamentals: {'; '.join(errors)}"
@@ -592,6 +609,11 @@ class CnAstockProvider(BaseMarketDataProvider):
                     items = report.get("data", [])
                     if isinstance(items, list):
                         row = {"report_date": date_key}
+                        # [UPSTREAM-1208-002] point_in_time_honesty
+                        # 内部键：公告日（publish_date）与入库时间（update_time，
+                        # epoch 秒），只用于时点截断，不得出现在返回的表里。
+                        row["_公告日"] = report.get("publish_date")
+                        row["_入库时间"] = report.get("update_time")
                         for item in items:
                             if isinstance(item, dict) and item.get("item_title"):
                                 row[item["item_title"]] = item.get("item_value", "")
@@ -609,20 +631,75 @@ class CnAstockProvider(BaseMarketDataProvider):
         cols = min(max_cols, len(df.columns))
         return df.head(rows).iloc[:, :cols]
 
+    @staticmethod
+    def _statement_frame_as_of(
+        df: pd.DataFrame, as_of: str, source: str, *, noun: str, ticker: str, max_rows: int
+    ):
+        """[UPSTREAM-1208-002] point_in_time_honesty
+
+        新浪财报行列表按时点截断。返回 (df, notice, assumed_periods)：
+        notice 为 None 表示有可见的报告期（df 已按报告期稳定降序排序、丢掉
+        内部键，不再依赖接口顺序），assumed_periods 只统计排序后前 max_rows
+        行（与 _shrink_table 实际渲染的行一致）里按法定披露截止日推定的
+        报告期（YYYYMMDD 字符串，新在前），供 getter 拼溯源注释与提示行；
+        notice 非 None 时 df 为 None，notice 是以英文无数据句开头、
+        下游 _statement_payload_status 可识别的说明文本（NORMAL_NO_DATA），
+        中文部分说明“分析日时点尚未公布/无法判断”。
+        """
+        report = parse_date_column(df, "report_date")
+        if not report.notna().any():
+            return None, cannot_judge_notice(as_of, noun=noun, ticker=ticker), []
+        published = parse_date_column(df, "_公告日")
+        updated = epoch_to_beijing(df, "_入库时间")
+        visibility = statement_visibility(report, published, updated, as_of)
+        keep = visibility["available"]
+        if not keep.any():
+            return (
+                None,
+                none_visible_notice(as_of, len(df), source, noun=noun, ticker=ticker),
+                [],
+            )
+        filtered = df.loc[keep].copy()
+        # 稳定降序：rank(method="first") 使同一报告期的多行保持接口原顺序
+        filtered = filtered.assign(
+            _pit_report_rank=report.loc[keep].rank(ascending=False, method="first")
+        ).sort_values("_pit_report_rank", kind="stable")
+        # 只统计会渲染出来的前 max_rows 行，被截掉的期不进提示、不决定标签
+        # 只统计会渲染出来的前 max_rows 行，被截掉的期不进提示、不决定标签
+        rendered = filtered.index[:max_rows]
+        assumed_periods = [
+            ts.strftime("%Y%m%d")
+            for ts, basis in zip(
+                report.loc[rendered], visibility.loc[rendered, "basis"]
+            )
+            if basis == "statutory_deadline"
+        ]
+        filtered = filtered.drop(columns=["_pit_report_rank"])
+        filtered = filtered.drop(columns=["_公告日", "_入库时间"], errors="ignore")
+        return filtered, None, assumed_periods
+
     def get_balance_sheet(
         self, ticker: str, freq: str = "quarterly", curr_date: str = None
     ) -> str:
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         code = _extract_code(ticker)
         try:
             items = self._sina_financial_report(code, "fzb")
             if not items:
                 return f"No balance sheet data found for {ticker}"
             df = pd.DataFrame(items)
+            df, notice, assumed_periods = self._statement_frame_as_of(
+                df, as_of, "新浪财报接口（只返回最近 20 期）",
+                noun="balance sheet", ticker=ticker, max_rows=6,
+            )
+            if notice is not None:
+                return f"## Balance Sheet ({ticker})\n\n{notice}"  # [UPSTREAM-1208-002] point_in_time_honesty
             non_nan = [c for c in df.columns if df[c].notna().any()]
             if non_nan:
                 df = df[non_nan]
             return (
                 f"## Balance Sheet ({ticker})\n\n"
+                + sina_provenance_header(as_of, assumed_periods)
                 + self._shrink_table(df, max_rows=6, max_cols=20).to_markdown(index=False)
             )
         except Exception as exc:
@@ -631,17 +708,25 @@ class CnAstockProvider(BaseMarketDataProvider):
     def get_cashflow(
         self, ticker: str, freq: str = "quarterly", curr_date: str = None
     ) -> str:
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         code = _extract_code(ticker)
         try:
             items = self._sina_financial_report(code, "llb")
             if not items:
                 return f"No cashflow data found for {ticker}"
             df = pd.DataFrame(items)
+            df, notice, assumed_periods = self._statement_frame_as_of(
+                df, as_of, "新浪财报接口（只返回最近 20 期）",
+                noun="cashflow", ticker=ticker, max_rows=12,
+            )
+            if notice is not None:
+                return f"## Cashflow ({ticker})\n\n{notice}"  # [UPSTREAM-1208-002] point_in_time_honesty
             non_nan = [c for c in df.columns if df[c].notna().any()]
             if non_nan:
                 df = df[non_nan]
             return (
                 f"## Cashflow ({ticker})\n\n"
+                + sina_provenance_header(as_of, assumed_periods)
                 + self._shrink_table(df, max_rows=12, max_cols=20).to_markdown(index=False)
             )
         except Exception as exc:
@@ -650,12 +735,19 @@ class CnAstockProvider(BaseMarketDataProvider):
     def get_income_statement(
         self, ticker: str, freq: str = "quarterly", curr_date: str = None
     ) -> str:
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         code = _extract_code(ticker)
         try:
             items = self._sina_financial_report(code, "lrb")
             if not items:
                 return f"No income statement data found for {ticker}"
             df = pd.DataFrame(items)
+            df, notice, assumed_periods = self._statement_frame_as_of(
+                df, as_of, "新浪财报接口（只返回最近 20 期）",
+                noun="income statement", ticker=ticker, max_rows=12,
+            )
+            if notice is not None:
+                return f"## Income Statement ({ticker})\n\n{notice}"  # [UPSTREAM-1208-002] point_in_time_honesty
             priority_cols = [
                 "report_date",
                 "报告日",
@@ -682,6 +774,7 @@ class CnAstockProvider(BaseMarketDataProvider):
                     df = df[non_nan]
             return (
                 f"## Income Statement ({ticker})\n\n"
+                + sina_provenance_header(as_of, assumed_periods)
                 + self._shrink_table(df, max_rows=12, max_cols=20).to_markdown(index=False)
             )
         except Exception as exc:
@@ -767,6 +860,7 @@ class CnAstockProvider(BaseMarketDataProvider):
         self, curr_date: str, look_back_days: int = 7, limit: int = 50
     ) -> str:
         """财联社快讯 (cls.cn) + 东财全球资讯."""
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         all_news: list[dict] = []
         errors = []
 
@@ -783,7 +877,11 @@ class CnAstockProvider(BaseMarketDataProvider):
                 time_str = ""
                 if ctime:
                     try:
-                        time_str = datetime.fromtimestamp(int(ctime)).strftime("%Y-%m-%d %H:%M")
+                        # [UPSTREAM-1208-002] point_in_time_honesty：
+                        # 时间过滤按北京时间比较，显示必须也是北京时间壁钟；
+                        # 进程时区不是北京时间时（Docker 镜像没设 TZ），
+                        # 按本机时区格式化会把次日早间快讯当成分析日当晚而漏过滤
+                        time_str = datetime.fromtimestamp(int(ctime), tz=BEIJING).strftime("%Y-%m-%d %H:%M")
                     except (ValueError, OSError):
                         time_str = str(ctime)
                 all_news.append({
@@ -822,11 +920,34 @@ class CnAstockProvider(BaseMarketDataProvider):
             return f"Global news unavailable: {'; '.join(errors)}" if errors else "No global news found"
 
         start = (
-            datetime.strptime(curr_date, "%Y-%m-%d") - timedelta(days=look_back_days)
+            datetime.strptime(as_of, "%Y-%m-%d") - timedelta(days=look_back_days)
         ).strftime("%Y-%m-%d")
 
+        # [UPSTREAM-1208-002] point_in_time_honesty
+        # 回看历史日期时丢弃分析日之后的快讯；日期认不出的条目只在分析日
+        # 不早于今天（即当天分析）时保留，保证当天分析行为不变。
+        total_before_filter = len(all_news)
+        as_of_digits = as_of.replace("-", "")
+        keep_unparseable = keeps_unparseable_dates(as_of)
+
+        def _not_after_as_of(item: dict) -> bool:
+            day = date_digits(str(item.get("time", ""))[:10])
+            if day is not None:
+                return day <= as_of_digits
+            return keep_unparseable
+
+        visible_news = [n for n in all_news if _not_after_as_of(n)]
+
+        if not visible_news:
+            return (
+                f"## 全球市场新闻（{start} 至 {as_of}）：\n\n"
+                f"没有找到分析日 {as_of} 当天及之前的快讯。"
+                f"实时快讯接口只保留最新一批（本次抓到 {total_before_filter} 条），"
+                "更早的内容不在其中。"
+            )
+
         rows = []
-        for n in all_news[:limit]:
+        for n in visible_news[:limit]:
             rows.append(f"### {n['title']} ({n['source']})")
             if n["content"] and n["content"] != "nan":
                 rows.append(n["content"][:300])
@@ -834,7 +955,7 @@ class CnAstockProvider(BaseMarketDataProvider):
                 rows.append(f"Time: {n['time']}")
             rows.append("")
 
-        return f"## 全球市场新闻（{start} 至 {curr_date}）：\n\n" + "\n".join(rows)
+        return f"## 全球市场新闻（{start} 至 {as_of}）：\n\n" + "\n".join(rows)
 
     # ── Insider transactions ──
 
@@ -842,6 +963,7 @@ class CnAstockProvider(BaseMarketDataProvider):
         self, symbol: str, curr_date: str | None = None
     ) -> str:
         """东财 datacenter — 股东持股变动 (RPT_INSIDER_SHAREHOLDERS)."""
+        as_of = resolve_as_of(curr_date)  # [UPSTREAM-1208-002] point_in_time_honesty
         code = _extract_code(symbol)
         try:
             data = _eastmoney_datacenter(
@@ -872,7 +994,9 @@ class CnAstockProvider(BaseMarketDataProvider):
                     f"变动: {r['shares']}股 | 均价: {r['avg_price']} | "
                     f"变动后: {r['after_shares']}股"
                 )
-            return "\n".join(lines)
+            # [UPSTREAM-1208-002] point_in_time_honesty：实时快照，历史日期加告警；
+            # “No insider transaction data found” 的返回不加告警
+            return prepend_notice("\n".join(lines), as_of)
 
         except Exception as exc:
             return f"Insider transactions unavailable for {symbol}: {exc}"
