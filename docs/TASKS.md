@@ -512,6 +512,24 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **禁止修改**：默认模型、分析 Agent 图、生产数据库内容、scheduler 自动任务时间、强动作门禁、根目录 `.env.example`（如确需修改，另开人工 review 任务）。
 - **验收方式**：软超时后 job 仍运行并最终只产生一次 completed/failed；硬超时 fail-closed；刷新/断线恢复不重复创建任务；Redis 与内存 store 语义一致；前端显示“后台继续”而非失败；执行 `pytest tests/test_upstream081_timeout_recovery.py -q --tb=short && cd frontend && npm run build`；独立 Codex review 通过。
 
+### UPSTREAM-081-002-R1: 挂载恢复在 React StrictMode 下被打断，面板卡在“分析中”（P1）
+- **描述**：网页“智能分析”面板会一直显示“分析中”、发送按钮被禁用，刷新无效。浏览器 localStorage 里残留着一次分析的“分析中”状态时，`frontend/src/components/ChatCopilotPanel.tsx` 挂载后会回查旧任务；页面走 vite 开发版（`React.StrictMode`），挂载副作用会被“执行、清理、再执行”一遍——清理把刚发出的回查中止，再执行被 `mountRecoveryRanRef` 挡住，`isAnalyzing` 一直是 true、运行状态仍是 running 并被持久化。后端没有收到过分析请求。2026-12-14 用户在 TA 上遇到，临时办法是点面板里的“停止”。
+- **优先级**：P1
+- **状态**：ready — 2026-12-14 用户指示“下午 6 点钟开始修”
+- **human_gate**：false
+- **depends_on**：无
+- **auto_release**：false
+- **允许修改**：`frontend/src/components/ChatCopilotPanel.tsx` 中挂载恢复的副作用；必要时在 `frontend/src/hooks/` 下新增一个小 hook；新增一个 `frontend/src/` 下的测试文件；此任务卡、`docs/DEVLOG.md`、此任务档案。
+- **禁止修改**：后端、状态机的其它逻辑、`useAnalysisStore`、`recoverInterruptedJob` 的收口规则；不重构，不改其它组件。
+- **实现要点**：
+  1. 把“卸载时中止回查”和“挂载时回查”两个副作用合并成一个：同一个副作用里读状态、创建 `AbortController`、记到 `recoveryAbortRef.current`、调用 `recoverInterruptedJob(controller.signal)`（保留 `finally` 里清 ref 的写法），并在它自己的清理函数里 `controller.abort()`；去掉 `mountRecoveryRanRef`，依赖数组仍为空。StrictMode 的第二次执行要能重新发起回查；真正卸载时仍中止回查、运行状态保持 running 供下次挂载续查。`handleStop` 与 `handleSubmit` 对 `recoveryAbortRef` 的用法不变。
+  2. vite 开发服务器直接服务工作树，用户的浏览器会热更新：组件文件一次改到位，不留中间状态。
+- **验收方式**：
+  - 新增用例，用 `React.StrictMode` 包住真的 `ChatCopilotPanel`，预置 running 状态与任务号、让 `api.getJobStatus` 拒绝并抛“job not found”：挂载后 `isAnalyzing` 为 false、`analysisRunState` 为 `failed`，并出现“任务状态已失效”的提示。这一条在改动前必须失败。
+  - 预置的运行状态不是 running 时挂载，不发起回查。
+  - 回查进行中卸载组件，之后不再调用 `getJobStatus`。
+  - 在 `frontend` 目录运行 `npx vitest run <新用例文件> src/utils/jobLifecycle.test.ts` 全绿；`npx tsc --noEmit` 通过。
+- **登记**：2026-12-14 主会话排查后立卡，用户指示 18:00 开工。
 ### UPSTREAM-081-003: AKShare v0.8.1 差异审计与最小修复（P1）
 - **描述**：审计上游 `aa79bca`（#195）对雪球 token、全球新闻、行业资金流、龙虎榜参数和热门数据接口的修复；逐项与本地多源 fallback、八态证据契约和 Tushare 主源比较，只移植仍有效且有真实小范围证据的修复。
 - **优先级**：P1
