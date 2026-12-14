@@ -1,6 +1,6 @@
 # 修改日志
 
-## 2026-12-14 | UPSTREAM-081-002-R1 面板卡在“分析中”的修复——第 1 轮复审 FAIL 后返工，第 2 轮 PASS
+## 2026-12-14 | UPSTREAM-081-002-R1 面板卡在“分析中”的修复——第 1 轮复审 FAIL 后返工，第 2 轮 PASS，提交 `a8918ca`（未 push）
 
 - 现象与成因：孟报 TA 网页不能分析。浏览器残留着一次分析的“分析中”状态时，`ChatCopilotPanel` 挂载后回查旧任务；页面走开发版（`React.StrictMode`），挂载副作用被“执行、清理、再执行”一遍，卸载清理中止了刚发起的回查，再执行被 `mountRecoveryRanRef` 挡住，`isAnalyzing` 一直是 true，面板一直“分析中”、发送按钮禁用、刷新无效。后端没有收到过分析请求，模型配置正常。临时办法是点面板里的“停止”。
 - 修复：去掉挂载回查副作用里的“只执行一次”守卫（相对改动前删三行、加三行注释），StrictMode 的第二次执行能重新发起回查；原来那个始终注册的卸载副作用原样保留。新增 `frontend/src/components/ChatCopilotPanel.mountRecovery.test.tsx` 七条回归用例。孟指示“下午 6 点钟开始修”，18:00 开工。

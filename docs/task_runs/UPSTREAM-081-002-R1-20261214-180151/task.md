@@ -116,3 +116,10 @@
 
 - **复审员列的未覆盖**：热更新（Fast Refresh）没有实测——守卫去掉后挂载回查副作用在热更新时也会重新执行，这条路径只有按代码的推理；没有真实浏览器；没跑 `npm run build` 与全量 vitest。应用里没有 Suspense、懒加载或 Offscreen 包住面板，副作用被清理重建的场合只有 StrictMode 与热更新。
 - **归档**：复审员两轮的探针与变异脚本、主会话的脚本都放在本档案的 `probes/` 下（测试文件副本带 `.txt` 后缀，免得被 vitest 或 tsc 捡到）；第 2 轮返工的目标文件与 sha256 在 `round2/`（组件全文的副本 `target-ChatCopilotPanel.tsx.txt` 入库时移除：它的内容就是提交里的组件文件，sha256 相同，留着会让 `git diff --check` 报组件里一处既有的行尾空白；用例文件的副本保留）。第 8 节与 `reviewer-brief-r1.md` 里提到的 `mutation_r1.py`、`mutation-r1-results.txt` 现在是 `probes/main_mutate_r1.py`、`probes/main-mutation-r1-results.txt`。
+
+## 13. 入库记录
+
+- 提交 `a8918ca`（2026-12-14 19:44，本地，未 push，本地领先远端 13 个）。范围：两个前端文件、任务卡（done）、`docs/DEVLOG.md`、两份复审报告、本档案。
+- 暂存后核对：`scripts/subagent_guard.py index --against` 与第 2 轮复审前的 `scope` 快照逐字节一致（两个前端路径的指纹 `3c4186a1…`、`6a9fbb65…`），没有 `UNREVIEWED_STAGED`；收口文档、报告与档案文件逐个用 `--allow-extra` 豁免；`git diff --cached --check` 通过。
+- 入库后：HEAD 的解析器读 HEAD 的任务池（临时副本）`dry-run` 退出码 0、无诊断，`claim` 回到 `UPSTREAM-1208-003`；在真实任务池上跑依赖释放检查 `release --task-id UPSTREAM-081-002-R1`，输出 `no downstream tasks to release`，退出码 0，没有写入；提交里的两个前端文件与复审时的指纹相同；`protected` 快照与复审后一致；工作树只剩两份别的会话留下的未跟踪归档文件。
+- 用户侧：vite 开发服务器在 18:19（第 1 轮）与 19:08（返工）两次把组件热更新到页面，最终版就是 19:08 那次；没有在真实浏览器里验证。让孟刷新页面；如果面板仍显示“分析中”，点一次“停止”。
