@@ -515,20 +515,23 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### UPSTREAM-081-002-R1: 挂载恢复在 React StrictMode 下被打断，面板卡在“分析中”（P1）
 - **描述**：网页“智能分析”面板会一直显示“分析中”、发送按钮被禁用，刷新无效。浏览器 localStorage 里残留着一次分析的“分析中”状态时，`frontend/src/components/ChatCopilotPanel.tsx` 挂载后会回查旧任务；页面走 vite 开发版（`React.StrictMode`），挂载副作用会被“执行、清理、再执行”一遍——清理把刚发出的回查中止，再执行被 `mountRecoveryRanRef` 挡住，`isAnalyzing` 一直是 true、运行状态仍是 running 并被持久化。后端没有收到过分析请求。2026-12-14 用户在 TA 上遇到，临时办法是点面板里的“停止”。
 - **优先级**：P1
-- **状态**：ready — 2026-12-14 用户指示“下午 6 点钟开始修”
+- **状态**：done — 2026-12-14 独立复审第 2 轮 PASS（P0=0、P1=0、P2=0、P3=3 建议级未改码）；第 1 轮 FAIL 后按更正的修法返工；新增七条回归用例；经过见运行档案 docs/task_runs/UPSTREAM-081-002-R1-20261214-180151/
 - **human_gate**：false
 - **depends_on**：无
 - **auto_release**：false
 - **允许修改**：`frontend/src/components/ChatCopilotPanel.tsx` 中挂载恢复的副作用；必要时在 `frontend/src/hooks/` 下新增一个小 hook；新增一个 `frontend/src/` 下的测试文件；此任务卡、`docs/DEVLOG.md`、此任务档案。
 - **禁止修改**：后端、状态机的其它逻辑、`useAnalysisStore`、`recoverInterruptedJob` 的收口规则；不重构，不改其它组件。
 - **实现要点**：
-  1. 把“卸载时中止回查”和“挂载时回查”两个副作用合并成一个：同一个副作用里读状态、创建 `AbortController`、记到 `recoveryAbortRef.current`、调用 `recoverInterruptedJob(controller.signal)`（保留 `finally` 里清 ref 的写法），并在它自己的清理函数里 `controller.abort()`；去掉 `mountRecoveryRanRef`，依赖数组仍为空。StrictMode 的第二次执行要能重新发起回查；真正卸载时仍中止回查、运行状态保持 running 供下次挂载续查。`handleStop` 与 `handleSubmit` 对 `recoveryAbortRef` 的用法不变。
+  1. 保留原来那个始终注册的卸载副作用（卸载时 `recoveryAbortRef.current?.abort()`，它同时管着挂载回查与提交路径的回查），只去掉挂载回查副作用里的 `mountRecoveryRanRef` 守卫，依赖数组仍为空。StrictMode 的第二次执行要能重新发起回查；真正卸载时仍中止回查、运行状态保持 running 供下次挂载续查。`handleStop` 与 `handleSubmit` 对 `recoveryAbortRef` 的用法不变。（2026-12-14 第 1 轮独立复审更正：原先写的是把两个副作用合并成一个、在挂载副作用自己的清理函数里中止；那样没有残留状态时清理函数根本不注册，卸载后提交路径的回查会继续轮询，是相对改动前的回归。）
   2. vite 开发服务器直接服务工作树，用户的浏览器会热更新：组件文件一次改到位，不留中间状态。
 - **验收方式**：
   - 新增用例，用 `React.StrictMode` 包住真的 `ChatCopilotPanel`，预置 running 状态与任务号、让 `api.getJobStatus` 拒绝并抛“job not found”：挂载后 `isAnalyzing` 为 false、`analysisRunState` 为 `failed`，并出现“任务状态已失效”的提示。这一条在改动前必须失败。
   - 预置的运行状态不是 running 时挂载，不发起回查。
   - 回查进行中卸载组件，之后不再调用 `getJobStatus`。
+  - StrictMode 下挂载回查进行中点“停止”，运行状态变 failed，之后不再调用 `getJobStatus`。
+  - 不加 StrictMode、没有残留状态：提交一次分析，接口返回一段没有终态事件的流，任务仍在运行；回查进行中卸载组件，之后不再调用 `getJobStatus`。
   - 在 `frontend` 目录运行 `npx vitest run <新用例文件> src/utils/jobLifecycle.test.ts` 全绿；`npx tsc --noEmit` 通过。
+- **复审记录**：第 1 轮（2026-12-14 19:03 返回）FAIL（P1=1、P2=1、P3=2）。P1 是按原先的实现要点做出来之后，卸载不再中止提交路径的回查——卡给的修法本身有缺陷；P2 是“挂载回查进行中点停止”没有用例。两条 P3（StrictMode 下系统提示出现两次；`getReports` 之后缺 `signal.aborted` 判断，改动前就如此）没有改。第 2 轮按更正后的实现要点补做，经过见运行档案 docs/task_runs/UPSTREAM-081-002-R1-20261214-180151/ 第 9 节起。第 2 轮（19:39 返回）PASS（建议级 3 条，未改码）：上轮两条阻断级核实已修掉；三条建议级是 StrictMode 下系统提示出现两次、`getReports` 之后缺 `signal.aborted` 判断（既有行为）、用例 (a) 没断言提示恰好一条。热更新与真实浏览器没有实测。
 - **登记**：2026-12-14 主会话排查后立卡，用户指示 18:00 开工。
 ### UPSTREAM-081-003: AKShare v0.8.1 差异审计与最小修复（P1）
 - **描述**：审计上游 `aa79bca`（#195）对雪球 token、全球新闻、行业资金流、龙虎榜参数和热门数据接口的修复；逐项与本地多源 fallback、八态证据契约和 Tushare 主源比较，只移植仍有效且有真实小范围证据的修复。

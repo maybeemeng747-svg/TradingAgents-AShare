@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+// 第 2 轮复审补充探针：只存在于仓库外副本。
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
+
+import ChatCopilotPanel from '@/components/ChatCopilotPanel'
+import { api } from '@/services/api'
+import { useAnalysisStore } from '@/stores/analysisStore'
+
+async function flushMicrotasks(n = 40) { for (let i = 0; i < n; i++) await Promise.resolve() }
+function seedRun(jobId: string | null) {
+    useAnalysisStore.setState({ currentJobId: jobId, analysisRunState: jobId ? 'running' : 'idle', isAnalyzing: Boolean(jobId), analysisRunError: null, analysisOvertimeNotice: null })
+}
+function stopButton(view: { container: HTMLElement }) {
+    return [...view.container.querySelectorAll('button')].find(b => b.textContent?.trim() === '停止')
+}
+
+describe('round-2 probes on the final component', () => {
+    beforeEach(() => {
+        localStorage.clear()
+        useAnalysisStore.getState().clearSession()
+        Object.defineProperty(Element.prototype, 'scrollTo', { value: vi.fn(), configurable: true, writable: true })
+    })
+    afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
+
+    it('Q1 StrictMode, persisted job already failed on the server -> one failure notice', async () => {
+        const spy = vi.spyOn(api, 'getJobStatus').mockResolvedValue({ job_id: 'job-failed', status: 'failed', error: '模型 API Key 无效' } as never)
+        seedRun('job-failed')
+        render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(useAnalysisStore.getState().isAnalyzing).toBe(false) })
+        const st = useAnalysisStore.getState()
+        console.log(`[Q1] getJobStatus calls=${spy.mock.calls.length}; "分析失败" notices=${st.chatMessages.filter(m => m.content.startsWith('分析失败：')).length}; runState=${st.analysisRunState}; error=${st.analysisRunError}`)
+        expect(st.chatMessages.filter(m => m.content.startsWith('分析失败：')).length).toBe(1)
+        expect(st.analysisRunState).toBe('failed')
+    })
+
+    it('Q2 StrictMode: 停止 before the aborted first request settles -> no later state change, next submit works', async () => {
+        vi.useFakeTimers()
+        let release!: (v: unknown) => void
+        const held = new Promise(resolve => { release = resolve })
+        let n = 0
+        const spy = vi.spyOn(api, 'getJobStatus').mockImplementation(() => { n += 1; return n === 1 ? held as never : Promise.resolve({ job_id: 'job-run', status: 'running' }) as never })
+        const resultSpy = vi.spyOn(api, 'getJobResult').mockResolvedValue({
+            job_id: 'job-run', status: 'completed', decision: 'BUY',
+            result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+        } as never)
+        vi.spyOn(api, 'getReports').mockResolvedValue({ reports: [] } as never)
+        seedRun('job-run')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await act(async () => { await flushMicrotasks() })
+        const atMount = spy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        const stop = stopButton(view)
+        expect(stop).toBeDefined()
+        const atStop = spy.mock.calls.length
+        await act(async () => { fireEvent.click(stop!) })
+        const stopped = useAnalysisStore.getState()
+        await act(async () => { release({ job_id: 'job-run', status: 'completed' }) })
+        await act(async () => { await flushMicrotasks() })
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+        await act(async () => { await flushMicrotasks() })
+        const st = useAnalysisStore.getState()
+        console.log(`[Q2] calls at mount=${atMount} at stop=${atStop}; after stop: isAnalyzing=${stopped.isAnalyzing} runState=${stopped.analysisRunState}; after first request settles +10s: calls=${spy.mock.calls.length} getJobResult=${resultSpy.mock.calls.length} runState=${st.analysisRunState} isAnalyzing=${st.isAnalyzing}`)
+        expect(atStop).toBeGreaterThan(atMount)
+        expect(spy.mock.calls.length).toBe(atStop)
+        expect(resultSpy.mock.calls.length).toBe(0)
+        expect(st.analysisRunState).toBe('failed')
+        expect(st.isAnalyzing).toBe(false)
+    })
+
+    it('Q3 StrictMode + submit path: unmount during submit-path recovery stops the polling (dev build variant of case e)', async () => {
+        vi.useFakeTimers()
+        const enc = new TextEncoder()
+        const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(enc.encode('event: job.created\ndata: {"job_id":"job-dev","symbol":"000001.SZ"}\n\n'))
+                controller.close()
+            },
+        })
+        vi.spyOn(api, 'chatCompletion').mockResolvedValue({ body: { getReader: () => stream.getReader() } } as never)
+        const spy = vi.spyOn(api, 'getJobStatus').mockResolvedValue({ job_id: 'job-dev', status: 'running' } as never)
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        fireEvent.change(view.container.querySelector('input')!, { target: { value: '分析平安银行' } })
+        await act(async () => { fireEvent.submit(view.container.querySelector('form')!) })
+        await act(async () => { await flushMicrotasks() })
+        const afterSubmit = spy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        const beforeUnmount = spy.mock.calls.length
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+        console.log(`[Q3] afterSubmit=${afterSubmit} beforeUnmount=${beforeUnmount} afterUnmount(+30s)=${spy.mock.calls.length}`)
+        expect(afterSubmit).toBe(1)
+        expect(spy.mock.calls.length).toBe(beforeUnmount)
+    })
+})

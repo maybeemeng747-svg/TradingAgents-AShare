@@ -331,10 +331,10 @@ export default function ChatCopilotPanel({ onSymbolDetected, onShowReport, initi
 
     // [UPSTREAM-081-002] 刷新恢复：挂载时若存在仍在运行的 job，回查同一任务
     // 而不是让用户重新提交。running 态下 isAnalyzing=true 已阻止重复提交。
-    const mountRecoveryRanRef = useRef(false)
+    // [UPSTREAM-081-002-R1] 这里不加“只执行一次”的守卫：开发模式的 StrictMode 会把副作用
+    // 执行、清理、再执行一遍，上面的卸载清理会中止第一次发起的回查，第二次执行必须能重新
+    // 发起，否则面板会一直停在“分析中”。
     useEffect(() => {
-        if (mountRecoveryRanRef.current) return
-        mountRecoveryRanRef.current = true
         const { currentJobId, analysisRunState } = useAnalysisStore.getState()
         if (!currentJobId || analysisRunState !== 'running') return
         const controller = new AbortController()

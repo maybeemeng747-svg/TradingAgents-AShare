@@ -1,0 +1,513 @@
+// @vitest-environment jsdom
+// 独立复审探针：只存在于仓库外副本里。断言写的是“改动前（HEAD）的行为”，用来做 HEAD / 修复版的差分。
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
+
+import ChatCopilotPanel from '@/components/ChatCopilotPanel'
+import { api } from '@/services/api'
+import { useAnalysisStore } from '@/stores/analysisStore'
+
+const JOB = 'job-probe'
+
+function sseResponse(blocks: string[]) {
+    const enc = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+            for (const b of blocks) controller.enqueue(enc.encode(b))
+            controller.close()
+        },
+    })
+    return { body: { getReader: () => stream.getReader() } }
+}
+
+function heldStream() {
+    let ctrl: ReadableStreamDefaultController<Uint8Array> | null = null
+    const enc = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+            ctrl = controller
+            controller.enqueue(enc.encode(`event: job.created\ndata: {"job_id":"${JOB}","symbol":"000001.SZ"}\n\n`))
+        },
+    })
+    return { response: { body: { getReader: () => stream.getReader() } }, end() { ctrl?.close() } }
+}
+
+async function flushMicrotasks(n = 40) {
+    for (let i = 0; i < n; i++) await Promise.resolve()
+}
+
+function seedRun(jobId: string | null, state: 'running' | 'failed' | 'idle' = 'running') {
+    useAnalysisStore.setState({
+        currentJobId: jobId,
+        analysisRunState: state,
+        isAnalyzing: state === 'running',
+        analysisRunError: null,
+        analysisOvertimeNotice: null,
+    })
+}
+
+function runningSpy() {
+    return vi.spyOn(api, 'getJobStatus').mockImplementation(async () => ({ job_id: JOB, status: 'running' }) as never)
+}
+
+function installSubmitMocks() {
+    vi.spyOn(api, 'chatCompletion').mockResolvedValue(sseResponse([
+        `event: job.created\ndata: {"job_id":"${JOB}","symbol":"000001.SZ"}\n\n`,
+    ]) as never)
+    return runningSpy()
+}
+
+async function submitAndEnterRecovery(strict: boolean) {
+    const el = <ChatCopilotPanel onSymbolDetected={() => {}} />
+    const view = render(strict ? <StrictMode>{el}</StrictMode> : el)
+    fireEvent.change(view.container.querySelector('input')!, { target: { value: '分析平安银行' } })
+    await act(async () => { fireEvent.submit(view.container.querySelector('form')!) })
+    await act(async () => { await flushMicrotasks() })
+    return view
+}
+
+function stopButton(view: { container: HTMLElement }) {
+    return [...view.container.querySelectorAll('button')].find(b => b.textContent?.trim() === '停止')
+}
+
+function mockCompleted() {
+    vi.mocked(api.getJobStatus).mockImplementation(async () => ({ job_id: JOB, status: 'completed' }) as never)
+    vi.spyOn(api, 'getJobResult').mockResolvedValue({
+        job_id: JOB, status: 'completed', decision: 'BUY',
+        result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+    } as never)
+    vi.spyOn(api, 'getReports').mockResolvedValue({ reports: [] } as never)
+}
+
+describe('review probes (assertions = HEAD behaviour)', () => {
+    beforeEach(() => {
+        localStorage.clear()
+        useAnalysisStore.getState().clearSession()
+        Object.defineProperty(Element.prototype, 'scrollTo', { value: vi.fn(), configurable: true, writable: true })
+    })
+    afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
+
+    it('S1 unmount during submit-path recovery polling stops the polling', async () => {
+        vi.useFakeTimers()
+        const spy = installSubmitMocks()
+        const view = await submitAndEnterRecovery(false)
+        const afterSubmit = spy.mock.calls.length
+        const st = useAnalysisStore.getState()
+        console.log(`[S1] afterSubmit calls=${afterSubmit} runState=${st.analysisRunState} isAnalyzing=${st.isAnalyzing}`)
+        expect(afterSubmit).toBe(1)
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        const beforeUnmount = spy.mock.calls.length
+        expect(beforeUnmount).toBeGreaterThan(afterSubmit)
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+        const afterUnmount = spy.mock.calls.length
+        console.log(`[S1] getJobStatus calls: afterSubmit=${afterSubmit} beforeUnmount=${beforeUnmount} afterUnmount(+30s)=${afterUnmount}`)
+        expect(afterUnmount).toBe(beforeUnmount)
+    })
+
+    it('S1b mount recovery already ended (404), later submit, unmount during submit-path recovery stops the polling', async () => {
+        vi.useFakeTimers()
+        const spy = installSubmitMocks()
+        spy.mockRejectedValueOnce(new Error('job not found'))
+        seedRun('job-old')
+        const view = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        expect(useAnalysisStore.getState().analysisRunState).toBe('failed')
+        const afterMount = spy.mock.calls.length
+        fireEvent.change(view.container.querySelector('input')!, { target: { value: '分析平安银行' } })
+        await act(async () => { fireEvent.submit(view.container.querySelector('form')!) })
+        await act(async () => { await flushMicrotasks() })
+        const afterSubmit = spy.mock.calls.length
+        expect(afterSubmit).toBe(afterMount + 1)
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        const beforeUnmount = spy.mock.calls.length
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+        const afterUnmount = spy.mock.calls.length
+        console.log(`[S1b] getJobStatus calls: afterSubmit=${afterSubmit} beforeUnmount=${beforeUnmount} afterUnmount(+30s)=${afterUnmount}`)
+        expect(afterUnmount).toBe(beforeUnmount)
+    })
+
+    it('S2 re-mount during submit-path recovery leaves one polling loop and one completion notice', async () => {
+        vi.useFakeTimers()
+        const spy = installSubmitMocks()
+        const view = await submitAndEnterRecovery(false)
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        const beforeReturn = spy.mock.calls.length
+        render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        const afterReturn = spy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+        const after30s = spy.mock.calls.length
+        console.log(`[S2] calls beforeReturn=${beforeReturn} afterReturn=${afterReturn} after30s=${after30s} (polled in 30s: ${after30s - afterReturn})`)
+        mockCompleted()
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+        await act(async () => { await flushMicrotasks() })
+        const msgs = useAnalysisStore.getState().chatMessages
+        const done = msgs.filter(m => m.content.includes('分析完成（已从中断连接恢复）')).length
+        console.log(`[S2] completion notices=${done}; final runState=${useAnalysisStore.getState().analysisRunState}`)
+        expect(done).toBe(1)
+    })
+
+    it('S3 after re-mount, 停止 ends the run and it stays ended', async () => {
+        vi.useFakeTimers()
+        const spy = installSubmitMocks()
+        const view = await submitAndEnterRecovery(false)
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        const view2 = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        const stop = stopButton(view2)
+        expect(stop).toBeTruthy()
+        await act(async () => { fireEvent.click(stop!) })
+        expect(useAnalysisStore.getState().analysisRunState).toBe('failed')
+        const afterStop = spy.mock.calls.length
+        mockCompleted()
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+        await act(async () => { await flushMicrotasks() })
+        const st = useAnalysisStore.getState()
+        console.log(`[S3] polls after stop=${spy.mock.calls.length - afterStop}; final runState=${st.analysisRunState}; isAnalyzing=${st.isAnalyzing}`)
+        expect(spy.mock.calls.length).toBe(afterStop)
+        expect(st.analysisRunState).toBe('failed')
+    })
+
+    it('S4 unmount while the SSE stream is still open: no recovery polling starts after leaving', async () => {
+        vi.useFakeTimers()
+        const held = heldStream()
+        vi.spyOn(api, 'chatCompletion').mockResolvedValue(held.response as never)
+        const spy = runningSpy()
+        const view = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        fireEvent.change(view.container.querySelector('input')!, { target: { value: '分析平安银行' } })
+        await act(async () => { fireEvent.submit(view.container.querySelector('form')!) })
+        await act(async () => { await flushMicrotasks() })
+        view.unmount()
+        await act(async () => { held.end() })
+        await act(async () => { await flushMicrotasks() })
+        const rightAfter = spy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+        console.log(`[S4] getJobStatus calls right after stream end=${rightAfter}; +30s=${spy.mock.calls.length}; runState=${useAnalysisStore.getState().analysisRunState}`)
+        expect(spy.mock.calls.length).toBe(0)
+    })
+
+    it('S5 ghost recovery from a previous mount must not override a newer analysis that is still streaming', async () => {
+        vi.useFakeTimers()
+        const J1 = 'job-S5-old', J2 = 'job-S5-new'
+        const statusSpy = vi.spyOn(api, 'getJobStatus').mockImplementation(async (id: string) => ({ job_id: id, status: 'running' }) as never)
+        const enc = new TextEncoder()
+        let streamCalls = 0
+        let j2Ctrl: ReadableStreamDefaultController<Uint8Array> | null = null
+        vi.spyOn(api, 'chatCompletion').mockImplementation(async () => {
+            streamCalls += 1
+            const jobId = streamCalls === 1 ? J1 : J2
+            const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(enc.encode(`event: job.created\ndata: {"job_id":"${jobId}","symbol":"${streamCalls === 1 ? '000001.SZ' : '600519.SH'}"}\n\n`))
+                    if (streamCalls === 1) controller.close()
+                    else j2Ctrl = controller
+                },
+            })
+            return { body: { getReader: () => stream.getReader() } } as never
+        })
+        // 1) J1: stream ends without a terminal event -> submit-path recovery polling
+        const first = await submitAndEnterRecovery(false)
+        expect(statusSpy.mock.calls.length).toBe(1)
+        // 2) user leaves the page, then comes back while J1 is still running
+        first.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        const second = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        // 3) user stops the resumed recovery and submits a new analysis J2 (its stream stays open)
+        await act(async () => { fireEvent.click(stopButton(second)!) })
+        expect(useAnalysisStore.getState().analysisRunState).toBe('failed')
+        fireEvent.change(second.container.querySelector('input')!, { target: { value: '分析贵州茅台' } })
+        await act(async () => { fireEvent.submit(second.container.querySelector('form')!) })
+        await act(async () => { await flushMicrotasks() })
+        const mid = useAnalysisStore.getState()
+        console.log(`[S5] J2 streaming: runState=${mid.analysisRunState} isAnalyzing=${mid.isAnalyzing} jobId=${mid.currentJobId}`)
+        expect(mid.currentJobId).toBe(J2)
+        // 4) while J2 is still streaming, J1 finishes on the server
+        statusSpy.mockImplementation(async (id: string) => ({ job_id: id, status: id === J1 ? 'completed' : 'running' }) as never)
+        vi.spyOn(api, 'getJobResult').mockResolvedValue({
+            job_id: J1, status: 'completed', decision: 'BUY',
+            result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+        } as never)
+        vi.spyOn(api, 'getReports').mockResolvedValue({ reports: [] } as never)
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        await act(async () => { await flushMicrotasks() })
+        const st = useAnalysisStore.getState()
+        console.log(`[S5] report.symbol after J1 completes=${st.report?.symbol ?? 'none'}`)
+        const send = [...second.container.querySelectorAll('button')].find(b => b.textContent?.trim() === '发送')!
+        console.log(`[S5] J2 still streaming (reader open=${!!j2Ctrl}); after J1 completes: runState=${st.analysisRunState} isAnalyzing=${st.isAnalyzing} jobId=${st.currentJobId} symbol=${st.currentSymbol} sendDisabled=${(send as HTMLButtonElement).disabled} J1-completion-notice=${st.chatMessages.filter(m => m.content.includes('分析完成（已从中断连接恢复）')).length}`)
+        expect(st.analysisRunState).toBe('running')
+        expect(st.isAnalyzing).toBe(true)
+        expect((send as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    it('S6 after a leftover loop overrides the newer job, a page reload no longer resumes that job', async () => {
+        vi.useFakeTimers()
+        const J1 = 'job-S6-old', J2 = 'job-S6-new'
+        const statusSpy = vi.spyOn(api, 'getJobStatus').mockImplementation(async (id: string) => ({ job_id: id, status: 'running' }) as never)
+        const enc = new TextEncoder()
+        let streamCalls = 0
+        vi.spyOn(api, 'chatCompletion').mockImplementation(async () => {
+            streamCalls += 1
+            const jobId = streamCalls === 1 ? J1 : J2
+            const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(enc.encode(`event: job.created\ndata: {"job_id":"${jobId}","symbol":"${streamCalls === 1 ? '000001.SZ' : '600519.SH'}"}\n\n`))
+                    if (streamCalls === 1) controller.close()
+                },
+            })
+            return { body: { getReader: () => stream.getReader() } } as never
+        })
+        const first = await submitAndEnterRecovery(false)
+        first.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        const second = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        await act(async () => { fireEvent.click(stopButton(second)!) })
+        fireEvent.change(second.container.querySelector('input')!, { target: { value: '分析贵州茅台' } })
+        await act(async () => { fireEvent.submit(second.container.querySelector('form')!) })
+        await act(async () => { await flushMicrotasks() })
+        statusSpy.mockImplementation(async (id: string) => ({ job_id: id, status: id === J1 ? 'completed' : 'running' }) as never)
+        vi.spyOn(api, 'getJobResult').mockResolvedValue({
+            job_id: J1, status: 'completed', decision: 'BUY',
+            result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+        } as never)
+        vi.spyOn(api, 'getReports').mockResolvedValue({ reports: [] } as never)
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        await act(async () => { await flushMicrotasks() })
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000) })   // 等防抖持久化（800ms）落盘
+        const persisted = JSON.parse(localStorage.getItem('tradingagents-analysis') || '{}').state || {}
+        console.log(`[S6] persisted before reload: runState=${persisted.analysisRunState} jobId=${persisted.currentJobId} symbol=${persisted.currentSymbol}`)
+        // 模拟刷新页面：重置模块图，store 从 localStorage 重新水合
+        cleanup()
+        vi.resetModules()
+        const Panel = (await import('@/components/ChatCopilotPanel')).default
+        const freshApi = (await import('@/services/api')).api
+        const freshStore = (await import('@/stores/analysisStore')).useAnalysisStore
+        const freshSpy = vi.spyOn(freshApi, 'getJobStatus').mockImplementation(async (id: string) => ({ job_id: id, status: 'running' }) as never)
+        const third = render(<Panel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+        fireEvent.change(third.container.querySelector('input')!, { target: { value: '再分析一次贵州茅台' } })
+        const send = [...third.container.querySelectorAll('button')].find(b => b.textContent?.trim() === '发送')! as HTMLButtonElement
+        const st = freshStore.getState()
+        console.log(`[S6] after reload (+10s): getJobStatus calls for the running job=${freshSpy.mock.calls.length}; runState=${st.analysisRunState} isAnalyzing=${st.isAnalyzing} jobId=${st.currentJobId}; send button disabled=${send.disabled}`)
+        expect(freshSpy.mock.calls.length).toBeGreaterThan(0)
+        expect(send.disabled).toBe(true)
+    })
+
+    it('P12 DOM count of the recovery system notice under StrictMode (vanished job)', async () => {
+        vi.spyOn(api, 'getJobStatus').mockRejectedValue(new Error('job not found'))
+        seedRun('job-404')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(useAnalysisStore.getState().isAnalyzing).toBe(false) })
+        const n = (view.container.textContent?.match(/分析流中断，正在回查任务状态/g) || []).length
+        console.log(`[P12] "分析流中断，正在回查任务状态" rendered in DOM=${n}; isAnalyzing=${useAnalysisStore.getState().isAnalyzing}`)
+    })
+
+    it('S2b re-mount during submit-path recovery, job then vanishes: one failure notice', async () => {
+        vi.useFakeTimers()
+        const spy = installSubmitMocks()
+        const view = await submitAndEnterRecovery(false)
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        spy.mockRejectedValue(new Error('job not found'))
+        await act(async () => { await vi.advanceTimersByTimeAsync(4000) })
+        await act(async () => { await flushMicrotasks() })
+        const msgs = useAnalysisStore.getState().chatMessages
+        const lost = msgs.filter(m => m.content.includes('任务状态已失效（服务端无此任务记录）。')).length
+        console.log(`[S2b] "任务状态已失效" assistant notices=${lost}; final runState=${useAnalysisStore.getState().analysisRunState}`)
+        expect(lost).toBe(1)
+    })
+
+    it('P3 StrictMode mount with a completed job: request and notice counts', async () => {
+        const spy = vi.spyOn(api, 'getJobStatus').mockImplementation(async () => ({ job_id: 'job-done', status: 'completed' }) as never)
+        const resultSpy = vi.spyOn(api, 'getJobResult').mockResolvedValue({
+            job_id: 'job-done', status: 'completed', decision: 'BUY',
+            result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+        } as never)
+        vi.spyOn(api, 'getReports').mockResolvedValue({ reports: [] } as never)
+        seedRun('job-done')
+        render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(useAnalysisStore.getState().isAnalyzing).toBe(false) })
+        const msgs = useAnalysisStore.getState().chatMessages
+        console.log(`[P3] getJobStatus calls=${spy.mock.calls.length}; getJobResult calls=${resultSpy.mock.calls.length}; "分析流中断" system notices=${msgs.filter(m => m.content.includes('分析流中断，正在回查任务状态')).length}; completion notices=${msgs.filter(m => m.content.includes('分析完成（已从中断连接恢复）')).length}; runState=${useAnalysisStore.getState().analysisRunState}`)
+    })
+
+    it('P4 no StrictMode (production-like) mount path: vanished job -> failed, one notice, one request', async () => {
+        const spy = vi.spyOn(api, 'getJobStatus').mockRejectedValue(new Error('job not found'))
+        seedRun('job-404')
+        render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await waitFor(() => { expect(useAnalysisStore.getState().isAnalyzing).toBe(false) })
+        const st = useAnalysisStore.getState()
+        const lost = st.chatMessages.filter(m => m.content.includes('任务状态已失效（服务端无此任务记录）。')).length
+        console.log(`[P4-404] getJobStatus calls=${spy.mock.calls.length}; failure notices=${lost}; runState=${st.analysisRunState}`)
+        expect(spy.mock.calls.length).toBe(1)
+        expect(lost).toBe(1)
+        expect(st.analysisRunState).toBe('failed')
+    })
+
+    it('P5 no StrictMode (production-like) mount path: completed job -> one completion notice', async () => {
+        const spy = vi.spyOn(api, 'getJobStatus').mockImplementation(async () => ({ job_id: 'job-done', status: 'completed' }) as never)
+        const resultSpy = vi.spyOn(api, 'getJobResult').mockResolvedValue({
+            job_id: 'job-done', status: 'completed', decision: 'BUY',
+            result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+        } as never)
+        vi.spyOn(api, 'getReports').mockResolvedValue({ reports: [] } as never)
+        seedRun('job-done')
+        render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await waitFor(() => { expect(useAnalysisStore.getState().isAnalyzing).toBe(false) })
+        const st = useAnalysisStore.getState()
+        const done = st.chatMessages.filter(m => m.content.includes('分析完成（已从中断连接恢复）')).length
+        console.log(`[P5-completed] getJobStatus calls=${spy.mock.calls.length}; getJobResult calls=${resultSpy.mock.calls.length}; completion notices=${done}; runState=${st.analysisRunState}`)
+        expect(spy.mock.calls.length).toBe(1)
+        expect(resultSpy.mock.calls.length).toBe(1)
+        expect(done).toBe(1)
+        expect(st.analysisRunState).toBe('completed')
+    })
+
+    it('P6 no StrictMode (production-like) mount path: running job, unmount stops polling and keeps state for next mount', async () => {
+        vi.useFakeTimers()
+        const spy = runningSpy()
+        seedRun('job-run')
+        const view = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        const atMount = spy.mock.calls.length
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+        const st = useAnalysisStore.getState()
+        console.log(`[P6] getJobStatus at mount=${atMount}; +30s after unmount=${spy.mock.calls.length}; runState=${st.analysisRunState}; isAnalyzing=${st.isAnalyzing}; jobId=${st.currentJobId}`)
+        expect(atMount).toBe(1)
+        expect(spy.mock.calls.length).toBe(1)
+        expect(st.analysisRunState).toBe('running')
+        expect(st.isAnalyzing).toBe(true)
+        expect(st.currentJobId).toBe('job-run')
+    })
+
+    it('P7 real timers, StrictMode: unmount while a status request is in flight -> nothing after it settles', async () => {
+        let release!: (v: unknown) => void
+        const held = new Promise(resolve => { release = resolve })
+        let n = 0
+        const spy = vi.spyOn(api, 'getJobStatus').mockImplementation(() => { n += 1; return n <= 2 ? Promise.resolve({ job_id: 'job-run', status: 'running' }) as never : held as never })
+        seedRun('job-run')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+        await act(async () => { await new Promise(r => setTimeout(r, 20)) })
+        const beforeUnmount = spy.mock.calls.length
+        expect(beforeUnmount).toBeGreaterThanOrEqual(2)
+        view.unmount()
+        const atUnmount = spy.mock.calls.length
+        release({ job_id: 'job-run', status: 'running' })
+        await act(async () => { await new Promise(r => setTimeout(r, 3600)) })
+        console.log(`[P7] real timers: calls before unmount=${beforeUnmount} at unmount=${atUnmount} 3.6s after release=${spy.mock.calls.length}`)
+        expect(spy.mock.calls.length).toBe(atUnmount)
+    })
+
+    it('P8 fake timers: timers left pending right after unmount during mount-recovery sleep', async () => {
+        vi.useFakeTimers()
+        const spy = runningSpy()
+        seedRun('job-run')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await act(async () => { await flushMicrotasks() })
+        await act(async () => { await vi.advanceTimersByTimeAsync(3100) })
+        await act(async () => { await flushMicrotasks() })
+        const pollsSleeping = spy.mock.calls.length
+        view.unmount()
+        await act(async () => { await flushMicrotasks() })
+        const pending = vi.getTimerCount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+        const pendingAfterTick = vi.getTimerCount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+        const pendingAfter1s = vi.getTimerCount()
+        console.log(`[P8] polls before unmount=${pollsSleeping}; pending timers right after unmount=${pending}; after 0ms tick=${pendingAfterTick}; after 1s=${pendingAfter1s}; polls +1s=${spy.mock.calls.length}`)
+        expect(spy.mock.calls.length).toBe(pollsSleeping)
+    })
+
+    it('P9 fake timers: plain unmount + re-mount during mount recovery resumes exactly one loop', async () => {
+        vi.useFakeTimers()
+        const spy = runningSpy()
+        seedRun('job-run')
+        const view = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        view.unmount()
+        await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+        const beforeReturn = spy.mock.calls.length
+        render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        const afterReturn = spy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(30000) })
+        console.log(`[P9] calls beforeReturn=${beforeReturn} afterReturn=${afterReturn} after30s=${spy.mock.calls.length} (polled in 30s: ${spy.mock.calls.length - afterReturn})`)
+        expect(spy.mock.calls.length - afterReturn).toBe(10)
+    })
+
+    it('P10 fake timers: real unmount while getReports (after a completed job) is in flight', async () => {
+        vi.useFakeTimers()
+        vi.spyOn(api, 'getJobStatus').mockImplementation(async () => ({ job_id: 'job-done', status: 'completed' }) as never)
+        vi.spyOn(api, 'getJobResult').mockResolvedValue({
+            job_id: 'job-done', status: 'completed', decision: 'BUY',
+            result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+        } as never)
+        let release!: (v: unknown) => void
+        const held = new Promise(resolve => { release = resolve })
+        vi.spyOn(api, 'getReports').mockReturnValue(held as never)
+        seedRun('job-done')
+        const view = render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { await flushMicrotasks() })
+        const mid = useAnalysisStore.getState()
+        console.log(`[P10] while getReports in flight: runState=${mid.analysisRunState} isAnalyzing=${mid.isAnalyzing} completionNotices=${mid.chatMessages.filter(m => m.content.includes('分析完成（已从中断连接恢复）')).length}`)
+        view.unmount()
+        const atUnmount = useAnalysisStore.getState()
+        await act(async () => { release({ reports: [] }) })
+        await act(async () => { await flushMicrotasks() })
+        const st = useAnalysisStore.getState()
+        console.log(`[P10] at unmount: runState=${atUnmount.analysisRunState} isAnalyzing=${atUnmount.isAnalyzing}; after getReports settles post-unmount: runState=${st.analysisRunState} isAnalyzing=${st.isAnalyzing} completionNotices=${st.chatMessages.filter(m => m.content.includes('分析完成（已从中断连接恢复）')).length}`)
+    })
+
+    it('P11 fake timers: job-id condition is redundant (running + no job id) -> no notice, no request, flag untouched', async () => {
+        vi.useFakeTimers()
+        const spy = runningSpy()
+        seedRun(null)
+        useAnalysisStore.setState({ isAnalyzing: true })
+        render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await act(async () => { await flushMicrotasks() })
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+        const st = useAnalysisStore.getState()
+        console.log(`[P11] calls=${spy.mock.calls.length}; "分析流中断" notices=${st.chatMessages.filter(m => m.content.includes('分析流中断')).length}; isAnalyzing=${st.isAnalyzing} runState=${st.analysisRunState}`)
+        expect(spy.mock.calls.length).toBe(0)
+        expect(st.chatMessages.filter(m => m.content.includes('分析流中断')).length).toBe(0)
+    })
+
+    it('P1 StrictMode mount with a vanished job: request and notice counts', async () => {
+        const spy = vi.spyOn(api, 'getJobStatus').mockRejectedValue(new Error('job not found'))
+        seedRun('job-404')
+        render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(useAnalysisStore.getState().isAnalyzing).toBe(false) })
+        const msgs = useAnalysisStore.getState().chatMessages
+        console.log(`[P1] getJobStatus calls=${spy.mock.calls.length}; "分析流中断" system notices=${msgs.filter(m => m.content.includes('分析流中断，正在回查任务状态')).length}; "任务状态已失效" notices=${msgs.filter(m => m.content.includes('任务状态已失效')).length}`)
+    })
+
+    it('P2 StrictMode: 停止 during mount-recovery polling stops the polling for good', async () => {
+        vi.useFakeTimers()
+        const spy = runningSpy()
+        seedRun('job-run')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await act(async () => { await flushMicrotasks() })
+        const afterMount = spy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+        expect(spy.mock.calls.length).toBeGreaterThan(afterMount)
+        const stop = stopButton(view)
+        expect(stop).toBeTruthy()
+        await act(async () => { fireEvent.click(stop!) })
+        expect(useAnalysisStore.getState().analysisRunState).toBe('failed')
+        const afterStop = spy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+        console.log(`[P2] calls at mount=${afterMount}; polls after stop=${spy.mock.calls.length - afterStop}`)
+        expect(spy.mock.calls.length).toBe(afterStop)
+    })
+})
