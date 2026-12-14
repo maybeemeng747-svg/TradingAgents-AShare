@@ -451,12 +451,12 @@
 ## 23. 孟特批放行（2026-12-14）：候选按第 4 轮复审时的样子入库
 
 - **授权**：第 22 节的停工汇报给孟列了三个去向——再批一轮修复、特批放行、搁置。2026-12-14 10:0x 孟回复“特批”。主会话按“特批放行”执行：候选改动按第 4 轮复审时的样子提交，三条 P2 记为已知残余。第 4 轮复审的结论仍是 FAIL，没有改判；ADR-008 写的“review 与测试仍是 done 的前提”这一次由孟的授权例外。授权原话只有“特批”两个字，含义以停工汇报里的选项为准；这一条如果理解错了，用一次普通提交撤回即可（没有 push）。
-- **提交前核对（2026-12-14 10:10 至 10:18，主会话）**：
+- **提交前核对（2026-12-14 10:10 至 10:15，主会话）**：
   - 九个非任务池路径与第 4 轮复审时是同一份：解析器、循环脚本、四个测试文件的 sha256 与第 20 节记录的一致（`2bcc2a14…`、`da9f57a2…`、`f2243dee…`、`849c9491…`、`294c32d3…`、`8d90d3b2…`）；三份协议文档的修改时间都早于第 4 轮派发（2026-12-10 23:59）。第 21 节的范围指纹是 10 个路径的合并摘要，任务池此后改过三处（AUTO-009 的卡、侧会话交接的 8 张卡、`UPSTREAM-1211-002` 的默认值），没法逐字节对照，所以改用下面一条。
   - 任务池相对已入库版本的差异只有迁移：`git diff HEAD -- docs/TASKS.md` 是 330 行新增、2 行删除——327 行是 `- **human_gate**：`（321 条 false、6 条 true），另外 2 行新增与 2 行删除是把旧前缀 `blocked — NEEDS_HUMAN` 规范成 `blocked-human — NEEDS_HUMAN`（Investoday 与 B-002-R1 两张卡）。没有别的差异。
   - 真实池只读审计（候选解析器，临时副本，改卡之前）：354 张卡零诊断；done 且字段 false 的 314 张与迁移前相同；字段 true 的 7 张是 AUTO-009、B-002-R1、PLAYBOOK-002、SCORE-006、UPSTREAM-081-005、UPSTREAM-1208-006、UPSTREAM-1208-016；`claim` 仍是 `UPSTREAM-1208-003`；没有卡依赖 AUTO-009。
   - 测试与检查（脚本在仓库外的 `/tmp/auto009-landing/run_tests.sh`）：`scripts/isolated_pytest.sh tests/test_auto007_dependency_aware_claim.py tests/test_auto009_human_gate.py tests/test_auto009_loop_e2e.py tests/test_auto009_resolver_hardening.py -q` → `1114 passed in 34.16s`，退出码 0；`bash -n scripts/auto_dev_loop.sh`、`git diff --check`、`git diff --cached --check` 均为 0；`protected` 快照 25 行前后一致；`git status --short` 前后一致。
 - **任务卡**：先在临时副本上试做，再改真实任务池。主会话在“修复轮 5 记录”之后加了两条（“特批放行记录”“已知残余”），把字段由 true 改成 false（依据是这次授权），再用解析器的 `write-status` 写成 `done — 2026-12-14 孟特批放行：…`。写后审计：354 张卡零诊断，AUTO-009 是 done、字段 false、依赖 AUTO-008、auto_release false；done 且字段 false 变成 315 张；`claim` 仍是 `UPSTREAM-1208-003`。依赖释放检查（临时副本）：`release --task-id AUTO-009` 输出 `no downstream tasks to release`，退出码 0，文件不变。
-- **入库**：第 22 节所列的 10 个路径、本运行档案与本节、DEVLOG 在同一个提交里，提交号记在下面的“入库记录”里。不 push。
+- **入库记录**：提交 `dc9f7fd`（2026-12-14 10:15，本地，未 push，本地领先远端 9 个）。暂存后核对：暂存的九个非任务池路径与工作树里复审过的那九个逐字节相同（`subagent_guard.py index` 与 `scope` 的逐路径指纹一致），暂存的任务池与工作树相同，`git diff --cached --check` 通过。入库后：HEAD 的解析器读 HEAD 的任务池（临时副本）`dry-run` 退出码 0、无诊断，`claim` 仍是 `UPSTREAM-1208-003`；在真实任务池上跑依赖释放检查 `release --task-id AUTO-009`，输出 `no downstream tasks to release`，退出码 0，没有写入；`protected` 快照与测试前一致；工作树只剩两份别的会话留下的未跟踪归档文件。
 - **已知残余与修法**：第 22 节表里的三条 P2 与 5 条建议级，修法在该节末尾。没有另立补修卡（主会话不自行立卡，待孟定）。补修之前写卡的注意事项写在任务卡的“已知残余”一条里。
 - **顺带核实的一条**（为更正规则文档做准备）：带历史说明的 done 卡（KB-020、F-001 各试一次）被重新置为 `in_progress` 时 `claim` 退出码 0、只有一行 `WARN metadata_invalid (non-gating)`；置为 `ready` 时退出码 1。规则文档里“置为 ready 或 in_progress 时 claim 以退出码 1 停住整批”对 in_progress 不成立。
