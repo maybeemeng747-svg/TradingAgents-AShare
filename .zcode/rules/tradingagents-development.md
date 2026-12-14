@@ -21,6 +21,23 @@
 
 没有 `ready` 任务时只汇报 `NO_READY_TASKS`，不得修改代码、任务状态或生成新任务。
 
+## 任务状态与人工门禁
+
+依据 `docs/DECISIONS.md` ADR-008。机器权限只来自两处：状态行的有界前缀（`ready` / `in_progress` / `blocked-auto` / `blocked-human` / `done` / `proposed`）和任务卡里的精确布尔字段 `- **human_gate**：true|false`。状态说明和标题里的文字不产生、也不解除机器权限。
+
+字段行只认卡片开头那一段顶层列表：标题行之后，第 0 列的 `- **字段**：值` 是字段行；中间夹的空行、缩进的列表子项与续行跳过；遇到第 0 列的其它内容，或一行缩进的代码围栏、HTML、标题这类块的开头行，列表就结束。列表之外的一切都不是字段，卡体里的示例不能冒充显式字段。
+
+开头列表里的规范字段行之外，“长得像字段”的行不会被静默忽略。长得像字段指：行首（缩进之后）是列表标记字符（`-`、`*`、`+` 或数字编号），加可选的粗体、字段名（`状态`、`status`、`depends_on`、`auto_release`、`human_gate`，不分大小写），后面是行尾、空白、冒号、逗号或括号；没加粗也算。不以列表标记字符开头的行不算（`状态：见上文`、代码块里的 `status = …`），引用行与表格行里的写法也不算。长得像字段又不是规范字段行的行——夹在开头列表里的近似写法（如漏了粗体的 `- depends_on：X`）；或写在卡片段落里（到下一行顶格 `###`、`####` 或 `---` 之前）；或写在段落之后而这张卡不是 `done`；或字段名是 `human_gate`——都记诊断 `stray_field_line`，这张卡不可领取、不可释放、不可当作已完成的依赖，`claim` 与 `dry-run` 会点名。唯一的例外是 `done` 卡在段落之后（`####` 或 `---` 之后、下一张卡之前）保留的旧字段行：`状态`、`depends_on`、`auto_release` 只在 `dry-run` 与 `claim` 里提示，不让卡失效（真实任务池里有一批 done 卡带这种历史说明，2026-12-10 时是 6 张）。检查范围到下一张卡的标题行为止；第 0 列围栏里写成整卡样子的示例（`### ID: …`）仍会被当成一张卡，是既有行为。块的开头行是放宽认的：缩进续行里以 `<` 或 `#` 开头的普通文字也会终止开头列表，其后的字段行按上面的规则报诊断，把字段挪到它前面即可。反过来也要注意：带历史说明段落的 done 卡（段落里留着别的卡的字段行）一旦被重新置为 `ready` 或 `in_progress`，那些行会让它带上 `stray_field_line`，`claim` 以退出码 1 停住整批——重新启用之前先把段落里长得像字段的行改掉（比如挪到运行档案里，或改成不含列表标记与粗体字段名的叙述）。
+
+这条规则只管上面四个权限字段。优先级与验证命令仍由正则扫整张卡（既有行为）：卡里没有优先级行时代码块里的示例能影响排序，反引号里的 `pytest …` 命令会被循环脚本照着执行，写示例时不要放这种命令。
+
+- `human_gate：true` 表示人工门禁未解除：不能领取、不能自动释放、不能当作已完成的依赖。缺失、重复、非法值、与状态冲突（done+true、ready+true、blocked-human+false）都按不可用处理，不默认 false。`auto_release` 的值同样只认精确的小写 `true` / `false`，其它值按元数据非法处理。
+- 主会话写状态时同步写字段：NEEDS_HUMAN 写 `blocked-human — NEEDS_HUMAN…` 并把字段设为 `true`；只有用户明确授权解除门禁才改回 `false`；测试与独立复审 PASS 后才写 `done`，且此时字段必须是 `false`。不得自行清除 `true`。
+- 新卡：`proposed` 可以不写字段；提升为 `ready` 时必须显式写 `human_gate：false`。旧卡缺字段时只能只读展示，补字段走 `scripts/task_dependency_resolver.py migrate` 的逐卡审计，不手工批量补 false。
+- `release --task-id X` 只接受已记录 `done` 且 `human_gate：false` 的 X；退出码非 0 就停止，按 NEEDS_HUMAN 汇报，不继续领取（这是 Z Code 会话里手动释放的规则；循环脚本里对应的是停止整批、结果记为 `RELEASE_BLOCKED`，同样不再领取）。claim 也会直接输出 `blocked-auto` + `auto_release：true` + `human_gate：false` 且依赖满足的卡。
+- 循环脚本写状态统一经 `scripts/task_dependency_resolver.py write-status --task-id T --status "<状态文本>"`（领取时写 in_progress，收尾时写 done 或 blocked-human），它的 `update_task_status` 只是薄封装；释放时把下游卡翻回 ready 的是 `release` 子命令本身，不经过 write-status。写 `blocked-human` 时它把字段置为 `true`（已有字段行原行改写，没有就插在状态行下一行）；写其它状态时要求卡片已有且仅有一条 `human_gate：false`，否则退出码 1、文件不变。主会话手改状态行时遵守同一契约。例外：过期锁恢复（`recover_stale_lock`）仍是一处内联改写，只改状态行、不同步字段，是既有行为，另立卡处理。三条写入路径（release、migrate --apply、write-status）都先写同目录下的临时文件 `TASKS.md.tmp-auto009` 再原子替换，任何一步失败都会删掉临时文件、原文件不变；进程被强杀可能留下它，它会让循环脚本的工作树检查拒绝下一次启动，需要人工删除。
+- `migrate` 的逐卡审计：没有字段的卡按有界前缀补（`done` / `ready` / `blocked-auto` 写 false，`blocked-human` 写 true），已有的合法字段一律不动。状态说明里带人工门禁字样的 `ready` / `blocked-auto` 卡只列未决、不写字段；`done` 卡照旧写 false，并在输出末尾点名，供人逐卡过目。字样表只用于拒绝写入和点名，不用于授予任何权限。
+
 ## 单任务执行
 
 只处理任务卡明确允许的路径；任务卡未说明时采用最小修改范围。禁止顺手重构。

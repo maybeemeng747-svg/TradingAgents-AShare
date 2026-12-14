@@ -284,40 +284,72 @@ record_lock_task() {
 
 update_task_status() {
     # [INF-001] task_claim_lock
+    # [AUTO-009] explicit_human_gate — 状态写入与 human_gate 同步协议只在解析器的
+    # write-status 里实现一份，字段行识别规则与 claim/release 完全相同。
     local status_text="$1"
-    python3 - "$TASKS_FILE" "$TASK_ID" "$status_text" <<'PYEOF'
-import re
-import sys
+    if [ ! -f "$DEP_RESOLVER" ]; then
+        err "TASKS.md: task_dependency_resolver.py missing — refusing to write status without the resolver (ADR-008)"
+        return 1
+    fi
+    python3 "$DEP_RESOLVER" write-status \
+        --tasks-file "$TASKS_FILE" --task-id "$TASK_ID" --status "$status_text"
+}
 
-tasks_file, target_id, status_text = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(tasks_file, "r", encoding="utf-8") as f:
-    content = f.read()
+# [AUTO-009] explicit_human_gate — release protocol functions (ADR-008).
+release_downstream() {
+    # Returns 0 on success; resolver missing / release refusal / failure
+    # all return non-zero.
+    # [AUTO-009] explicit_human_gate — ADR-008 release protocol: release
+    # failure must propagate to the executor and stop the batch; never
+    # warn-and-continue.
+    if [ ! -f "$DEP_RESOLVER" ]; then
+        err "[AUTO-007] task_dependency_resolver.py missing — refusing to release without the resolver (ADR-008)"
+        return 1
+    fi
+    log "[AUTO-007] releasing downstream tasks of $TASK_ID..."
+    set +e
+    python3 "$DEP_RESOLVER" release \
+        --tasks-file "$TASKS_FILE" \
+        --task-id "$TASK_ID" 2>&1 | tee -a "$RUN_DIR/release.log" | tail -10
+    local rel_exit=${PIPESTATUS[0]}
+    set -e
+    return "$rel_exit"
+}
 
-section_pattern = re.compile(
-    r"(###\s+" + re.escape(target_id) + r":.*?)(?=\n###|\n---|\Z)",
-    re.DOTALL,
-)
-match = section_pattern.search(content)
-if not match:
-    print(f"TASKS.md: task {target_id} not found")
-    sys.exit(1)
-
-section = match.group(1)
-new_section, n = re.subn(
-    r"(- \*\*(status|状态)\*\*[：:,]+\s*).+",
-    r"\1" + status_text,
-    section,
-    count=1,
-)
-if n == 0:
-    print(f"TASKS.md: status line for {target_id} not found")
-    sys.exit(1)
-
-new_content = content[: match.start(1)] + new_section + content[match.end(1) :]
-with open(tasks_file, "w", encoding="utf-8") as f:
-    f.write(new_content)
-print(f"TASKS.md: {target_id} -> {status_text}")
-PYEOF
+mark_done_and_release() {
+    # 4g. PASS 后写 done（带提交号，防止重复领取）
+    # [AUTO-009] explicit_human_gate — this function is invoked in an
+    # `if !` condition context, where bash ignores `set -e` for the WHOLE
+    # function body; commands that MUST succeed carry an explicit `|| exit 1`
+    # so a refused done write can never be swallowed.
+    update_task_status "done -- commit ${COMMIT_HASH}" || exit 1
+    # 4h. 释放下游；失败 → 记录问题并标记 RELEASE_BLOCKED
+    local release_failed=false
+    if ! release_downstream; then
+        err "[AUTO-007] Release failed for $TASK_ID: downstream tasks were NOT released and no further task will be claimed in this batch"
+        ISSUES_LOG+=("[AUTO-007] release failed for $TASK_ID — batch stopped, downstream not released")
+        release_failed=true
+        # [AUTO-009] explicit_human_gate — r9 H：档案如实记录。此前
+        # summary.md 仍写 Final status: PASS、DEVLOG 只有完成条目，失败
+        # 原因只藏在 release.log 与 stderr；两处追加失败不得继续往下提交。
+        {
+            echo "## Release"
+            echo "- Final status (updated): RELEASE_BLOCKED — release after $TASK_ID failed; downstream tasks were NOT released; no further task was claimed in this batch; needs human"
+        } >> "$RUN_DIR/summary.md" || exit 1
+        {
+            echo ""
+            echo "## $(date +%Y-%m-%d) | AUTO-002 Release Blocked"
+            echo ""
+            echo "- **Task**: $TASK_ID - $TASK_TITLE"
+            echo "- **Status**: RELEASE_BLOCKED NEEDS_HUMAN"
+            echo "- **Reason**: release after $TASK_ID failed; downstream tasks were NOT released"
+            echo "- **Run archive**: docs/task_runs/$RUN_ID/"
+        } >> "$DEVLOG_FILE" || exit 1
+    fi
+    git add docs/TASKS.md
+    git commit -m "docs: mark $TASK_ID done after auto run" || exit 1
+    if [ "$release_failed" = true ]; then RESULT_STATUS="RELEASE_BLOCKED"; return 1; fi
+    RESULT_STATUS="DONE"
 }
 
 # --- Stale lock recovery ---
@@ -499,87 +531,26 @@ acquire_lock
 # aborts the batch under `set -e` and the reason is on stderr.
 DEP_RESOLVER="$SCRIPT_DIR/task_dependency_resolver.py"
 
-parse_ready_tasks_legacy() {
-    # Fallback used only when task_dependency_resolver.py is unavailable
-    # (e.g. partial vendoring / older test fixtures). Preserves the original
-    # AUTO-002 picker semantics that ignored depends_on metadata.
-    python3 - "$TASKS_FILE" <<'PYEOF'
-import re, sys
-
-tasks_file = sys.argv[1]
-with open(tasks_file, "r") as f:
-    content = f.read()
-
-pattern = re.compile(
-    r"###\s+([\w-]+):\s*(.+?)\n(.*?)(?=\n###|\n---|\Z)",
-    re.DOTALL
-)
-
-priority_order = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-
-EXCLUDE_KEYWORDS = {"preflight", "checklist", "inspection", "baseline"}
-EXCLUDE_ID_PREFIXES = ("R-",)
-EXCLUDE_IDS = {"T-000"}
-
-tasks = []
-for m in pattern.finditer(content):
-    task_id = m.group(1)
-    title = m.group(2).strip()
-    body = m.group(3)
-
-    if not re.search(r"\*\*(status|状态)\*\*.*?ready", body, re.IGNORECASE):
-        continue
-
-    if "done" in title.lower() or "\u2713" in title:
-        continue
-
-    if task_id in EXCLUDE_IDS:
-        continue
-    if any(task_id.startswith(p) for p in EXCLUDE_ID_PREFIXES):
-        continue
-
-    title_lower = title.lower()
-    if any(kw in title_lower for kw in EXCLUDE_KEYWORDS):
-        continue
-
-    prio_match = re.search(r"P(\d)", body)
-    prio = f"P{prio_match.group(1)}" if prio_match else "P2"
-
-    test_cmds = re.findall(r"`(pytest\s+[^`]+)`", body)
-
-    tasks.append({
-        "id": task_id,
-        "title": title,
-        "priority": prio,
-        "priority_num": priority_order.get(prio, 9),
-        "test_cmds": test_cmds,
-        "body_start": m.start(),
-    })
-
-tasks.sort(key=lambda t: (t["priority_num"], t["body_start"]))
-
-if tasks:
-    t = tasks[0]
-    print(f"{t['id']}|{t['title']}|{t['priority']}|{','.join(t['test_cmds'])}")
-else:
-    print("NONE|||")
-PYEOF
-}
-
 parse_ready_tasks() {
-    if [ -f "$DEP_RESOLVER" ]; then
-        python3 "$DEP_RESOLVER" claim --tasks-file "$TASKS_FILE"
-    else
-        # NOTE: warn must go to stderr so it does not contaminate the
-        # captured stdout (which carries the ID|title|... payload).
-        warn "[AUTO-007] task_dependency_resolver.py missing — falling back to legacy picker" >&2
-        parse_ready_tasks_legacy
+    # [AUTO-009] explicit_human_gate — ADR-008: the legacy vocabulary picker
+    # is gone. Without the resolver the batch refuses to run rather than
+    # guessing machine permission from status prose.
+    if [ ! -f "$DEP_RESOLVER" ]; then
+        # err writes to stderr so it cannot contaminate the captured stdout
+        # (which carries the ID|title|... payload).
+        err "[AUTO-007] task_dependency_resolver.py missing — refusing to fall back to the legacy vocabulary picker (ADR-008)"
+        exit 1
     fi
+    python3 "$DEP_RESOLVER" claim --tasks-file "$TASKS_FILE"
 }
 
 # --- Main loop: execute until no ready tasks remain ---
 COMPLETED_TASKS=0
 FAILED_TASKS=0
+# [AUTO-009] explicit_human_gate — declare once so `set -u` never sees an
+# undeclared array (bash 3.2 still needs the guarded expansion below for
+# EMPTY arrays).
+ISSUES_LOG=()
 
 # Quota check function (Zhipu API)
 check_zai_quota() {
@@ -689,7 +660,16 @@ else:
 
 while true; do
 
-TASK_LINE=$(parse_ready_tasks)
+# [AUTO-009] explicit_human_gate — claim 失败必须在这里显式停住，不依赖
+# set -e（set -e 在条件上下文里会被 bash 忽略）；把失败吞掉会让批次以空
+# 任务号继续、建出垃圾运行档案，并用领取写入的报错盖住解析器的阻断诊断。
+# 输出为空同样视为失败：解析器要么输出 NONE|||，要么输出一行任务，成功
+# 时绝不会输出空。
+TASK_LINE=$(parse_ready_tasks) || { err "[AUTO-007] claim failed; stopping batch for human review"; exit 1; }
+if [ -z "$TASK_LINE" ]; then
+    err "[AUTO-007] claim returned nothing; stopping batch for human review"
+    exit 1
+fi
 TASK_ID=$(echo "$TASK_LINE" | cut -d'|' -f1)
 TASK_TITLE=$(echo "$TASK_LINE" | cut -d'|' -f2)
 TASK_PRIO=$(echo "$TASK_LINE" | cut -d'|' -f3)
@@ -799,7 +779,7 @@ if [[ "$TASK_ID" == KB-* ]]; then
     log "[KB] Running local knowledge preflight..."
     if ! check_local_knowledge_access "$RUN_DIR"; then
         err "[KB] Local knowledge preflight failed; not starting OpenCode"
-        update_task_status "blocked — NEEDS_HUMAN, local knowledge preflight failed, see docs/task_runs/$RUN_ID"
+        update_task_status "blocked-human — NEEDS_HUMAN, local knowledge preflight failed, see docs/task_runs/$RUN_ID"
         cat > "$RUN_DIR/summary.md" <<SUMMARY_EOF
 # Auto Dev Summary
 
@@ -1342,33 +1322,10 @@ DEVLOG_EOF
     COMMIT_HASH=$(git rev-parse --short HEAD)
     log "Committed: $COMMIT_HASH"
 
-    # 4g. After PASS, commit with accurate hash to prevent re-claim.
-    update_task_status "done -- commit ${COMMIT_HASH}"
-
-    # [AUTO-007] dependency_aware_claim
-    # Auto-release downstream blocked tasks that opted in via
-    # `auto_release: true` and whose depends_on are now satisfied. Never
-    # touches NEEDS_HUMAN / 战略暂停 / blocked-human / auto_release=false
-    # tasks. Output is logged; failures are non-fatal (worst case: the next
-    # picker iteration just won't see the released task and a human can do
-    # it manually).
-    DEP_RESOLVER="$SCRIPT_DIR/task_dependency_resolver.py"
-    if [ -f "$DEP_RESOLVER" ]; then
-        log "[AUTO-007] releasing downstream tasks of $TASK_ID..."
-        set +e
-        python3 "$DEP_RESOLVER" release \
-            --tasks-file "$TASKS_FILE" \
-            --task-id "$TASK_ID" 2>&1 | tee -a "$RUN_DIR/release.log" | tail -10
-        REL_EXIT=${PIPESTATUS[0]}
-        set -e
-        if [ "$REL_EXIT" -ne 0 ]; then
-            warn "[AUTO-007] release step exited $REL_EXIT, continuing (status update already applied)"
-        fi
+    # 4g/4h. [AUTO-009] explicit_human_gate
+    if ! mark_done_and_release; then
+        log "Result status: $RESULT_STATUS (batch stops; no further task will be claimed)"
     fi
-
-    git add docs/TASKS.md
-    git commit -m "docs: mark $TASK_ID done after auto run"
-    RESULT_STATUS="DONE"
 
 elif [ "$RESULT_STATUS" != "DONE" ]; then
     # Max rounds exceeded or pre-commit check failed -> no commit
@@ -1396,7 +1353,9 @@ if [ "$RESULT_STATUS" = "NEEDS_HUMAN" ]; then
 ## Issue log
 
 SUMMARY_EOF
-    for issue in "${ISSUES_LOG[@]}"; do
+    # [AUTO-009] explicit_human_gate — bash 3.2 + set -u safe expansion: an
+    # EMPTY array must not blow up before the blocked-human + true write.
+    for issue in ${ISSUES_LOG[@]+"${ISSUES_LOG[@]}"}; do
         echo "- $issue" >> "$RUN_DIR/summary.md"
     done
     if [ ${#ISSUES_LOG[@]} -eq 0 ]; then
@@ -1405,7 +1364,7 @@ SUMMARY_EOF
     echo "" >> "$RUN_DIR/summary.md"
     echo "Before manual intervention, check OpenCode, test, and Codex review logs in this directory." >> "$RUN_DIR/summary.md"
 
-    update_task_status "blocked — NEEDS_HUMAN, see docs/task_runs/$RUN_ID"
+    update_task_status "blocked-human — NEEDS_HUMAN, see docs/task_runs/$RUN_ID"
 
     cat >> "$DEVLOG_FILE" <<DEVLOG_EOF
 
@@ -1438,7 +1397,8 @@ echo "========================================"
 if [ ${#ISSUES_LOG[@]} -gt 0 ]; then
     echo ""
     echo "  Issues (${#ISSUES_LOG[@]} items):"
-    for issue in "${ISSUES_LOG[@]}"; do
+    # [AUTO-009] explicit_human_gate — bash 3.2 + set -u safe expansion.
+    for issue in ${ISSUES_LOG[@]+"${ISSUES_LOG[@]}"}; do
         echo "  - $issue"
     done
     echo "========================================"
@@ -1453,6 +1413,12 @@ if [ "$RESULT_STATUS" = "DONE" ]; then
     fi
     log "--- Task $TASK_ID done, continuing to next ready task ---"
     continue
+elif [ "$RESULT_STATUS" = "RELEASE_BLOCKED" ]; then
+    # [AUTO-009] explicit_human_gate — release failure stops the batch here,
+    # NOT via the NEEDS_HUMAN path (which would rewrite the finished task
+    # back to blocked).
+    FAILED_TASKS=$((FAILED_TASKS + 1))
+    err "--- Release after $TASK_ID failed, stopping batch before claiming any further task, needs human ---"
 elif [ "$RESULT_STATUS" = "QUOTA_EXHAUSTED" ]; then
     FAILED_TASKS=$((FAILED_TASKS + 1))
     err "--- Task $TASK_ID failed (quota exhausted), stopping batch ---"

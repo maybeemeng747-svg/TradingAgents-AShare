@@ -1,5 +1,18 @@
 # 修改日志
 
+## 2026-12-14 | AUTO-009 孟特批放行：候选按第 4 轮复审时的样子入库——复审结论仍是 FAIL，三条 P2 记为已知残余
+
+- 孟在三个去向（再批一轮修复、特批放行、搁置）里回复“特批”。主会话按特批放行执行：提交第 4 轮复审时的候选，不改判复审结论（`FAIL P0=0 P1=0 P2=3 P3=5`）；三条 P2 与 5 条建议级记为已知残余，修法在运行档案 `docs/task_runs/AUTO-009-20261209-132319/` 第 22 节，这次的经过在第 23 节。ADR-008 写的“review 与测试仍是 done 的前提”这一次由孟的授权例外。
+- 入库内容（未 push）：
+  - `scripts/task_dependency_resolver.py`：ADR-008 的 B+C——任务卡显式字段 `human_gate`，机器权限只来自状态行的有界前缀和这个字段；缺失、重复、非法值、与状态冲突一律按不可用处理；字段行只认卡片开头那一段顶层列表，列表之外长得像字段的行记诊断 `stray_field_line`；claim 与 release 共用一致性校验；`write-status` 写状态时同步字段；三条写入路径原子写，失败时清理临时文件。
+  - `scripts/auto_dev_loop.sh`：领取与收尾时的状态写入改经解析器的 `write-status`；解析器失败即停止，不再回退旧 picker。
+  - 测试：`tests/test_auto009_human_gate.py`、`tests/test_auto009_resolver_hardening.py`、`tests/test_auto009_loop_e2e.py` 新增，`tests/test_auto007_dependency_aware_claim.py` 按新契约更新；四个文件共 1114 条。
+  - 协议文档：`.zcode/commands/tasks.md`、`.zcode/rules/tradingagents-development.md`、`docs/ZCODE_HANDOFF.md`。
+  - 任务池迁移：327 张卡补 `human_gate`（321 条 false、6 条 true），两处旧前缀 `blocked —` 规范成 `blocked-human —`；业务状态、优先级、依赖与历史说明都没动。AUTO-009 的卡写成 done，加了“特批放行记录”与“已知残余”两条。
+- 提交前重跑（2026-12-14）：四个测试文件 `1114 passed`；`bash -n`、`git diff --check` 通过；真实池只读审计 354 张卡零诊断，`claim` 仍是 `UPSTREAM-1208-003`；九个非任务池路径与第 4 轮复审时是同一份。
+- 已知残余（未修）：(1) 字段样子只认星号粗体，下划线粗体、三连星号、反引号、方括号等写法的依赖行与门禁行仍被静默忽略；(2) done 卡附属文字里补写非 done 的状态行不收回“可作释放依据”；(3) 三处守卫没有用例。另 5 条建议级，其中规则文档里 in_progress 那句与行为不符。补修之前写卡：状态、依赖、门禁三行用规范写法，不放在 done 卡的附属文字里。
+- 没做的：没有另立补修卡；`scripts/auto_dev_loop.sh` 里仍没有高峰时段的时间闸；下一张卡没有开始。
+
 ## 2026-12-11 | 自动开发避开高峰时段：每天 14:00–18:00 不开工（写入 AGENTS.md）
 
 - 孟 2026-12-11 凌晨指示：“后续自动开发任务自动避开下午 14-18 点这个高峰时段 免得浪费额度”。这是长期规则，取代 2026-12-09 只针对当天的“14:00–19:00 停工”。

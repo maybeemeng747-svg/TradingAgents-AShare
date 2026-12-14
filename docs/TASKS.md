@@ -191,12 +191,14 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：只解析 `codex review` 最后一个 `codex` 段落；P0/P1/P2 阻断并进入修复轮，P3 仅归档；UNKNOWN、超时、配置/额度失败一律不得提交。
 - **优先级**：P0
 - **状态**：done — commit `0901b91`
+- **human_gate**：false
 - **验收方式**：140 项自动化/依赖/静态测试通过；独立 `codex review --uncommitted` 无 correctness finding；覆盖 2 MB review 的 SIGPIPE 回归、P2、P3、常见 clean wording 与缺 marker。
 
 ### FUND-004B-R1: 利润与经营现金流同财务组绑定（P0）
 - **描述**：补修 `33fa819` 的 review finding，禁止利润和经营现金流分别从不同日期、期间或单位组取值。
 - **优先级**：P0
 - **状态**：done — 2026-07-23 人工复核通过
+- **human_gate**：false
 - **预计耗时**：25-40 分钟
 - **depends_on**：AUTO-008
 - **auto_release**：true
@@ -206,6 +208,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `d250dd8` 的 `risk_manager.py` 预计算分支未定义 `period_facts`，避免复用 integrity 时触发 `UnboundLocalError`。
 - **优先级**：P0
 - **状态**：done — implementation `fe0edf9`; review parser false-negative manually closed 2026-07-24
+- **human_gate**：false
 - **预计耗时**：25-40 分钟
 - **depends_on**：FUND-004B-R1
 - **auto_release**：true
@@ -215,6 +218,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `fad65d9`，运行时未返回 actual model 时必须写 `unknown`，不得伪装成 requested model。
 - **优先级**：P1
 - **状态**：done -- commit fd2f465
+- **human_gate**：false
 - **预计耗时**：20-30 分钟
 - **depends_on**：FUND-004A-R1
 - **auto_release**：true
@@ -224,6 +228,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `f366724`：历史报告按其 trade date/analysis time 查询快照；快照文本不得泄漏强动作词；读取失败不得伪装成正常无数据。
 - **优先级**：P0
 - **状态**：done — `f344b20`
+- **human_gate**：false
 - **预计耗时**：35-45 分钟
 - **depends_on**：FUND-005A-R1
 - **auto_release**：true
@@ -233,6 +238,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `594d742`，把已计算的评分卡暴露到真实响应模型，并把 risk penalty 接入候选持久化/回读。
 - **优先级**：P1
 - **状态**：done — `82fd146`
+- **human_gate**：false
 - **预计耗时**：25-35 分钟
 - **depends_on**：SCORE-001B-R1
 - **auto_release**：true
@@ -242,6 +248,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `cd6bb36`：响应模型暴露评分卡；缺账户上下文不得归一为高适配；部分风险预算必须影响 fit 与原因。
 - **优先级**：P0
 - **状态**：done — `82fd146`
+- **human_gate**：false
 - **预计耗时**：30-45 分钟
 - **depends_on**：SCORE-002-R1
 - **auto_release**：true
@@ -251,6 +258,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `7f74755`：SELL/EXIT/减仓等多头退出不得当成做空删除；流式事件不得先暴露未清洗 manager 文本；英文匹配不区分大小写。
 - **优先级**：P0
 - **状态**：done — `7cadd35`
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：SCORE-003-R1
 - **auto_release**：true
@@ -260,6 +268,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `1616543`：门禁触发时必须覆盖可执行 BUY/ENTER，而非仅追加告警；“扭亏为盈”不得命中业绩暴雷。
 - **优先级**：P0
 - **状态**：done — `dcaa81d`
+- **human_gate**：false
 - **预计耗时**：25-35 分钟
 - **depends_on**：C-003-R1
 - **auto_release**：true
@@ -269,6 +278,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `52cadc2`：异常不得泄漏 webhook/token；非飞书 channel 不得走飞书发送；修复依赖全局 event loop 的顺序敏感测试。
 - **优先级**：P0
 - **状态**：done — `d0ecfd2`
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：C-007-R1
 - **auto_release**：true
@@ -278,6 +288,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补修 `fc864bb`：限制可写路径；外部文件不可读时不得覆盖；双向写失败不得报告成功；非法 direction 和 malformed rows 返回明确 4xx。
 - **优先级**：P0
 - **状态**：done — `d0ecfd2`
+- **human_gate**：false
 - **预计耗时**：35-50 分钟
 - **depends_on**：M-010-R1
 - **auto_release**：true
@@ -287,6 +298,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修正 `3655339` 中未实际断言生产行为、断言过宽或被 fixture 自证的七类测试。
 - **优先级**：P1
 - **状态**：done — 第三轮人工收口；52 项专项与 122 项 smoke 通过；Codex review 无 correctness finding
+- **human_gate**：false
 - **depends_on**：B-004-R1
 - **auto_release**：true
 
@@ -294,6 +306,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补齐“所致”等因果短语并强化基准结果断言，避免错误样本漏检。
 - **优先级**：P2
 - **状态**：done — 17/17 benchmark cases、22 项专项、208 项 FUND 回归与 122 项 smoke 通过；Codex review 无 correctness finding
+- **human_gate**：false
 - **depends_on**：FUND-006A-R1
 - **auto_release**：true
 
@@ -301,6 +314,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：未持仓条件试错的 Buy Level 上限固定为 2，不得进入 Level 3。
 - **优先级**：P2
 - **状态**：done — 200 项专项、96 项语义回归与 122 项 smoke 通过；人工 Codex review 无 correctness finding
+- **human_gate**：false
 - **depends_on**：FUND-007A-R1
 - **auto_release**：true
 
@@ -308,6 +322,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把计算后的计划仓位传入加仓检查；第一次大跌/跌停未打开禁止进攻仓；试错仓补最大下行约束。
 - **优先级**：P1
 - **状态**：done — 130 项专项与 517 项相关回归通过；Codex review 无 correctness finding
+- **human_gate**：false
 - **depends_on**：F-001-R1
 - **auto_release**：true
 
@@ -315,6 +330,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修正文档中不可达/过期 commit 引用和 run archive 的 CLAIMED 状态，不改生产 loader。
 - **优先级**：P2
 - **状态**：done — 可达实现提交、旧 run 状态和独立 R1 运行档案已校准；94 tests passed，第 6 轮最终复审通过
+- **human_gate**：false
 - **depends_on**：PLAYBOOK-002-R1
 - **auto_release**：true
 
@@ -322,6 +338,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补齐 v1.2 浮点分与证据字段的 fail-closed 校验，并把自动开发限制在 Git 主工作树，避免冻结工作树继续领取任务。
 - **优先级**：P1
 - **状态**：done — 非有限分数、非法 `source_entity/dimension_tags` 与混合 schema 均被拒绝；主/次工作树真实回放通过
+- **human_gate**：false
 - **depends_on**：SCORE-001-R1
 - **auto_release**：false
 - **验收方式**：
@@ -333,6 +350,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：让存储的 MiMo key、base_url、默认模型在完整图路径一致生效，目录 key scope 与实际读取保持一致。
 - **优先级**：P1
 - **状态**：done — MiMo scope、旧 key fallback/清除、旧 OpenAI preset 与后端运行时迁移已完成；252 项组合回归、6 项前端测试与 build 通过；最终 Codex review 无 P0/P1/P2 correctness finding
+- **human_gate**：false
 - **depends_on**：SCORE-001-R1
 - **auto_release**：true
 
@@ -340,6 +358,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：基于用户当前真实 Tushare 2000 积分权限，对明确列出的 endpoint 各执行一次最小、单股票、低频查询，生成脱敏且可复核的权限矩阵。不得根据文档或积分等级推测权限，不得做全市场批量抓取。
 - **优先级**：P0
 - **状态**：done — 真实运行档案与脱敏矩阵见 `docs/task_runs/TA-TUSHARE-2000-001A-20260816-041709/`；24/24 实测 allowed（22 HAS_DATA + 2 NORMAL_NO_DATA），`PERMISSION_DENIED/QUERY_FAILED/RATE_LIMITED` 未在真实运行触发、已按 fixture 证据标注未验证；001B 的 depends_on 已满足，状态迁移由依赖解析器执行
+- **human_gate**：false
 - **depends_on**：
 - **auto_release**：false
 - **预计耗时**：35-55 分钟
@@ -362,6 +381,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 Tushare endpoint 建立结构化查询结果，消除 `_optional_query()` 把权限不足、限流和上游失败统一压成空表的问题；保留现有 provider 的兼容文本出口，但结构化状态必须成为审计真源。
 - **优先级**：P0
 - **状态**：done — 八态契约 `tradingagents/dataflows/tushare_query_contract.py` + provider 全查询路由与有界审计队列；mock/fixture 覆盖全部八态，相关回归 334 passed；运行档案 `docs/task_runs/TA-TUSHARE-2000-001B-20260816-092845/`，待 Codex review
+- **human_gate**：false
 - **depends_on**：TA-TUSHARE-2000-001A
 - **auto_release**：true
 - **预计耗时**：40-60 分钟
@@ -375,6 +395,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在现有只读 `financial_fact_bundle` 基础上补齐 Tushare 研究证据内容，但 TA 只负责采集、标准化和导出，不计算知识库研究分、不写知识库目录。
 - **优先级**：P1
 - **状态**：done — `tushare_research_evidence` 九端点证据包 + 只读导出脚本（显式 output、拒绝覆盖、NO_KEY fail closed）；fixture 验收 30 passed，相关回归 216 passed；运行档案 `docs/task_runs/TA-TUSHARE-2000-001C-20260816-093609/`，待 Codex review
+- **human_gate**：false
 - **depends_on**：TA-TUSHARE-2000-001B
 - **auto_release**：true
 - **预计耗时**：35-55 分钟
@@ -387,6 +408,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：新增面向海瑞消费的治理事件 JSON 包。TradingAgents 只提供导出命令或调用接口，不直接写海瑞目录，不生成海瑞正式审判记录。
 - **优先级**：P1
 - **状态**：done — `tushare_governance_events` 八端点治理包 + 只读导出脚本（无默认目标、拒绝覆盖、知识库/海瑞目录 denylist、动作词禁令）；fixture 验收 28 passed，相关回归 175 passed；运行档案 `docs/task_runs/TA-TUSHARE-2000-001D-20260816-094025/`，待 Codex review
+- **human_gate**：false
 - **depends_on**：TA-TUSHARE-2000-001B
 - **auto_release**：true
 - **预计耗时**：40-60 分钟
@@ -399,6 +421,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：收口 2000 积分能力扩展：增加限流退避和可审计缓存，并证明 Tushare 不可用时最终结构化动作按风险规则真实降级，而不是只追加警告。
 - **优先级**：P1
 - **状态**：done — 限流有界退避（仅 RATE_LIMITED 重试、单次封顶、attempts/retry_reason 入审计）、可审计缓存（wall time/数据期间/endpoint/TTL）与 `read_cache` STALE 只读出口；fixture 证明证据失败→Buy Level 受限→最终动作真实降级；真实小范围运行 24 endpoint（财务 9 + 治理 8 + 市场行为 7）全部成功，专项 16 passed、相关回归 393+770 passed；运行档案 `docs/task_runs/TA-TUSHARE-2000-001E-20260816-095043/`，待 Codex review
+- **human_gate**：false
 - **depends_on**：TA-TUSHARE-2000-001C, TA-TUSHARE-2000-001D
 - **auto_release**：true
 - **预计耗时**：45-70 分钟
@@ -416,6 +439,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 Codex review（2026-08-16，gpt-5.6-sol high）在 c73ed4f 发现的 3×P1+2×P2，并重新生成真实权限矩阵。001A 的 24/24 allowed 仅视为运行结果，验收以本任务重跑产物为准。
 - **优先级**：P0
 - **状态**：done — `3812306`（含 R1A/R1B 两轮追加修复：R1A 关闭终审 2×P1+1×P2，R1B 关闭 round2 1×P1 dotenv 插值 + 1×P2 BJ→BSE）；round3 Codex review 无 actionable finding；真实重跑真源 `docs/task_runs/TA-TUSHARE-2000-001A-R1-RERUN-20260816-202237/`，review 档案 `docs/reviews/TA-TUSHARE-2000-001A-R1-20260816-round{1,2}.txt`、`-20260817-round3.txt`
+- **human_gate**：false
 - **depends_on**：
 - **auto_release**：false
 - **预计耗时**：40-60 分钟
@@ -433,6 +457,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 e40147c review 发现：`scheduler/main.py:243` 读取 `ReportDB` 不存在的 `horizon/analysis_summary/opinion` 字段，启用回调即抛异常、回调不发送；`readiness_score` 无真实持久化来源恒为空。
 - **优先级**：P1
 - **状态**：done — `7f1890d`（round2 两项 P2 + round3 追加 1×P2/1×P3 全部关闭：显式 `system_diagnostics_offset: null` fail-closed 不回退启发式、`available` 前强制校验 completeness/confidence、legacy 回退只认系统确定性结构拒绝行内 `[C-008]` 提及、round3 测试证据归档）；round3 Codex review 零 findings；运行档案 `docs/task_runs/B-002-R2-20260817-200225/`，review 档案 `docs/reviews/B-002-R2-20260817-round{1,2,3}.txt`
+- **human_gate**：false
 - **depends_on**：
 - **auto_release**：false
 - **预计耗时**：25-40 分钟
@@ -447,6 +472,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 72f31be review 发现：`strategy_config.py:184` 默认解除 DeepSeek 黑名单，绕过显式授权与付费模型保护，破坏回归测试契约；`Portfolio.tsx` 只改前端默认 13:15，后端仍 14:30，自动建任务时间不一致甚至重复。
 - **优先级**：P1
 - **状态**：done — 2026-08-19 解除 blocked：Codex 额度恢复，round7 两个 P2（盘中覆盖缺 09:30 开盘下界、配额口径不一致）已关闭；后续 round8（update 路径破坏 shadow pair 可绕过配额）与 round9（配额需按 projected 集合校验）追加修复，round10 Codex review 无 correctness finding；173 项聚焦测试通过。commit `8677d27`
+- **human_gate**：false
 - **depends_on**：
 - **auto_release**：false
 - **预计耗时**：25-40 分钟
@@ -464,6 +490,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：参考上游 `v0.8.1` 的 `89754c5`（#202），只移植本地尚未覆盖的线程池饱和保护、股票代码/名称识别兜底和用户可理解错误语义；不得整笔 cherry-pick 覆盖本地 API、Tushare、意图解析或门禁链。
 - **优先级**：P1
 - **状态**：done — round4 review 修复通过（2×P1：有界队列+超时 cancel、forced LHB 预算内终止），Codex 沙箱无法跑测试，主控本地实测 resilience 49 + api_smoke 87 全过；code 30e2e96；review 档案 docs/reviews/UPSTREAM-081-001-20260907-round4.txt
+- **human_gate**：false
 - **depends_on**：
 - **auto_release**：true
 - **预计耗时**：45-70 分钟
@@ -476,6 +503,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：参考上游 `3e32c89`（#204），把软超时改成“继续后台运行”的非终态事件，并保留独立硬超时；前端断线后可恢复同一 job，禁止重复提交昂贵分析。
 - **优先级**：P1
 - **状态**：done — r1 review FAIL(1P1)→修复→r2 实质通过，离线测试主控直审补位；code f0f3814；review 链见 docs/reviews/UPSTREAM-081-002-20260907-r1.txt 与 task_runs 档案
+- **human_gate**：false
 - **depends_on**：UPSTREAM-081-001
 - **auto_release**：true
 - **预计耗时**：60-100 分钟
@@ -488,6 +516,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：审计上游 `aa79bca`（#195）对雪球 token、全球新闻、行业资金流、龙虎榜参数和热门数据接口的修复；逐项与本地多源 fallback、八态证据契约和 Tushare 主源比较，只移植仍有效且有真实小范围证据的修复。
 - **优先级**：P1
 - **状态**：done — commit 515d80a；round1 TypeError 误分类已还原，最终零移植审计与 66+87 测试证据见 2026-09-09 DEVLOG；同步顶部已完成记录。
+- **human_gate**：false
 - **depends_on**：UPSTREAM-081-002
 - **auto_release**：true
 - **预计耗时**：45-75 分钟
@@ -500,6 +529,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：参考上游 `74b22ad`（#118）与 `06a0e28`（#203），让协同工作流可完整平移，量价分析等边缘节点不被裁切，同时保持本地深色高密度布局。
 - **优先级**：P2
 - **状态**：done（2026-09-09 19:00 cron 自动派发，OpenCode 适配实现，主控独立复核测试/构建/diff 通过，commit dafe285；遗留：前端登录墙致截图验收未做）
+- **human_gate**：false
 - **depends_on**：UPSTREAM-081-003
 - **auto_release**：true
 - **预计耗时**：25-40 分钟
@@ -510,7 +540,8 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### UPSTREAM-081-005: Investoday 数据源权限、许可与真值审计（P2）
 - **描述**：上游 `b8b2ee1`（#177）新增需要 `INVESTODAY_API_KEY` 的第三方 REST provider。在未确认账号、授权范围、使用条款、限流和数据口径前，不接入生产路由。
 - **优先级**：P2
-- **状态**：blocked — NEEDS_HUMAN（需要用户确认是否已有 Investoday API Key 及授权用途）
+- **状态**：blocked-human — NEEDS_HUMAN（需要用户确认是否已有 Investoday API Key 及授权用途）
+- **human_gate**：true
 - **depends_on**：UPSTREAM-081-003
 - **auto_release**：false
 - **预计耗时**：30-60 分钟审计；通过后另开实现任务。
@@ -525,6 +556,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **范围补充（2026-12-08 第 1 轮独立复审后）**：这行修复让 `POST /v1/backtest` 第一次真正可用，同文件里两条既有路径随之打通，必须随本卡一起堵上——`_get_trading_dates` 在采样间隔为 0 时死循环且内存持续增长、为负数时抛 `OverflowError`，而 `submit()` 与接口都不校验（复审 P1）；`_run_backtest` 先写 running 再解析日期，线程异常无人接住，任务永久停在 running（复审 P2）。本轮增加：`submit()` 入口校验（采样间隔不小于 1、日期可解析、起止有序、采样日数量有上限、持有天数不小于 1），校验失败抛 `ValueError` 且不起线程；线程内未预期异常落为 `status=failed` 并带 `error`；接口层返回 422。读取与删除路由的鉴权缺口另立 `UPSTREAM-1208-016`。
 - **优先级**：P1
 - **状态**：done — 2026-12-08 21:48 领取（基线 HEAD `38b9f80`，运行档案 `docs/task_runs/UPSTREAM-1208-001-20261208-214812/`）。两轮独立复审：第 1 轮 FAIL（修复让 `POST /v1/backtest` 第一次真正可用，打通了同文件两条既有路径：采样间隔 0 死循环、线程异常无人接住），P1、P2 随本卡修复后第 2 轮 PASS，无 P0–P2，5 条建议级，报告 `docs/reviews/UPSTREAM-1208-001-20261208-r2-independent-review.md`。最终范围：`_set` 的 `job_id` 改为仅位置参数；提交入口校验、采样交易日上限 30、线程失败态、接口层 422；29 条回归。读取与删除路由的鉴权、并发线程上限见 `UPSTREAM-1208-016`。未 push。
+- **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
@@ -539,6 +571,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：基本面估值与财报三表在两个兜底数据源里接收了分析日却从不使用：`tradingagents/dataflows/providers/cn_akshare_provider.py` 的 `get_fundamentals`、`get_balance_sheet`、`get_cashflow`、`get_income_statement`；`tradingagents/dataflows/providers/cn_astock_provider.py` 的同名四个函数加 `get_insider_transactions`；`tradingagents/agents/utils/fundamental_data_tools.py` 里三个财报工具的 `curr_date` 是可选参数。当天分析不受影响；回看历史日期（回测、复盘）且走到兜底时会读到后来才公布的数据，报告里看不出来。主源 `cn_tushare_provider.py` 的 `_statement` 已按分析日过滤，不在本任务范围。顺带修 KylinMountain #237 指出的两处 `json.dump` 缺 `encoding="utf-8"`（`tradingagents/graph/trading_graph.py:485-489`、`553-557`，只在 Windows 上会崩）。
 - **优先级**：P1
 - **状态**：done — 2026-12-08 23:27 领取，2026-12-09 完成（运行档案 `docs/task_runs/UPSTREAM-1208-002-20261208-232718/`）。四轮独立复审：第 1 轮 FAIL 是两条真实缺口（新浪路径缺公告日时按法定截止日放行却仍标“已按公告日核实”；批量入库等守卫没有用例锁定），第 2、3 轮 FAIL 以测试缺口为主，第 3 轮另有一条条件性问题（财联社快讯按本机时区取时间串，非北京时间进程会漏进未来快讯）；规则给的两轮修复名额用完后曾标 NEEDS_HUMAN，用户 2026-12-09 12:25 授权再修一轮，第 4 轮 PASS，无 P0–P2，5 条建议级未改码（处置见运行档案）。报告 `docs/reviews/UPSTREAM-1208-002-20261209-r4-independent-review.md`，前三轮报告在同目录。回归 `615 passed, 2 skipped`。未 push。
+- **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
@@ -560,6 +593,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：三处同类缺口。(1) 输出被截断不检测：`tradingagents`、`api` 里没有任何 `finish_reason` / `stop_reason` 检查，`tradingagents/llm_clients/openai_client.py:99-141` 在 OpenAI 兼容路径上不传 `max_tokens`，报告写到一半结束时看起来像模型没写完；当前运行的 `glm-5.4` 默认带思考，相关性比 DeepSeek 时期高，但没有实测过是否真的发生过截断。参考 simonlin v0.4.1 的 `warn_if_truncated`。(2) 重试范围偏窄：`tradingagents/llm_clients/rate_limiter.py:86-111` 的 `_classify_error` 只认 429、5xx、超时，连接类错误和 408、409 第一次就抛出；参考 simonlin v0.5.19，400/401/404/422 仍第一次就抛。(3) 并发上限写死：`rate_limiter.py:25` 的 `_max_concurrent = 3`，`set_max_concurrent` 没有调用方，也没有环境变量或设置项。
 - **优先级**：P2
 - **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
@@ -575,6 +609,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：(1) `tradingagents/agents/utils/debate_utils.py:252` 把最新发言追加进 `history`，`:266-267` 又把同一段写进 `current_response`；`tradingagents/prompts/zh.py:112-113`（多头）与 `:148-149`（空头）同时注入 `{history}` 和 `{current_response}`，`en.py:30-31`、`52-53` 同理。除第一轮外每次发言被注入两遍（默认 2 轮辩论）。(2) 评级解析两处漏洞：`tradingagents/graph/signal_processing.py:974-981` 的标签列表里没有“评级”，`_has_non_negated_action_keyword`（L278-318）又要求通用动作词前面有语境词，于是 `最终评级：买入`、`最终评级：卖出`、`强烈买入`、`清仓` 都返回 UNKNOWN（失败关闭，不会误交易，但会丢信号）；L225 的英文边界只排除字母数字和连字符，没有跳过 markdown 收尾星号，`建议：**Sell**-off risk remains elevated` 被判成 SELL。参考 simonlin `agents/utils/rating.py` 的 `parse_rating` 与 v0.5.2、v0.5.10–v0.5.14 的边界修复。
 - **优先级**：P2
 - **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
@@ -590,6 +625,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：`tradingagents/dataflows/providers/cn_astock_provider.py:40` 的 `_RATE_LIMIT_INTERVAL = 0.2` 按端点各算，文件里 13 处 `requests.get(` 没有东财统一节流入口。参考 simonlin v0.2.11 的 `_em_get`（最小间隔 1 秒加 0.1–0.5 秒随机抖动，复用 Keep-Alive 会话）；其引用的社区实测封禁阈值为每秒超过 5 次、并发 10、1 分钟 200 次、5 分钟 300 次。主源是 Tushare，只在 Tushare 不可用、集中走东财时有风险。
 - **优先级**：P3
 - **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **human_gate**：false
 - **前置条件**：`UPSTREAM-1208-002`（改同一个文件，串行以免交叉）。
 - **depends_on**：UPSTREAM-1208-002
 - **auto_release**：true
@@ -604,6 +640,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：`tradingagents/graph/trading_graph.py:559` 定义了 `reflect_and_remember`，全仓库非测试代码没有调用方；写入只发生在 `graph/reflection.py`，所以 bull、bear、research_manager、trader、risk_manager 五处 `memory.get_memories(...)` 永远读到空，提示词里的“历史复盘经验”永远是空的。不会出错，但“从历史决策学习”在 TA 图里并不存在，留着会让人误以为有。
 - **优先级**：P3
 - **状态**：blocked-human — NEEDS_HUMAN：待用户在“直接删除死代码与空的记忆读取”和“由 `UPSTREAM-1208-007` 的逐笔决策日志取代”之间选择。
+- **human_gate**：true
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：false
@@ -695,6 +732,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：`UPSTREAM-1208-001` 第 1 轮独立复审的范围外发现（2026-12-08）。`api/main.py` 里 `GET /v1/backtest`、`GET /v1/backtest/{job_id}`、`DELETE /v1/backtest/{job_id}` 没有鉴权也没有属主校验（同组的 `POST` 有），回测任务表里也没有属主字段；001 修好提交之后，这三条路由第一次承载真实任务。复审员同时统计：同文件 121 条路由里 48 条没有鉴权依赖（含整组 tradeflow 读写接口），代码默认入口绑定 `0.0.0.0`；线上由 launchd 以 `127.0.0.1` 启动，未对外暴露；这 48 条主会话没有逐条核对。另：回测每次提交起一个裸守护线程，并发线程数没有上限，删任务不会停线程（001 只在服务层加了采样日数量上限）。
 - **优先级**：P2
 - **状态**：blocked-human — NEEDS_HUMAN：需要用户先定访问控制口径——保持“只监听本机”的信任模型，还是给未鉴权路由补登录或 Token 校验；回测任务是否记录属主；并发回测线程数要不要设上限。
+- **human_gate**：true
 - **前置条件**：`UPSTREAM-1208-001`。
 - **depends_on**：UPSTREAM-1208-001
 - **auto_release**：false
@@ -796,7 +834,8 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### B-002-R1: 调度回调报告字段补修（P2）
 - **描述**：定时分析回调必须携带已持久化的 risk/score/metric 字段，避免 OpenClaw 收到残缺报告。
 - **优先级**：P2
-- **状态**：blocked — NEEDS_HUMAN, superseded by completed `B-002-R2`; original archive retained at `docs/task_runs/B-002-R1-20260812-190004/`
+- **状态**：blocked-human — NEEDS_HUMAN, superseded by completed `B-002-R2`; original archive retained at `docs/task_runs/B-002-R1-20260812-190004/`
+- **human_gate**：true
 - **depends_on**：B-001-R1
 - **auto_release**：true
 
@@ -804,6 +843,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：生成正确 tenant-aware 文档链接；根节点写入不得依赖一次不必要的 read 成功。
 - **优先级**：P2
 - **状态**：done — Codex 独立 review PASS（2026-09-15）；隔离工作树复跑飞书专项、API smoke 与运行层契约共 215 passed；commit `4df042f`
+- **human_gate**：false
 - **depends_on**：B-002-R2
 - **auto_release**：false
 
@@ -811,6 +851,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：门禁使用显式+推断后的统一持仓上下文；正文出现“等待”不得让错误 HOLD 绕过转换。
 - **优先级**：P2
 - **状态**：done — 代码已提交、定向测试 112 passed；Codex review PASS（2026-09-12 统一复审放行）（运行档案 `docs/task_runs/C-001-R1-20260910-233716/`）
+- **human_gate**：false
 - **depends_on**：B-004-R1, F-001-R1
 - **auto_release**：true
 - **允许修改**：`tradingagents/agents/utils/position_validation_gate.py`、`tradingagents/graph/intent_parser.py`、`tradingagents/graph/signal_processing.py`、对应测试与任务档案。跨模块扩大范围须先记录具体调用证据。
@@ -820,6 +861,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：止损条件属于风险控制，不得单独把研究方向判成偏空。
 - **优先级**：P2
 - **状态**：done — 代码已提交、验收 109→113 passed；统一 review 修复轮 1 完成（2×P2），Codex review PASS（2026-09-12 复审放行）（运行档案 `docs/task_runs/C-005-R1-20260911-000000/`）
+- **human_gate**：false
 - **depends_on**：C-001-R1
 - **auto_release**：true
 - **允许修改**：`tradingagents/graph/signal_processing.py`、delta/decision 相关工具及对应测试、任务档案。
@@ -829,6 +871,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：Phase 2 指标由真实 normalizer 产出；负利润时现金流质量比不得产生误导性正向结论。
 - **优先级**：P2
 - **状态**：done — 代码已提交、验收测试 79 passed；Codex review PASS（2026-09-12 统一复审放行）（运行档案 `docs/task_runs/C-006-R1-20260911-000000/`）
+- **human_gate**：false
 - **depends_on**：C-005-R1
 - **auto_release**：true
 - **允许修改**：`tradingagents/agents/utils/financial_validator.py`、实际财务 normalizer 与调用接线、对应测试、任务档案。
@@ -838,6 +881,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：expiry-only 变化也使缓存失效；冲突检查不得受 max_pages 截断；现金流冲突进入不可用状态。
 - **优先级**：P2
 - **状态**：done — 代码已提交、验收测试 44 passed；Codex review PASS（2026-09-12 统一复审放行）（运行档案 `docs/task_runs/HY-009-R1-20260911-000000/`）
+- **human_gate**：false
 - **depends_on**：C-006-R1
 - **auto_release**：true
 - **允许修改**：`tradingagents/dataflows/half_year_incremental_refresh.py`、直接调用的本地知识缓存/事实审计工具、对应测试、任务档案。
@@ -847,6 +891,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：观察池不得继承候选页隐藏筛选条件，必须读取完整观察状态集合。
 - **优先级**：P2
 - **状态**：done — 代码已提交、vitest 5 passed + build 通过 + 离线 mock 双视口截图；Codex review PASS（2026-09-12 统一复审放行）（运行档案 `docs/task_runs/M-009-R1-20260911-000000/`）
+- **human_gate**：false
 - **depends_on**：HY-009-R1
 - **auto_release**：true
 - **允许修改**：`frontend/src/pages/TradeFlow.tsx`、相关 API client/types 和只读观察池 service、对应测试及任务档案。
@@ -856,6 +901,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：按 KB-020 真实 summary schema 展示；symbol 变化清空旧数据；失败后稳定展示错误而非无限重试。
 - **优先级**：P2
 - **状态**：done — 代码已提交、vitest 17+3 项（全量 160）+ build 通过 + 双视口截图；统一 review 修复轮 1 完成（P1 卡加载中），Codex review PASS（2026-09-12 复审放行）（运行档案 `docs/task_runs/UI-014-R1-20260911-000000/`）
+- **human_gate**：false
 - **depends_on**：M-009-R1
 - **auto_release**：true
 - **允许修改**：`frontend/src/components/ResearchEvidenceCenter.tsx`、`frontend/src/utils/researchEvidenceCenter.test.ts`、相关 API client/types、离线 UI 测试与档案。
@@ -876,6 +922,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复002837英维克报告暴露的10个问题，涉及止损价解析、估值sanity check、Opportunity Score封顶、未持仓语义、Buy/Risk Level冲突、舆情VERDICT矛盾、入场区间误识别、打法标签、A股做空措辞、Evidence Coverage保守化
 - **优先级**：P0
 - **状态**：done -- commit 4e4088b
+- **human_gate**：false
 - **预计耗时**：60-90 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -895,6 +942,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立 TA 侧只读快照 loader/provider，使 ZCode 发布的 research_score_snapshot v1.1.0 可被稳定读取和降级。本任务不接 API/前端/TradeFlow，不重新计算知识库分数，也不接受知识库给出的交易动作。
 - **优先级**：P1
 - **状态**：done -- commit c6f6ea7
+- **human_gate**：false
 - **预计耗时**：35-45 分钟
 - **depends_on**：KB-001, KB-014
 - **auto_release**：true
@@ -904,6 +952,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 llm_clients/ 中添加小米 MiMo 适配器，支持 mimo-v2.5 和 mimo-v2.5-pro
 - **优先级**：高
 - **状态**：done -- commit 6525f29
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -912,6 +961,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：每份报告生成前必须读取 current_positions.json，根据持仓状态决定可输出的动作类型
 - **优先级**：P2
 - **状态**：done -- commit af909d4
+- **human_gate**：false
 - **预计耗时**：40-50 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -920,6 +970,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：如果 can_short=false，做空相关策略在生成阶段就不进入候选池
 - **优先级**：P2
 - **状态**：done -- commit 7f74755
+- **human_gate**：false
 - **预计耗时**：25-35 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -928,6 +979,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：将最终动作枚举精简为 5 个
 - **优先级**：P2
 - **状态**：done -- commit abb151c
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -936,6 +988,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：同一股票结论翻转时，必须输出对比信息
 - **优先级**：P2
 - **状态**：done -- commit 38e3261
+- **human_gate**：false
 - **预计耗时**：25-35 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -944,6 +997,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：财报数据异常检测，分两期做
 - **优先级**：P2
 - **状态**：done -- commit f015ac6
+- **human_gate**：false
 - **预计耗时**：40-50 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -952,6 +1006,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：重大事件发生时，进入风控优先模式
 - **优先级**：P2
 - **状态**：done -- commit 1616543
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -960,6 +1015,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：每份报告输出两个核心质量指标
 - **优先级**：P2
 - **状态**：done — C-008-20260723-042548
+- **human_gate**：false
 - **预计耗时**：25-35 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -968,6 +1024,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：定时分析完成后自动通知 OpenClaw，由主控 AI 决定是否推送到飞书
 - **优先级**：中
 - **状态**：done -- commit 5ab6750
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -976,6 +1033,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：分析结果支持导出为飞书云文档，方便分享和存档
 - **优先级**：中
 - **状态**：done -- commit 3d0c2cb
+- **human_gate**：false
 - **预计耗时**：35-45 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -984,6 +1042,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TA 系统的持仓数据与 investment-controller 项目的 current_holdings.json 双向同步
 - **优先级**：中
 - **状态**：done -- commit fc864bb
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：无
 - **auto_release**：true
@@ -992,6 +1051,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：让 HY-003 半年报事实索引能识别新披露、修订稿和知识库页面更新，安全刷新缓存并标记跨版本事实冲突。
 - **优先级**：P2
 - **状态**：done -- commit c23e891
+- **human_gate**：false
 - **预计耗时**：40-50 分钟
 - **depends_on**：HY-003, HY-005, HY-008
 - **auto_release**：true
@@ -1018,6 +1078,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在报告查看体验中增加轻量"研报证据"入口，让用户看到同股研报共识、分歧、半年报事实、待验证项和来源路径。
 - **优先级**：P2
 - **状态**：done -- commit a959761
+- **human_gate**：false
 - **预计耗时**：40-50 分钟
 - **depends_on**：KB-011, KB-020, REPORT-UX-005
 - **auto_release**：true
@@ -1270,6 +1331,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：新增“观察仓”容器，用于存放想买但尚未买入、等待价格/事件/资金确认的标的。
 - **优先级**：P0
 - **状态**：done — commit 2ef6c37
+- **human_gate**：false
 - **背景**：
   - 当前跟踪看板只展示真实持仓，无法承载“我想进但等位置”的观察票。
   - 观察仓是盘前计划、盘中提醒、盘后复盘和 investment-controller 调度的基础状态。
@@ -1309,6 +1371,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：升级 `GET /v1/dashboard/tracking-board` 或新增 v2 接口，返回持仓、观察仓、今日提醒和复盘摘要四类数据。
 - **优先级**：P0
 - **状态**：done — commit fd0d511
+- **human_gate**：false
 - **前置条件**：TRACK-001 ✓
 - **执行约束**：
   - 不触发 TA/LLM。
@@ -1339,6 +1402,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把跟踪看板前端改为“持仓 / 观察仓 / 今日指引 / 盘后复盘”四区。
 - **优先级**：P0
 - **状态**：done ✓（commit d80aa66）
+- **human_gate**：false
 - **前置条件**：TRACK-002 ✓
 - **执行约束**：
   - 不把观察仓 UI 做成交易下单。
@@ -1361,6 +1425,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 investment-controller 提供稳定的 TA 侧只读上下文包，作为其盘前/盘中/盘后调度输入。
 - **优先级**：P1
 - **状态**：done -- commit bc5b7d3
+- **human_gate**：false
 - **前置条件**：TRACK-001 ✓
 - **执行约束**：
   - 只读接口，不写状态。
@@ -1388,6 +1453,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：根据实时价、买入区间、触发价、失效价和数据新鲜度，自动给观察仓标的打状态。
 - **优先级**：P1
 - **状态**：done -- commit 88dfc76
+- **human_gate**：false
 - **前置条件**：TRACK-001、TRACK-002
 - **执行约束**：
   - 不输出“立即买入”。
@@ -1412,6 +1478,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：盘后为持仓和观察仓生成复盘摘要，回答“今天是否触发计划、明天是否继续看、是否需要 TA”。
 - **优先级**：P1
 - **状态**：done -- commit 9090e24
+- **human_gate**：false
 - **前置条件**：TRACK-002 ✓、TF-REVIEW-003 ✓
 - **执行约束**：
   - 先做规则版，不调用 LLM。
@@ -1431,6 +1498,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：从 TradeFlow 候选详情、TA 报告或分析结果页，将标的一键加入观察仓，并保留来源和理由。
 - **优先级**：P1
 - **状态**：done -- commit 5aa512d
+- **human_gate**：false
 - **前置条件**：TRACK-001 ✓、UI-009 ✓
 - **执行约束**：
   - 不自动加入，必须用户点击或 investment-controller 输出草稿。
@@ -1457,6 +1525,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TA 侧生成给 investment-controller/飞书使用的通知草稿，不直接推送真实 webhook。
 - **优先级**：P1
 - **状态**：done — TRACK-NOTIFY-001-20260623-122700
+- **human_gate**：false
 - **前置条件**：IC-TA-001、TRACK-002
 - **执行约束**：
   - 第一阶段只生成 dry-run payload。
@@ -1488,6 +1557,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：对跟踪看板 v2、观察仓、今日指引、复盘摘要和总控官上下文包做端到端验收，并生成用户操作手册。
 - **优先级**：P2
 - **状态**：done ✓，依赖 TRACK-003 ✓, TRACK-004 ✓, TRACK-005 ✓
+- **human_gate**：false
 - **前置条件**：TRACK-003 ✓、TRACK-004 ✓、TRACK-005 ✓
 - **执行约束**：
   - 不触发 live LLM。
@@ -1510,6 +1580,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立战法生命周期字段契约，统一跟踪看板、观察仓、TA 报告和 investment-controller 可读取的阶段/仓位字段。
 - **优先级**：P1
 - **状态**：done — API 读写闭环已补，Codex review PASS（无 P0/P1/P2 correctness findings）
+- **human_gate**：false
 - **前置条件**：TRACK-001、TRACK-003、DECISION-004 完成。
 - **执行约束**：
   - 不调用 live LLM。
@@ -1538,6 +1609,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把“计划最大仓位 + 试错仓/确认仓/进攻仓”写成可测试规则，禁止系统因为下跌简单提示补仓。
 - **优先级**：P1
 - **状态**：blocked-human — 2026-09-13 用户已解除战略暂停，但任务卡要求的“至少一次真实交易日回放”尚无可核验证据；确认后可人工释放
+- **human_gate**：true
 - **前置条件**：PLAYBOOK-001 完成；同时需满足当前产品主线已完成一次真实交易日回放。
 - **执行约束**：
   - 不自动下单，不输出“立即买入/重仓买入”等强动作。
@@ -1561,6 +1633,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：持仓后不再把仓位看成一坨，统一拆成核心仓、机动仓、防守仓，并定义高抛低吸和证伪减仓边界。
 - **优先级**：P1
 - **状态**：blocked-auto — 等 PLAYBOOK-001/PLAYBOOK-002 完成
+- **human_gate**：false
 - **前置条件**：PLAYBOOK-001、PLAYBOOK-002 完成。
 - **depends_on**：PLAYBOOK-001, PLAYBOOK-002
 - **auto_release**：true
@@ -1584,6 +1657,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 PLAYBOOK 阶段和仓位建议接入 TA 报告的结构化输出，使最终结论不再只有 HOLD/WAIT/观察。
 - **优先级**：P1
 - **状态**：blocked-auto — 等 PLAYBOOK-002/PLAYBOOK-003 完成
+- **human_gate**：false
 - **前置条件**：PLAYBOOK-002、PLAYBOOK-003、DECISION-004 完成。
 - **depends_on**：PLAYBOOK-002, PLAYBOOK-003, DECISION-004
 - **auto_release**：true
@@ -1607,6 +1681,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在跟踪看板和观察仓展示阶段、三笔仓状态、核心/机动/防守拆分和下一步触发条件。
 - **优先级**：P2
 - **状态**：blocked-auto — 等 PLAYBOOK-001/PLAYBOOK-004 完成
+- **human_gate**：false
 - **前置条件**：PLAYBOOK-001、PLAYBOOK-004、TRACK-003 完成。
 - **depends_on**：PLAYBOOK-001, PLAYBOOK-004, TRACK-003
 - **auto_release**：true
@@ -1629,6 +1704,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用历史报告和利通电子示例回放验证战法不会变成“跌了就补/涨了就追”的自动化口号。
 - **优先级**：P2
 - **状态**：blocked-auto — 等 PLAYBOOK-004/PLAYBOOK-005 完成
+- **human_gate**：false
 - **前置条件**：PLAYBOOK-004、PLAYBOOK-005 完成。
 - **depends_on**：PLAYBOOK-004, PLAYBOOK-005
 - **auto_release**：true
@@ -1657,6 +1733,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立统一运行层级契约，所有 API、前端按钮、scheduler、自动开发任务都要标明属于 `fast/light/full` 哪一层，以及是否允许调用 LLM。
 - **优先级**：P1
 - **状态**：done -- commit ca08846
+- **human_gate**：false
 - **背景**：
   - 用户明确要求系统不能做得太重，不能“一发指令半天才回来”。
   - 候选池/盘中观察需要时效；完整 TA 只能用于少量高价值标的。
@@ -1696,6 +1773,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在完整 TA 之外增加轻量 TA Profile，只跑与目标相关的模块，避免所有候选都进入 14 Agent 全链路。
 - **优先级**：P1
 - **状态**：done -- commit 20ff126
+- **human_gate**：false
 - **前置条件**：`TA-UI-001`、`H-007` 完成或同步完成。
 - **执行约束**：
   - 不删除完整 TA。
@@ -1730,6 +1808,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 TradeFlow、轻量 TA、完整 TA 增加运行遥测，记录耗时、模块、模型调用次数、失败原因和成本风险，让用户知道一次分析到底重不重。
 - **优先级**：P1
 - **状态**：done — commit 059fc21
+- **human_gate**：false
 - **执行约束**：
   - 不记录 API key/token。
   - 不泄露完整 prompt。
@@ -1761,6 +1840,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：防止定时任务、TradeFlow 或前端误触完整 TA。完整 TA 必须显示模型、预计调用、预计耗时，并由用户确认。
 - **优先级**：P1
 - **状态**：done — PERF-004-20260604
+- **human_gate**：false
 - **执行约束**：
   - 不禁用用户主动设置的定时分析。
   - 不改变已有允许的 scheduler 行为，只增加透明度和门禁。
@@ -1793,6 +1873,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复本地运行态 `tradeflow.db` 仍为旧 schema，导致 H-004/H-005/H-007/H-008/TF-DATE 字段无法落库；同时修复候选名称等于代码时不回填中文名、盘中观察执行接口在运行后端中不可用的问题。
 - **优先级**：P0
 - **状态**：done -- commit 26bf33a
+- **human_gate**：false
 - **问题来源**：
   - `tradeflow_candidates` 缺少 `candidate_type/mandate_score_component/ambush_score/mandate_topic/company_role/watchlist_note_suggested/effective_trade_date` 等新列。
   - 今日候选 `name` 被写成 `601689.SH` 等代码，`resolve_tradeflow_name()` 误认为已有名称而不回填。
@@ -1825,6 +1906,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 `/analysis` 智能分析控制台显式暴露 TA 分析周期和意图选择，避免用户只能靠自然语言猜测系统是否按中线运行。
 - **优先级**：P0
 - **状态**：done -- commit 35b90f5
+- **human_gate**：false
 - **背景**：
   - 后端 G-001 已支持 `horizon/analysis_intent/position_context`。
   - 自选/定时分析页已有短线/中线切换，但智能分析页没有。
@@ -1861,6 +1943,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 TradeFlow 候选池明确拆成“短线技术池”和“昊天左侧池”，防止纯 VCP/回踩支撑候选被误解为昊天战法候选。
 - **优先级**：P0
 - **状态**：done -- commit 327a7c7
+- **human_gate**：false
 - **背景**：
   - 2026-06-02 今日 4 只候选均来自 watchlist，策略为 `PULLBACK_SUPPORT/VCP`，只有技术信号，数据完整度约 38%-40%。
   - 用户主目标是昊天左侧中线，但当前候选更像短线做 T。
@@ -1895,6 +1978,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立一个低成本端到端 smoke，模拟“生成今日候选池 → 前端候选页 → 盘中观察 → 候选详情 → 跳 TA 预案”的完整链路，专门防止字段落库和前端显示断裂。
 - **优先级**：P0
 - **状态**：done -- commit 61564c0
+- **human_gate**：false
 - **前置条件**：`TF-P0-001`、`TF-P0-002` 完成或同步完成。
 - **执行约束**：
   - 不跑 live TA。
@@ -1931,6 +2015,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 `trade_date` 同时表示“候选池生成日期/计划生效交易日/盘中观察日期”的问题，支持 2026-05-31 这类非交易日生成候选池，并在 2026-06-01 盘中继续观察。
 - **优先级**：P0
 - **状态**：done -- commit a200103
+- **human_gate**：false
 - **背景**：
   - 用户可以在周末、节假日或交易日收盘后生成候选池，这些候选应在下一个 A 股交易日进入 Observe，而不是被锁在生成日。
   - 当前 `tradeflow_daily_plans` 和 `tradeflow_candidates` 主要按 `trade_date` 查询，导致前端选择 2026-06-01 的 Observe 时查不到 2026-05-31 生成的候选。
@@ -1983,6 +2068,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TF-DATE-001 之后，把现有 `run_observe_check()` 状态机接入真实执行链路，定时读取当日生效候选、拉取实时价格、更新观察状态并写入信号表。
 - **优先级**：P0
 - **状态**：done -- commit f8db3de
+- **human_gate**：false
 - **前置条件**：`TF-DATE-001` 完成 ✓
 - **背景**：
   - 当前 M-005 已有 Observe 状态机，前端也能展示 Observe Tab，但没有 runner 定时执行，所以 `observe_state` 长期停留在 `WAITING`，`tradeflow_signals` 为空。
@@ -2026,6 +2112,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：基于 603629.SH 最新 TA 报告暴露的问题，补强 A 股关键数据源路由，修复“正文说数据缺失、底部却显示数据源可用”的假可用问题。
 - **优先级**：P0
 - **状态**：done -- commit a6d4802
+- **human_gate**：false
 - **背景**：
   - 603629.SH 报告中个股资金流 `ConnectionError`，近 20 日主力净流入/流出缺失。
   - 龙虎榜仅依赖“资金流异常触发”，导致资金流失败后龙虎榜也未强制查询；但该股存在严重异常波动、新闻明确提及龙虎榜、6月1日一字跌停等高风险特征。
@@ -2077,6 +2164,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复主力资金 AKShare 失败字符串被路由层误判为成功的问题，确保 Eastmoney/cn_astock fallback 真正生效，并统一资金流单位。
 - **优先级**：P0
 - **状态**：done — commit c0bc042
+- **human_gate**：false
 - **背景**：
   - 现场验证 `route_to_vendor("get_individual_fund_flow", "603629.SH")` 命中 `cn_akshare` 后返回 `ProxyError` 失败字符串，路由层仍记录 `vendor=cn_akshare status=hit`，没有继续 fallback 到 `cn_astock`。
   - 直接调用 `CnAstockProvider.get_individual_fund_flow("603629.SH")` 可取得 Eastmoney push2his 近 20 日资金流，说明不是股票天然缺主力资金，而是 fallback 链路被失败字符串截断。
@@ -2111,6 +2199,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：复核并补强龙虎榜查询与主力资金链路的解耦，确保资金流失败不会阻断龙虎榜按异常条件 force 查询，同时明确"无龙虎榜"和"未查询/失败"的区别。
 - **优先级**：P1
 - **状态**：done -- commit b298cf5
+- **human_gate**：false
 - **前置条件**：`DATA-P0-FUND-ROUTE` 完成。
 - **背景**：
   - 龙虎榜不是所有股票每天都有；普通交易日 `force=True` 无记录应为 `NORMAL_NO_DATA`，不是接口失败。
@@ -2142,6 +2231,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立低频 live smoke 脚本/测试，用少量固定股票验证 cn_astock/Eastmoney 关键端点可用性、限流和字段单位，防止“fixture 通过但实盘接口失效”。
 - **优先级**：P1
 - **状态**：done -- commit 7e0a5a0
+- **human_gate**：false
 - **前置条件**：`DATA-P0-FUND-ROUTE` 完成。
 - **执行约束**：
   - 默认测试必须 mock/fixture；live smoke 必须通过环境变量显式开启，例如 `TA_LIVE_DATA_SMOKE=1`。
@@ -2169,6 +2259,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：对照 SimonLin1212 `a-stock-data` / A股数据 Skill 思路，审计本项目已经吸收和仍未落地的数据源能力，输出可执行差距清单。
 - **优先级**：P1
 - **状态**：done — commit 9be871f
+- **human_gate**：false
 - **前置条件**：`DATA-001`、`DATA-004` 完成 ✓。
 - **背景**：
   - 已落地部分：source_catalog、cn_astock provider 注册、raw_evidence contract、fixture replay、数据源日报、事件源归一化。
@@ -2201,6 +2292,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立本项目统一的数据源能力目录，明确每个 vendor/endpoint 能提供什么字段、适用场景、freshness、限流风险和 fallback 顺序。
 - **优先级**：P1
 - **状态**：done -- commit 9821932
+- **human_gate**：false
 - **背景**：
   - SimonLin1212 `a-stock-data` 的核心启发不是 Agent 数量，而是把腾讯/东财/新浪/巨潮/财联社等数据源做成可调用、可组合的端点目录。
   - 本项目已有 AKShare、BaoStock、yfinance、cn_astock、event_source，但调用关系和 fallback 口径还不够透明。
@@ -2229,6 +2321,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：解决“当天实时数据没有/日线滞后”的问题：检测日线数据是否 stale，并用实时行情源补 current price、volume、amount，同时明确标注补丁来源。
 - **优先级**：P1
 - **状态**：done -- commit 3e5f716
+- **human_gate**：false
 - **前置条件**：`DATA-001` 完成 ✓。
 - **执行约束**：
   - 不把实时补丁伪装成完整日 K。
@@ -2254,6 +2347,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把公告、回购、评级、研报标题、政策新闻等事件源统一转换为 `MandateSignal`，让昊天雷达能消费真实事件，而不是只靠关键词。
 - **优先级**：P1
 - **状态**：done -- commit 27b8635
+- **human_gate**：false
 - **前置条件**：`H-001` 完成 ✓。
 - **执行约束**：
   - 不自动相信媒体标题；必须保留来源级别和原始标题。
@@ -2277,6 +2371,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把所有关键字段的来源、端点、时间、单位、状态纳入 raw_evidence，使报告和前端都能回答“这个数从哪里来、是否实时、单位是什么、是否 fallback”。
 - **优先级**：P1
 - **状态**：done -- commit pending
+- **human_gate**：false
 - **前置条件**：`DATA-001` 完成 ✓。
 - **执行约束**：
   - 不提交任何明文密钥。
@@ -2299,6 +2394,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立可重复的数据源回放测试，覆盖正常、缺字段、限流、超时、来源冲突、当天实时缺失等场景，避免夜间自动开发误判数据源质量。
 - **优先级**：P1
 - **状态**：done -- commit 9400f32
+- **human_gate**：false
 - **前置条件**：`DATA-001`、`DATA-004` 完成 ✓。
 - **执行约束**：
   - fixture 不包含 cookie/key。
@@ -2320,6 +2416,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 DATA-005 的 fixture replay 结果接入夜间自动开发日报，让第二天能直接看到数据源健康、失败类型和是否影响候选池/TA 报告可信度。
 - **优先级**：P2
 - **状态**：done -- commit 82da247
+- **human_gate**：false
 - **前置条件**：`DATA-005` 完成或已有 replay runner 雏形。
 - **执行约束**：
   - 不跑 live 全市场请求。
@@ -2340,6 +2437,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 raw_evidence contract 的覆盖情况转成可读审计结果，并联动 TradeFlow 候选可信度，避免“候选分数高但关键数据缺证据”的情况继续进入高优先级。
 - **优先级**：P1
 - **状态**：done -- commit a9ab775
+- **human_gate**：false
 - **前置条件**：`DATA-004`、`DATA-006` 完成 ✓。
 - **执行约束**：
   - 不调用外部 LLM。
@@ -2377,6 +2475,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：扩展 DATA-005 fixture replay，重点覆盖用户报告中经常缺失的 A 股行情、资金流、龙虎榜、公告和实时补丁 fallback，防止数据源“假可用”再次回归。
 - **优先级**：P1
 - **状态**：done -- commit 421389f
+- **human_gate**：false
   - **前置条件**：`DATA-005` 完成 ✓。
 - **执行约束**：
   - 默认只跑 fixture/mock，不做 live 压测。
@@ -2403,6 +2502,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：针对用户反馈“前端更新后备注全没了”，为自选备注、截图识别导入字段、昊天备注摘要建立持久化和回归测试，保证后续 UI/API 修改不会清空用户备注。
 - **优先级**：P1
 - **状态**：done -- commit 8216b22
+- **human_gate**：false
 - **前置条件**：`H-008`、`VLM-001` 完成 ✓。
 - **执行约束**：
   - 不读取用户真实图片内容；测试使用 mock OCR/VLM 结果。
@@ -2437,6 +2537,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把融资融券数据纳入 source_catalog、provider 路由和 raw_evidence contract，补齐 TA 风控和情绪判断里的杠杆资金证据。
 - **优先级**：P1
 - **状态**：done -- commit b4b7313
+- **human_gate**：false
 - **前置条件**：`DATA-001`、`DATA-004` 完成 ✓。
 - **背景**：
   - `DATA_SOURCE_GAP_AUDIT` 标记融资融券为高风险缺口。
@@ -2463,6 +2564,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把券商研报/研究报告端点从“目录登记”推进到 provider route 和 raw_evidence，服务中线研究和估值 sanity check。
 - **优先级**：P1
 - **状态**：done — commit 1f86ad1
+- **human_gate**：false
 - **前置条件**：`DATA-004` 完成 ✓。
 - **执行约束**：
   - 不抓取大批量研报正文；第一版只要标题、机构、日期、评级/目标价摘要、来源链接或 ID。
@@ -2486,6 +2588,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把分析师评级数据从事件流扩展到 provider route 与 raw_evidence，让 TA 报告和 TradeFlow 候选能追溯评级变化。
 - **优先级**：P2
 - **状态**：done — commit 3a8351f + 4d9ae52（由 DATA-012A 收口完成）
+- **human_gate**：false
 - **前置条件**：`DATA-003`、`DATA-004` 完成 ✓。
 - **执行约束**：
   - 不输出“因评级买入/卖出”的强动作。
@@ -2506,6 +2609,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：DATA-012 的 provider 方法和 readiness 评分已落地（commit 6b9cb02），但 data_collector.py 未调用 get_ratings，评级数据不会进入 raw_evidence。本任务只补接线和回归验收。
 - **优先级**：P1
 - **状态**：done — commit 3a8351f + 4d9ae52
+- **human_gate**：false
 - **前置条件**：`DATA-012` 部分落地（provider/get_ratings + readiness_score + source_catalog 已就位）✓。
 - **执行约束**：
   - 不重写 provider 方法，只接线。
@@ -2526,6 +2630,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把回购计划/回购进展从事件流扩展到 provider route 与 raw_evidence，作为公司行为和中线信号证据。
 - **优先级**：P2
 - **状态**：done -- commit 9b05a2b
+- **human_gate**：false
 - **前置条件**：`DATA-003`、`DATA-004` 完成 ✓。
 - **执行约束**：
   - 回购只作为事件证据，不直接生成买入结论。
@@ -2546,6 +2651,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：补齐新闻/政策事件源的 fixture replay 和低频 live smoke，验证昊天雷达核心事件源在失败、空结果、限流时的状态语义。
 - **优先级**：P2
 - **状态**：done -- commit ed3fc04
+- **human_gate**：false
 - **前置条件**：`DATA-005`、`DATA-P1-ASTOCK-LIVE-SMOKE` 完成 ✓。
 - **执行约束**：
   - live smoke 必须环境变量显式开启。
@@ -2568,6 +2674,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为涨停池/涨停板情绪数据增加 cn_astock/Eastmoney fallback 和 fixture，降低 AKShare 单点失败对短线候选和市场情绪的影响。
 - **优先级**：P2
 - **状态**：done -- commit 4bb21cf
+- **human_gate**：false
 - **前置条件**：`DATA-005`、`DATA-P0-FUND-ROUTE` 完成 ✓。
 - **执行约束**：
   - 不全市场高频轮询。
@@ -2614,6 +2721,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为热门股票/热搜/市场关注度数据增加 cn_astock/Eastmoney fallback 和 fixture，避免短线情绪源单点失效。
 - **优先级**：P2
 - **状态**：done -- commit ea85f4c
+- **human_gate**：false
 - **前置条件**：`DATA-005`、`DATA-P0-FUND-ROUTE` 完成 ✓。
 - **执行约束**：
   - 不把热度当作政策证据。
@@ -2640,6 +2748,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：新增政策意图识别的基础数据结构，把政策/事件/产业/公司证据统一归档为可评分的 `MandateSignal`，为后续“昊天意志评分”提供输入。
 - **优先级**：P1
 - **状态**：done -- commit 4daa738
+- **human_gate**：false
 - **背景**：
   - 当前 TradeFlow 已有 `POLICY_VERSION`，但还是关键词加分，不能表达政策级别、连续性、产业链位置和公司受益路径。
   - 昊天战法第一步不是看 K 线，而是识别“当前版本要扶什么方向、哪些公司可能成为标杆”。
@@ -2671,6 +2780,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：实现 `Mandate Score` 的第一层：识别某个政策/产业主题是否持续升温，以及其信号来自什么级别的来源。
 - **优先级**：P1
 - **状态**：done -- commit ed0ffce
+- **human_gate**：false
 - **前置条件**：`H-001` 完成 ✓。
 - **执行约束**：
   - 规则评分，不调用 LLM。
@@ -2704,6 +2814,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把政策主题映射到产业链环节和公司角色，区分真正受益、间接受益和蹭概念，让昊天候选池不是只靠题材关键词。
 - **优先级**：P1
 - **状态**：done -- commit 9284a27
+- **human_gate**：false
 - **前置条件**：`H-001` 完成 ✓。
 - **执行约束**：
   - 第一版使用可维护静态映射 + 事件证据，不调用 LLM。
@@ -2733,6 +2844,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：引入昊天候选池的核心分类：把候选分为政策左侧埋伏、政策右侧确认、技术交易、伪政策题材、过热不追。
 - **优先级**：P0
 - **状态**：done -- commit 9daef3a
+- **human_gate**：false
 - **前置条件**：`H-002`、`H-003` 完成 ✓。
 - **执行约束**：
   - 不输出买入/卖出强建议。
@@ -2774,6 +2886,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TradeFlow 前端增加“昊天雷达/政策左侧”视图，把政策主题、受益路径、候选类型、证据和下一步验证条件展示出来。
 - **优先级**：P1
 - **状态**：done -- commit 7e2cb39
+- **human_gate**：false
 - **前置条件**：`H-004` 完成 ✓。
 - **执行约束**：
   - 不做花哨营销页，保持工作台信息密度。
@@ -2806,6 +2919,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立昊天候选池的回放验证机制，避免系统越做越玄。每个高分政策候选都要能被后续走势、公告兑现、政策延续或反证记录检验。
 - **优先级**：P1
 - **状态**：done -- commit 6424a5b
+- **human_gate**：false
 - **前置条件**：`H-004` 完成 ✓。
 - **执行约束**：
   - 不做收益承诺。
@@ -2834,6 +2948,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 H-004 产生的 `POLICY_AMBUSH/POLICY_CONFIRM/TECH_TRADE` 候选分流到不同研究队列，避免左侧中线候选被短线 TA 逻辑误判，也避免纯技术票污染昊天池。
 - **优先级**：P1
 - **状态**：done -- commit 3eca229
+- **human_gate**：false
 - **前置条件**：`H-004` 完成 ✓。
 - **执行约束**：
   - 不自动调用高成本 LLM。
@@ -2860,6 +2975,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把昊天候选的政策主题、受益路径、利好度/共识度/证据缺口压缩成短备注，供自选股和前端观察清单展示，解决用户手工备注易丢失、信息太散的问题。
 - **优先级**：P1
 - **状态**：done -- commit 8dbea20
+- **human_gate**：false
 - **前置条件**：`H-004`、`VLM-001` 完成 ✓。
 - **执行约束**：
   - 不覆盖用户已有备注；只能追加或生成建议备注。
@@ -2886,6 +3002,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 H-006 回放中的反证信号沉淀为评分校准规则，重点降低“抄在半山腰”的候选：过热、政策弱兑现、公司路径伪、资金不认、风险事件未消化。
 - **优先级**：P1
 - **状态**：done — commit bd17235
+- **human_gate**：false
 - **前置条件**：`H-006`、`V-004` 完成 ✓。
 - **执行约束**：
   - 不调用 LLM。
@@ -2921,6 +3038,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立“政策主题生命周期”注册表，区分新版本、升温、兑现、拥挤、退潮，帮助昊天雷达判断当前主题适合左侧埋伏、右侧确认还是只观察。
 - **优先级**：P1
 - **状态**：done（2026-06-07，commit 850205e）
+- **human_gate**：false
 - **前置条件**：`H-002`、`H-006` 完成 ✓。
 - **执行约束**：
   - 第一版规则化，不调用 LLM。
@@ -2954,6 +3072,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为每个昊天候选输出"为什么可能错"的负面清单，让用户看到政策逻辑、公司受益、资金、技术和风险之间的矛盾，而不是只看正面叙事。
 - **优先级**：P2
 - **状态**：done（2026-06-07，commit 1e4b3ef）
+- **human_gate**：false
 - **前置条件**：`H-009` 完成或已有反证字段。
 - **执行约束**：
   - 不调用 LLM。
@@ -2988,6 +3107,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 TradeFlow 增加政策版本因子，识别当前 A 股市场更容易被定价的政策/产业方向，让候选池从“技术形态先行”升级为“政策版本入池 + 技术确认”。
 - **优先级**：P1
 - **状态**：done — commit a4d06d4 + cf7d928
+- **human_gate**：false
 - **背景**：
   - A 股很多阶段不是简单的业绩驱动，而是政策方向、产业版本和市场叙事共同驱动。
   - 现在 TradeFlow 已有 VCP、事件催化、A 股标签，但缺少“当前版本需要什么标杆”的第一层判断。
@@ -3013,6 +3133,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：给事件催化增加叙事质量评分，区分“普通公告/普通新闻”和“容易形成市场共识的主线事件”。
 - **优先级**：P1
 - **状态**：done — commit 9825e22
+- **human_gate**：false
 - **背景**：
   - 选股不只看有没有事件，还要判断事件是否容易被市场理解、传播和接力。
   - 目前事件催化更偏“是否存在”，缺少“事件质量与传播价值”。
@@ -3035,6 +3156,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 TradeFlow 候选池增加水下风险标签，识别解禁、减持、问询、财务异常、融资拥挤、龙虎榜过热等风险，对候选做降权或要求更严格技术确认。
 - **优先级**：P1
 - **状态**：done — commit a95c3d7
+- **human_gate**：false
 - **背景**：
   - 选对股票不只看上涨逻辑，也要避开“看起来有题材但水下结构很差”的票。
   - 当前已有部分 A 股标签，但风险标签还不够系统，也没有形成候选池统一降权规则。
@@ -3057,6 +3179,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TradeFlow Plan 中为每个候选输出轻量博弈解释，说明多头为何可能买、空头为何可能卖、政策/监管/资金结构是否支持，避免只给策略标签而缺少交易对手视角。
 - **优先级**：P1
 - **状态**：done — commit c92e626
+- **human_gate**：false
 - **背景**：
   - A 股候选池要处理动态博弈：同一事件可能同时有多头叙事、风险压制和资金拥挤。
   - 在 TA 深度分析前，候选池应先判断这只票是不是值得进一步消耗 token。
@@ -3079,6 +3202,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：整合政策版本、叙事质量、水下风险、资金异动和技术形态，重排 TradeFlow 候选优先级，让 TA 深度分析优先消耗在真正值得分析的股票上。
 - **优先级**：P1
 - **状态**：done — commit b503d63
+- **human_gate**：false
 - **前置条件**：`S-001`、`S-002`、`S-003`、`S-004` 完成。
 - **执行约束**：
   - 不自动调用 TA 深度分析。
@@ -3099,6 +3223,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立 TradeFlow 候选误报审计机制，把“为什么没选中/为什么误选中”的样本沉淀为可回放 fixtures，持续压低候选池噪声。
 - **优先级**：P1
 - **状态**：done — commit e876172
+- **human_gate**：false
 - **前置条件**：`T-002`、`T-003`、`S-002`、`S-003` 完成。
 - **执行约束**：
   - 不调用外部 LLM。
@@ -3119,6 +3244,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把候选池分为 A/B/C 三层，明确哪些值得优先深度 TA、哪些只观察、哪些淘汰，避免把 token 消耗在弱候选上。
 - **优先级**：P1
 - **状态**：done — commit c1c6a83
+- **human_gate**：false
 - **前置条件**：`S-005` 完成。
 - **执行约束**：
   - 不自动调用 TA。
@@ -3139,6 +3265,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：给候选池增加轻量证据完整度门禁，避免缺行情、缺资金、缺事件来源时分数虚高。
 - **优先级**：P1
 - **状态**：done — commit d2875cd
+- **human_gate**：false
 - **前置条件**：`M-008`、`T-002`、`T-003` 完成。
 - **执行约束**：
   - 不改 TA 深度报告 readiness 逻辑，只在 TradeFlow 候选层做门禁。
@@ -3158,6 +3285,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 Codex review 指出的两个候选排序风险：综合分重复叠加政策/叙事/资金/风险分，以及未校验单位的资金流也能作为 `need_deep_ta` 正向类别。
 - **优先级**：P1
 - **状态**：done — commit 64cc74f
+- **human_gate**：false
 - **前置条件**：`S-005`、`T-003`、`S-008` 完成。
 - **执行约束**：
   - 不改 `tradingagents/prompts/`。
@@ -3183,6 +3311,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：给自动开发闭环增加任务领取锁，避免 OpenClaw/OpenCode/Codex 或多个夜间任务同时领取同一个 `ready` 任务。
 - **优先级**：P0
 - **状态**：done — commit 54a8292
+- **human_gate**：false
 - **背景**：
   - 当前已经出现并发/半成品 diff：代码改动先出现，但任务状态和运行档案未同步。
   - 需要把“领取任务 → 标记 in_progress → 写运行档案 → PASS/FAIL 收口”固化进脚本。
@@ -3206,6 +3335,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 `docs/task_runs/` 中的运行档案汇总成可读索引，让第二天白天快速知道昨晚做了什么、成功/失败、风险在哪里。
 - **优先级**：P1
 - **状态**：done — commit 6a95046
+- **human_gate**：false
 - **执行约束**：
   - 不调用模型，不跑股票分析。
   - 只读 `docs/task_runs/`、`docs/reviews/`、`git log`，输出文档/脚本。
@@ -3223,6 +3353,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：统一管理候选池来源：自选池、持仓池、手动行业池、事件池、资金异动池，避免每个策略各自拼 symbols。
 - **优先级**：P1
 - **状态**：done — commit 5af9ff2
+- **human_gate**：false
 - **前置条件**：`N-004` 和 `T-002` 完成。
 - **执行约束**：
   - 不做全市场扫描。
@@ -3240,6 +3371,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 VCP、回踩、事件催化、资金异动、A股标签的权重和阈值集中配置，便于后续复盘调参。
 - **优先级**：P1
 - **状态**：done — commit bab3d5c
+- **human_gate**：false
 - **前置条件**：`N-004`、`T-003` 完成。
 - **执行约束**：
   - 不让 LLM 动态改权重。
@@ -3257,6 +3389,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：对盘前候选做低频盘中观察，记录触发价、失效价、放量、跌破等状态，不直接调用 TA。
 - **优先级**：P2
 - **状态**：done — commit 10ce312
+- **human_gate**：false
 - **前置条件**：`M-003`、`M-004` 完成。
 - **执行约束**：
   - 每 30 分钟以内的低频观察，不做高频交易。
@@ -3275,6 +3408,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在盘中 Observe 触发后，由 OpenClaw 决定是否调用 TA 深度分析，但必须有成本、模型、频率门控。
 - **优先级**：P2
 - **状态**：done — commit a22e4f2
+- **human_gate**：false
 - **前置条件**：`M-005` 完成并稳定运行。
 - **执行约束**：
   - 默认不调用 DeepSeek。
@@ -3293,6 +3427,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：复盘盘前候选和盘中触发是否有效，输出命中率、误报率、移除理由，服务下一轮策略调参。
 - **优先级**：P2
 - **状态**：done — commit 6c5b23a
+- **human_gate**：false
 - **前置条件**：`M-005` 稳定运行至少 3 个交易日。
 - **执行约束**：
   - 不自动调整策略权重，只输出建议。
@@ -3309,6 +3444,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 Codex review 指出的 universe manager 兼容性问题：事件覆盖来源标签变化，以及 `SourceRecord.extra` 被收集但序列化丢失。
 - **优先级**：P1
 - **状态**：done — commit 9bb3dd8
+- **human_gate**：false
 - **前置条件**：`M-003` 完成。
 - **执行约束**：
   - 不做全市场扫描。
@@ -3330,6 +3466,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立数据源健康检查，持续观察 AKShare、cn_astock、BaoStock、yfinance、公告/资金/LHB 等源的成功率、延迟和失败原因。
 - **优先级**：P1
 - **状态**：done — commit 4876cc8
+- **human_gate**：false
 - **执行约束**：
   - 只跑小样本 smoke，不扫全市场。
   - 不保存 cookie/API key。
@@ -3348,6 +3485,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在前端增加 TradeFlow 观察池/计划展示：候选、策略标签、触发价、失效价、过滤原因、是否需要 TA。
 - **优先级**：P2
 - **状态**：done — 状态去重：候选/观察前端已由 UI-002~UI-006 落地，观察池独立数据源由 M-009-R1（740da13，2026-09-12 Codex review PASS）补修，不重复开发
+- **human_gate**：false
 - **前置条件**：`M-003`、`M-005` 数据结构稳定。
 - **执行约束**：
   - 先做只读展示，不加一键交易。
@@ -3365,6 +3503,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把夜间日报、盘中触发、盘后复盘接入飞书，但第一阶段只生成草稿/本地预览，人工确认后再发。
 - **优先级**：P2
 - **状态**：done — commit 52cadc2；安全与异步测试由 M-010-R1（d0ecfd2）补修完成，不重复开发
+- **human_gate**：false
 - **前置条件**：孟确认 webhook、推送格式和频率。
 - **执行约束**：
   - 不自动推送真实 webhook。
@@ -3383,6 +3522,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：当 `docs/TASKS.md` 没有 ready 任务时，自动开发链不应只空转退出，而应生成一批 `proposed` 任务草案和原因，等待 Codex/用户审核后释放为 ready。
 - **优先级**：P1
 - **状态**：done（2026-06-07，commit b256707）
+- **human_gate**：false
 - **前置条件**：`V-002` 完成 ✓。
 - **执行约束**：
   - 不自动把 proposed 改成 ready。
@@ -3411,6 +3551,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 CodeGraph 的 symbol/context/impact 输出接入每个任务的运行档案，帮助 OpenCode 开发前知道影响范围，也方便 Codex review 时检查调用方覆盖。
 - **优先级**：P2
 - **状态**：done（2026-06-07，commit 589e373）
+- **human_gate**：false
 - **前置条件**：`INF-001` 完成 ✓；CodeGraph 已本地安装或可优雅跳过。
 - **执行约束**：
   - CodeGraph 不可用时不能阻塞任务执行，只记录 `SKIPPED`。
@@ -3441,6 +3582,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：新增 TradeFlow 前端所需的只读 API，让前端能查询每日计划、候选池、候选详情、盘中 Observe、TA 队列、盘后 Review 和数据健康状态。
 - **优先级**：P1
 - **状态**：done — commit e6d3269
+- **human_gate**：false
 - **前置条件**：`S-009`、`M-011`、`T-007`、`M-007` 已完成。
 - **执行约束**：
   - 只读接口优先，不触发 TA，不跑全市场扫描，不调用 LLM。
@@ -3470,6 +3612,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：新增 `/tradeflow` 页面和侧边栏入口，展示 TradeFlow 摘要卡片和候选池表格，让用户能直接看到“今天哪些票值得看、为什么进池、是否需要深度 TA”。
 - **优先级**：P1
 - **状态**：done — commit edf69d9
+- **human_gate**：false
 - **前置条件**：`UI-001` 完成；若 API 未完成，可用 typed mock/fallback，但必须保留真实 API 接入路径。
 - **执行约束**：
   - 只做只读展示，不做一键交易。
@@ -3492,6 +3635,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 TradeFlow 候选池增加右侧详情抽屉，展示入池理由、多空博弈、证据质检、门禁解释和后续升级条件。
 - **优先级**：P1
 - **状态**：done — commit 9ee6aea
+- **human_gate**：false
 - **前置条件**：`UI-002` 完成。
 - **执行约束**：
   - 详情抽屉只解释信号质量，不生成投资建议。
@@ -3511,6 +3655,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TradeFlow 页面增加“盘中观察”和“TA 队列”Tab，展示候选状态、触发价/失效价、TA 调度状态和成本门禁原因。
 - **优先级**：P2
 - **状态**：done — commit fa75389
+- **human_gate**：false
 - **前置条件**：`M-005`、`M-006`、`UI-001` 完成。
 - **执行约束**：
   - 第一版只读，不自动触发 TA。
@@ -3529,6 +3674,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 M-007 盘后复盘结果展示到前端，按策略、层级、候选日期统计命中率、误报率、失效率和后续调参建议。
 - **优先级**：P2
 - **状态**：done — commit 401fb7c
+- **human_gate**：false
 - **前置条件**：`M-007` 补修完成，`UI-001` review API 可用。
 - **执行约束**：
   - 只做策略质量复盘，不做个股买卖建议。
@@ -3547,6 +3693,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 M-008/T-007 的数据源健康状态露出到前端，帮助用户判断候选池质量问题来自策略还是数据源。
 - **优先级**：P2
 - **状态**：done — commit 52d5f5e
+- **human_gate**：false
 - **前置条件**：`M-008`、`T-007`、`UI-001` 完成。
 - **执行约束**：
   - 不暴露 API key、cookie、内部 token。
@@ -3565,6 +3712,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：候选池生成后，前端必须展示"哪些股票被过滤、为什么没进候选池"。解决用户看到 daily plan/输入股票池与候选表数量不一致时，无法判断是未显示、未落库还是被策略过滤的问题。
 - **优先级**：P1
 - **状态**：done
+- **human_gate**：false
 - **前置条件**：`UI-001` 到 `UI-006` 完成；`feat(tradeflow): add candidate discovery trigger` 已完成。
 - **背景**：
   - 当前 `tradeflow_daily_plans` 只保存最终候选摘要，`tradeflow_candidates` 只保存入池股票。
@@ -3605,6 +3753,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 TradeFlow 候选池里股票名称为空、事件源候选代码缺少交易所后缀、部分字段显示兜底不足的问题，确保前端候选池、详情抽屉、TA 队列和后续 TA 调度使用同一套规范字段。
 - **优先级**：P1
 - **状态**：done — commit b1fcc68
+- **human_gate**：false
 - **前置条件**：`UI-001` 到 `UI-006` 完成；建议在 `UI-007` 后执行，便于 filtered 列表也复用同一套字段规范化逻辑。
 - **已观察到的问题**：
   - `tradeflow_candidates.name` 大量为空，前端名称列只能显示空白。
@@ -3655,6 +3804,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TradeFlow 候选详情中提供“生成 TA 研究预案/加入研究队列”的轻量入口，只生成队列记录和分析参数预案，不直接触发高成本 TA/LLM。
 - **优先级**：P1
 - **状态**：done（2026-06-07，commit 5523480）
+- **human_gate**：false
 - **前置条件**：`H-007`、`UI-006` 完成 ✓。
 - **执行约束**：
   - 不自动启动 TA 深度分析。
@@ -3685,6 +3835,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TradeFlow 前端增加候选对比视图，按政策主题、受益路径、证据覆盖率、反证风险和下一步验证条件排序，帮助用户从少量昊天候选中挑重点研究对象。
 - **优先级**：P2
 - **状态**：done（2026-06-08，commit c21b8b0 + 056a072）
+- **human_gate**：false
 - **前置条件**：`H-005`、`DATA-007` 完成或具备等价字段。
 - **执行约束**：
   - 不做营销页。
@@ -3720,6 +3871,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：实现 `scripts/auto_dev_loop.sh`，串联 TASKS.md → OpenCode → 测试 → Codex review → commit 的单轮闭环
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **实现要点**：
   1. 解析 TASKS.md 找 status=ready 最高优先级任务
   2. 工作区不干净时退出
@@ -3738,6 +3890,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 `.zai_quota_state.json` 被 Git 跟踪导致每次额度检查后工作区变脏、自动开发无法继续领取任务的问题。
 - **优先级**：P0
 - **状态**：done — 当前巡检提交
+- **human_gate**：false
 - **背景**：
   - 2026-05-30 巡检发现 `.zai_quota_state.json` 被提交进仓库，运行后变为 modified。
   - `scripts/auto_dev_loop.sh --dry-run` 因工作区不干净退出，阻断后续自动开发。
@@ -3769,6 +3922,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：对昨日 OpenClaw/OpenCode 自动开发结果做收口验收，先处理未提交 diff、临时文件、脚本可靠性和 G-008 接线问题，再允许进入新功能开发。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **背景**：
   - 当前分支相对 `myfork/local/tradingagents-custom` 为 `ahead 13, behind 1`，不适合直接 push。
   - 工作区存在 `G-007` 未提交代码改动、`tests/test_g007_fund_lhb_provenance.py` 未跟踪测试文件，以及多份 `G-008` 临时补丁/备份文件。
@@ -3789,6 +3943,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 `scripts/auto_dev_loop.sh` 仍可能误提交临时文件、commit 后污染工作区、review 误判等问题，让自动开发脚本可以安全进入日常试运行。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **完成记录**：commit 7ea198d
 - **背景**：
   - `AUTO-001 v1.1/v1.2` 已修复 `grep` 退出、OpenCode exit code、`codex review -o` 等问题，但仍存在剩余风险。
@@ -3811,6 +3966,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 `G-007` 当前未提交实现收口成干净 commit，并清理无关临时文件，避免任务文档显示 done 但代码仍悬在工作区。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **背景**：
   - `docs/DEVLOG.md` 已记录 G-007 完成，但相关代码仍在未提交 diff 中。
   - 相关改动涉及 `readiness_score.py`、`cn_akshare_provider.py`、`data_collector.py`、`tests/test_readiness_score.py`、`tests/test_g007_fund_lhb_provenance.py`。
@@ -3833,6 +3989,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 `G-008` 已提交实现的测试缺口和 raw_evidence 接线问题，确保估值旧价污染真的能在生产报告中触发。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **背景**：
   - 当前 `G-008` commit 只改了 `risk_manager.py`，独立测试文件在根目录且 pytest 收集失败。
   - `risk_manager.py` 中 G-008 从 `state.get("raw_evidence")` 取值，但系统实际 raw evidence 位于 `state.get("metadata", {}).get("raw_evidence")`。
@@ -3858,6 +4015,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 G-007/G-008 收口后，用 600584.SH 做一次低成本验收，确认当天行情补齐、raw evidence、资金/LHB 口径、估值旧价拦截都能在报告或结果 metadata 中看见。
 - **优先级**：P1
 - **状态**：done — commit f97c6f6；2026-07-06 范围补审通过
+- **human_gate**：false
 - **前置条件**：`G-009`、`G-010`、`N-002`、`N-003` 完成 ✓。
 - **执行约束**：
   - 默认只跑低成本/轻量路径；不要用 DeepSeek。
@@ -3873,6 +4031,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为夜间自动开发增加固定样本回放和验收报告，第二天可以直接看到候选池质量、测试结果、review 结论和剩余风险。
 - **优先级**：P1
 - **状态**：done — commit ba62fc2
+- **human_gate**：false
 - **前置条件**：`M-002`、`T-002`、`T-003`、`M-008` 完成。
 - **执行约束**：
   - 不调用外部 LLM。
@@ -3894,6 +4053,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：基于固定样本回放一条完整 TradeFlow 链路，验证候选池从 universe、事件源、资金异动、证据门禁、候选分层到 deep TA 门控的最终输出是否一致。
 - **优先级**：P1
 - **状态**：done — commit 92a3873
+- **human_gate**：false
 - **前置条件**：`S-009`、`M-011`、`T-007` 完成。
 - **执行约束**：
   - 不调用外部 LLM。
@@ -3916,6 +4076,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 H-001~H-008 建立低成本 smoke 验收，验证政策事件 → MandateSignal → Mandate Score → 受益路径 → 左侧分类 → 前端/队列字段的整条链路不字段断裂。
 - **优先级**：P1
 - **状态**：done -- commit fd6e1c3
+- **human_gate**：false
 - **前置条件**：`H-004`、`DATA-003`、`DATA-004` 完成 ✓。
 - **执行约束**：
   - 不调用外部 LLM。
@@ -3948,6 +4109,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 DATA-006、H-006、V-004 的结果合并成夜间昊天候选质量日报，第二天可以直接看到候选池有没有选对方向、哪些是数据问题、哪些是策略问题。
 - **优先级**：P1
 - **状态**：done（2026-06-07，commit 3997254）
+- **human_gate**：false
 - **前置条件**：`V-004`、`DATA-006` 完成 ✓。
 - **执行约束**：
   - 不调用外部 LLM。
@@ -3985,6 +4147,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：将已完成的 `event_source.fetch_daily_events()` 接入 `generate_daily_plan()` / candidate evaluation，让公告、回购、评级事件能自动进入候选池并触发 `EVENT_CATALYST`。
 - **优先级**：P0
 - **状态**：done — commit 3b232a3
+- **human_gate**：false
 - **背景**：
   - 上一阶段事件源已完成：`tradingagents/tradeflow/event_source.py` + `tests/test_event_source.py`，commit `b5131cd`。
   - 当前事件源只完成数据获取，尚未接入 `candidate_engine.py` / `plan_runner.py` 的候选扫描。
@@ -4016,6 +4179,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
   - Simon `a-stock-data` 的优势是直连腾讯/东财/新浪/财联社/巨潮等 HTTP 数据源，适合补 AKShare 不稳定和当天行情滞后的问题。
 - **优先级**：P0
 - **状态**：done — commit a0770bb
+- **human_gate**：false
 - **执行约束**：
   - 不把 `cn_astock` 直接设为唯一主源；先作为 fallback / cross-check。
   - 不改 prompt。
@@ -4040,6 +4204,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
   - Simon 的 `a-stock-data` 强在端点多，但我们必须把端点结果纳入可审计证据体系。
 - **优先级**：P1
 - **状态**：done — commit dd63bca
+- **human_gate**：false
 - **执行约束**：
   - 不新建大规模历史行情库。
   - 不保存 cookie、token、API key。
@@ -4061,6 +4226,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
   - 对本项目更稳的路径是先把政策、游资、解禁作为候选池标签和风险标签。
 - **优先级**：P1
 - **状态**：done — commit 7fb535f
+- **human_gate**：false
 - **执行约束**：
   - 不新增 LLM Agent。
   - 不改 `tradingagents/prompts/`。
@@ -4081,6 +4247,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：参考 Simon 的 `schemas.py`，为本项目最终执行层增加结构化输出的最小 schema，减少模型自由文本导致的动作字段冲突。
 - **优先级**：P2
 - **状态**：done — commit 4ec69ec / dd717ca
+- **human_gate**：false
 - **执行约束**：
   - 不重写全部 report。
   - 不改 prompt 作为唯一方案。
@@ -4101,6 +4268,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：当前 HOLD 被过度复用（已持仓持有、未持仓观望、偏多等待、数据不足、风控降级全压成 HOLD）。拆成 3 层语义：`research_direction`（看多/偏多/中性/偏空/看空）、`execution_action`（WAIT/ENTER/HOLD/REDUCE/EXIT）、`action_label`（回避/等待触发/条件入场/持有/减仓/清仓）。禁止默认 HOLD。
 - **优先级**：P0
 - **状态**：done — commit dee415c
+- **human_gate**：false
 - **前置条件**：`N-005` 完成（已有 WAIT/ENTER/HOLD/REDUCE/EXIT 枚举和 execution_schema）✓。
 - **执行约束**：
   - 不改 prompt 作为唯一方案，必须在 signal_processing.py 和 report_service.py 做规则层改造。
@@ -4123,6 +4291,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用历史报告样本（002709.SZ、300750.SZ、603256.SH 等）做回放测试，验证 DECISION-001 的语义分层在真实报告文本上正确工作。
 - **优先级**：P1
 - **状态**：done
+- **human_gate**：false
 - **前置条件**：`DECISION-001` 完成。
 - **执行约束**：
   - 不修改历史报告内容。
@@ -4140,6 +4309,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：前端报告页面和分析结果卡片展示 `research_direction + execution_action + action_label`，不再只取 `decision` 字段。
 - **优先级**：P1
 - **状态**：done — commit 61a09a7
+- **human_gate**：false
 - **前置条件**：`DECISION-001` 完成。
 - **执行约束**：
   - 保持旧报告兼容：如果新字段不存在，fallback 到 `decision`。
@@ -4158,6 +4328,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：报告导出、飞书推送、日报汇总中，使用 `action_label` 替代 `decision` 作为用户可见的动作描述。
 - **优先级**：P2
 - **状态**：done — commit f73f4d5，依赖 DECISION-001 ✓
+- **human_gate**：false
 - **前置条件**：`DECISION-001` 完成。
 - **执行约束**：
   - 不改飞书 API 调用方式，只改推送内容字段。
@@ -4194,6 +4365,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：收窄候选池，默认只输出少量高质量候选，弱信号进入过滤/观察原因，不进入主候选池。
 - **优先级**：P0
 - **状态**：done — commit 5f304db；NEEDS_HUMAN 已由 TF-QUALITY-001A 与 DATA-COVERAGE-001 拆分闭环
+- **human_gate**：false
 - **前置条件**：TF-P0-002、T-008、H-010 完成 ✓。
 - **执行约束**：
   - 不改 prompts。
@@ -4223,6 +4395,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：审核 TF-QUALITY-001（commit 5f304db）后发现全量回归中存在真实 TradeFlow 断裂：候选主池收敛后，旧候选接口、盘中 Observe、E2E smoke 对 data_gap/observation/filtered 的契约不一致。先修这个补丁，再继续评分和前端任务。
 - **优先级**：P0
 - **状态**：done — 后续任务已闭环
+- **human_gate**：false
 - **前置条件**：TF-QUALITY-001 已提交但 blocked；必须读取 `docs/task_runs/TF-QUALITY-001-20260609-202554/summary.md` 与 `tests-round2.txt`。
 - **执行约束**：
   - 不改 prompts。
@@ -4255,6 +4428,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复候选分数区分不明显的问题，让同一批股票能看出 A/B/C 层差距、为什么排前、为什么不够强。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **完成时间**：2026-06-13
 - **Commit**：待确认
 - **前置条件**：TF-P0-002、T-008 完成 ✓；TF-QUALITY-001A 完成。
@@ -4286,6 +4460,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：盘中观察不应必须用户点“执行”才看到结果；同时距离触发价的颜色要符合 A 股直觉：上涨/接近突破用红，跌破/远离/风险用绿或灰。
 - **优先级**：P0
 - **状态**：done -- commit 8ede481
+- **human_gate**：false
 - **前置条件**：T-004、T-008 完成 ✓；TF-QUALITY-001A 完成。
 - **执行约束**：
   - 不做高频盯盘；默认低频/手动刷新即可。
@@ -4310,6 +4485,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复盘后 Review 无数据。非交易日生成的候选池应映射到下一交易日复盘；缺行情时要显示原因而不是空表。
 - **优先级**：P0
 - **状态**：done -- commit 19b879b
+- **human_gate**：false
 - **前置条件**：T-005、M-007、TF-DATE-001 完成 ✓；TF-QUALITY-001A 完成。
 - **执行约束**：
   - 不写生产库测试数据。
@@ -4333,6 +4509,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：候选池中的票必须能继续研究：详情里显示公司概览、K 线入口、入池证据，并提供一键轻量 TA 预案。
 - **优先级**：P1
 - **状态**：done -- commit 52680d9
+- **human_gate**：false
 - **前置条件**：PERF-002 完成 ✓；TF-QUALITY-001A 完成。
 - **执行约束**：
   - 默认只生成轻量 TA 预案，不直接启动 full TA。
@@ -4359,6 +4536,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：针对 TA 报告里主力资金仍失败的问题，建立可复现的数据源健康巡检，区分“该股无龙虎榜”“接口失败”“单位未校验”“fallback 可用”。
 - **优先级**：P1
 - **状态**：done -- commit 653ec9b
+- **human_gate**：false
 - **前置条件**：DATA-P0-FUND-ROUTE 完成 ✓。
 - **执行约束**：
   - 不把新闻/舆情转述当作主力资金原始证据。
@@ -4388,6 +4566,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：DECISION-001~004 已完成后，用历史报告和最新报告回放验证系统不再“一片 HOLD/持有”，并确认前端/通知/DB 三处一致。
 - **优先级**：P1
 - **状态**：done -- commit a1d2a89
+- **human_gate**：false
 - **前置条件**：DECISION-004 完成 ✓。
 - **执行约束**：
   - 不调 LLM。
@@ -4412,6 +4591,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TF-QUALITY-001 全量回归暴露 DATA-007/E-004/V-001 相关覆盖率断言下降：新增 ratings/buybacks/report 等证据字段后，分母变化与 NORMAL_NO_DATA/NOT_AVAILABLE 处理导致“完整证据”样本被误降级为 LOW。需要单独修复数据覆盖率契约，不和 TradeFlow 门禁混在一起。
 - **优先级**：P1
 - **状态**：done — Codex 修复，待提交
+- **human_gate**：false
 - **前置条件**：DATA-012A 完成 ✓；数据源目录回归修复 commit `e4a4062` 已完成。
 - **执行约束**：
   - 不改 prompts。
@@ -4437,6 +4617,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TF-QUALITY-001 task_run 中 CodeGraph 预检失败，原因是自动开发脚本使用了当前 codegraph CLI 不支持的参数（如 `-p`）。需要修复命令封装，避免影响后续任务的影响范围日志。
 - **优先级**：P2
 - **状态**：done -- commit f54a45e
+- **human_gate**：false
 - **前置条件**：M-013 完成 ✓。
 - **执行约束**：
   - 不改业务代码。
@@ -4454,6 +4635,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TF-QUALITY-002 分项评分落地后，继续把候选池从"看起来很多"压缩到"真正值得盯的少数票"，避免弱 VCP、弱事件、数据不足候选进入主候选。
 - **优先级**：P0
 - **状态**：done -- commit ab3cb1f
+- **human_gate**：false
 - **完成时间**：2026-06-13
 - **前置条件**：TF-QUALITY-002 完成。
 - **执行约束**：
@@ -4478,6 +4660,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为用户准备 5000 元小资金试跑环境，记录候选进入、观察触发、轻量 TA、模拟买入/卖出、收益和复盘，不连接真实交易。
 - **优先级**：P1
 - **状态**：done -- commit b5e7b18
+- **human_gate**：false
 - **前置条件**：TF-OBS-002、TF-REVIEW-002 完成。
 - **执行约束**：
   - 严禁接入真实券商交易。
@@ -4499,6 +4682,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把昊天战法从零散政策关键词升级为可维护主题注册表，记录主题级别、生命周期、政策证据、产业链角色和重点观察标的。
 - **优先级**：P1
 - **状态**：done -- commit 2ceb56a
+- **human_gate**：false
 - **前置条件**：H-010、H-011 完成。
 - **执行约束**：
   - 不调 LLM。
@@ -4519,6 +4703,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 DATA-017 的资金/LHB 健康巡检扩展到行情、资金、龙虎榜、公告、研报、评级、回购等关键源，形成每日可读的数据源新鲜度与 fallback 报告。
 - **优先级**：P1
 - **状态**：done -- commit 98725b2
+- **human_gate**：false
 - **前置条件**：DATA-017、DATA-006 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4539,6 +4724,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：当前候选池信息过散，用户要试跑时需要一眼看到少数主候选、原因、触发条件和下一步动作。本任务把前端默认视图改为主候选工作台。
 - **优先级**：P1
 - **状态**：done -- commit af33ece
+- **human_gate**：false
 - **前置条件**：TF-QUALITY-002、TF-OBS-002 完成。
 - **执行约束**：
   - 不新增营销式页面。
@@ -4559,6 +4745,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把候选筛选、盘中观察、轻量 TA 预案、模拟账本、盘后 Review 串成一条可回放链路，验证系统能支撑用户小资金试跑。
 - **优先级**：P1
 - **状态**：done -- commit 9ceedbf
+- **human_gate**：false
 - **前置条件**：TF-QUALITY-003、TF-PAPER-001 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4579,6 +4766,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：收口 2026-06-14 Codex review 发现的 API 合约问题：静态路由被 `/candidates/{symbol}` 吞、`response_model` 过滤分项评分字段、daily-plan 字段缺失。当前已有人工补修，仍需补齐剩余字段与 HTTP 层测试后提交。
 - **优先级**：P0
 - **状态**：done — `fce3141` fix(tradeflow): close API response contract gaps；`289a392` docs(tasks): release next TradeFlow trial tasks。818 passed, 2 skipped, 0 failed。
+- **human_gate**：false
 - **前置条件**：V-007 完成 ✓。
 - **执行约束**：
   - 不调用 LLM。
@@ -4600,6 +4788,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在候选池已经收敛后，用近期真实候选池/fixture 做回放，校准“主候选过多、分数差异不明显、像半山腰抄底”的问题。目标是让主候选默认非常少，且每只主候选都有明确“为什么值得盯”的证据。
 - **优先级**：P0
 - **状态**：done — 2026-06-16 OpenCode 执行，5842 passed/0 failed，4 条校准规则上线。
+- **human_gate**：false
 - **前置条件**：TF-API-013、V-007 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4622,6 +4811,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为用户 5000 元小资金试跑增加明确纪律：单票上限、单日上限、触发前不模拟成交、失效价缺失不得加入待执行动作，避免候选池变成随手点买。
 - **优先级**：P1
 - **状态**：done — 2026-06-16 OpenCode 执行，57+24 passed/0 failed。
+- **human_gate**：false
 - **前置条件**：TF-PAPER-001 完成。
 - **执行约束**：
   - 不接真实券商。
@@ -4642,6 +4832,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：盘中 Observe 触发后，不只是显示触发状态，还要把已加入模拟账本的候选同步为“待人工确认”，让用户能清楚看到哪些票真的到了执行条件。
 - **优先级**：P1
 - **状态**：done -- commit fcce883
+- **human_gate**：false
 - **前置条件**：TF-OBS-002、TF-PAPER-001 完成。
 - **执行约束**：
   - 不自动模拟成交。
@@ -4662,6 +4853,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：盘后 Review 不只显示是否继续观察，还要解释策略质量：命中/未命中、触发后表现、失效原因、是否应该降低类似候选权重，为下一日候选池校准提供反馈。
 - **优先级**：P1
 - **状态**：done -- commit 738baa2
+- **human_gate**：false
 - **前置条件**：TF-REVIEW-002、TF-PAPER-001 完成。
 - **执行约束**：
   - 不自动调参。
@@ -4682,6 +4874,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 DATA-018 的 freshness 报告基础上，增加小样本实盘抽样：行情、主力资金、龙虎榜、公告、评级、回购、研报等源每天抽 3-5 只票验证状态，避免“接口看似可用但真实股票取不到”。
 - **优先级**：P1
 - **状态**：done -- commit 58b5cd2
+- **human_gate**：false
 - **前置条件**：DATA-018、DATA-017 完成。
 - **执行约束**：
   - live smoke 必须限频，失败只记录，不阻塞主业务。
@@ -4702,6 +4895,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 H-012 的主题注册表做成可观察的“主题热度/生命周期”数据，帮助用户看政策重心是否持续，而不是只看单只股票技术形态。
 - **优先级**：P1
 - **状态**：done -- commit b1fe17d
+- **human_gate**：false
 - **前置条件**：H-012、H-010 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4722,6 +4916,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：收口 DATA-019 Codex review 发现的 P2：当 `TA_LIVE_DATA_SMOKE` 未开启导致所有检查都是 `SKIPPED` 时，报告不能显示为 all green；并确保任务池顶部/详情状态一致。
 - **优先级**：P2
 - **状态**：done — skipped-only 不再误报 ALL GREEN；targeted tests 与前端 build 通过。
+- **human_gate**：false
 - **前置条件**：DATA-019 完成。
 - **执行约束**：
   - 不调用 live API，除非显式设置 `TA_LIVE_DATA_SMOKE=1`。
@@ -4742,6 +4937,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：收口 H-013 Codex review 发现的 P2/P3：topic heatmap 查询不能漏掉 `effective_trade_date` 为空但 `trade_date` 有值的历史候选；窗口统计里的 `unique_candidates` 不能永远为 0；前端 topic→candidate 点击应保留 symbol 上下文。
 - **优先级**：P2
 - **状态**：done — 日期 fallback、unique_candidates、前端 symbol 跳转已修复；targeted tests 与前端 build 通过。
+- **human_gate**：false
 - **前置条件**：H-013 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4762,6 +4958,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 API 合约、候选压缩、风险预算、Observe 联动和 Review 归因完成后，做一次完整试跑前验收，确认用户可以用 5000 元模拟流程安全试用。
 - **优先级**：P1
 - **状态**：done — 55 passed；TradeFlow 回归 676 passed，5 个 pre-existing 周日非交易日失败与本任务无关。
+- **human_gate**：false
 - **前置条件**：TF-QUALITY-004、TF-RISK-001、TF-OBS-003、TF-REVIEW-003、DATA-019A、H-013A 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4782,6 +4979,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 TradeFlow 前端默认工作流收敛成“小资金试跑”视角，减少用户看到一堆候选却不知道先看哪只的问题。
 - **优先级**：P1
 - **状态**：done — OpenCode 2026-06-22（commit `5edaff2`，运行档案 `docs/task_runs/TF-UX-001-20260622-133149/`）
+- **human_gate**：false
 - **前置条件**：TF-QUALITY-004、TF-RISK-001 完成 ✓
 - **执行约束**：
   - 不调用 LLM。
@@ -4802,6 +5000,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 DATA-019/019A 的关键数据源抽样结果接入 TradeFlow/数据健康面板，让 skipped、failed、normal-no-data、fallback 不再混在一起。
 - **优先级**：P1
 - **状态**：done — DATA-020-20260624-111210
+- **human_gate**：false
 - **前置条件**：DATA-019A 完成。
 - **执行约束**：
   - 默认不触发 live smoke。
@@ -4822,6 +5021,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户反馈盘后 Review 经常“没有数据”。本任务要求把空数据原因讲清楚，并提供一键生成/补生成入口。
 - **优先级**：P1
 - **状态**：done -- commit da55c62
+- **human_gate**：false
 - **前置条件**：TF-REVIEW-003 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4842,6 +5042,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：左侧埋伏不应该像短线做 T 一样吐出太多票。本任务用主题集中度、政策证据强度和反证缺口压缩昊天候选池。
 - **优先级**：P1
 - **状态**：done -- commit 13c257d
+- **human_gate**：false
 - **前置条件**：H-013A、H-012 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4862,6 +5063,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 V-008 完成后，把 5000 元模拟试跑流程沉淀成可重复验收清单和用户操作手册，方便用户白天按步骤验证，而不是靠口头记忆。
 - **优先级**：P1
 - **状态**：done -- commit 4610bd9
+- **human_gate**：false
 - **前置条件**：V-008 完成 ✓
 - **执行约束**：
   - 不调用 LLM。
@@ -4882,6 +5084,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：盘中观察不能靠用户反复手点执行。本任务优化观察 tab 的刷新、触发提醒和待确认队列，让真正接近触发的票浮上来。
 - **优先级**：P1
 - **状态**：done — TF-OBS-004-20260624-124926（36 tests passed + 302 observe 回归 + 211 API/账本回归 + npm build 通过）
+- **human_gate**：false
 - **前置条件**：TF-OBS-003、TF-RISK-001 完成。
 - **执行约束**：
   - 不接真实交易。
@@ -4902,6 +5105,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户经常看到 TA 报告“数据不足观察”，但不知道是哪类数据不足。本任务把 DATA-020/关键源健康状态透传到 TA 报告 metadata 和前端展示。
 - **优先级**：P1
 - **状态**：done — Codex 接管完成，commit 待提交
+- **human_gate**：false
 - **前置条件**：DATA-020、DATA-004 完成。
 - **执行约束**：
   - 不调用 live API。
@@ -4927,6 +5131,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把昊天雷达从单页看板推进到每日摘要：今天主题重心是什么，哪些票入池/出池，为什么入池/出池。
 - **优先级**：P1
 - **状态**：done — Codex 直接开发，commit 待提交
+- **human_gate**：false
 - **前置条件**：H-014、H-013A 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -4952,6 +5157,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：随着 TradeFlow UI 和数据面板增多，需要防止页面越来越重、API 越来越慢。本任务建立轻量性能回归，保证默认操作仍然快。
 - **优先级**：P2
 - **状态**：done -- commit 10a3626
+- **human_gate**：false
 - **前置条件**：TF-UX-001、DATA-020 完成。
 - **执行约束**：
   - 不调用真实 LLM。
@@ -4972,6 +5178,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：当前系统定位 A 股，港股只能局部走 yfinance 行情。为避免用户输入港股时被 A 股资金/LHB/政策门禁误判，本任务加边界识别和清晰提示。
 - **优先级**：P2
 - **状态**：done — commit 2326a3d + a9fd09a
+- **human_gate**：false
 - **前置条件**：无。
 - **执行约束**：
   - 不承诺完整港股 TA。
@@ -4992,6 +5199,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：V-008 验收发现 `save_candidate()` 直接保存候选时没有持久化 8 个分项评分/解释字段，导致 API 从 DB 读取时返回默认值。生产 `evaluate_symbol` 内存链路可计算，但持久化层存在缺口。
 - **优先级**：P2
 - **状态**：done — commit 0016a92 + 2257f32
+- **human_gate**：false
 - **前置条件**：V-008 完成。
 - **执行约束**：
   - 不改候选评分算法。
@@ -5012,6 +5220,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：M-012 生成的 `docs/task_suggestions/2026-06-25.md` 把大量已完成任务、已由 follow-up 闭环的 blocked 任务重新建议为 ready，导致任务池误报和 cron 空转风险。本任务修复 suggest_next_tasks 逻辑。
 - **优先级**：P1
 - **状态**：done -- commit 62f0d46
+- **human_gate**：false
 - **前置条件**：M-012 完成。
 - **执行约束**：
   - 不改自动开发执行链主流程，只改建议生成/过滤逻辑。
@@ -5032,6 +5241,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：DATA-021 已把字段级 data_blockers 接入报告 metadata 和前端。需要用 fixture/历史样本验证“数据不足观察”不再是笼统黑盒，且不会改变强动作门禁。
 - **优先级**：P1
 - **状态**：done -- commit b0f4c9c
+- **human_gate**：false
 - **前置条件**：DATA-021 完成。
 - **执行约束**：
   - 不调用 live API。
@@ -5053,6 +5263,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：investment-controller v5 的职责是 TA 调度官/飞书播报官。当前只读上下文需要继续纳入 H-015 昊天主题日报和 DATA-021 报告数据缺口，帮助它决定“是否值得让 TA 出手”和“推送什么”。
 - **优先级**：P1
 - **状态**：done -- commit 257b14a
+- **human_gate**：false
 - **前置条件**：IC-TA-001、DATA-021、H-015 完成。
 - **执行约束**：
   - 只读上下文，不触发 TA、不写交易动作。
@@ -5073,6 +5284,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 TF-QUALITY、DATA-021、H-015、TRACK 系列完成后，补一条新的端到端验收，确认用户 5000 元小资金试跑链路能回答“看哪几只、为什么、何时观察、数据缺什么、盘后怎么复盘”。
 - **优先级**：P1
 - **状态**：done -- commit cd6e73b
+- **human_gate**：false
 - **前置条件**：V-009、DATA-021、H-015、TF-OBS-004、TRACK-007 完成。
 - **执行约束**：
   - fixture/临时库，不写生产数据库。
@@ -5093,6 +5305,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TRACK-NOTIFY-001 已完成通知草稿 payload 与去噪规则。本任务把 H-015 昊天日报和 DATA-021 数据缺口纳入通知草稿，让用户早上/盘后能看到主题重心与数据风险，而不是只看到候选数量。
 - **优先级**：P2
 - **状态**：done -- commit 67d056d
+- **human_gate**：false
 - **前置条件**：TRACK-NOTIFY-001、H-015、DATA-021 完成。
 - **执行约束**：
   - dry-run 生成草稿，不真实发送飞书。
@@ -5113,6 +5326,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户多次遇到主力资金失败、龙虎榜无数据/未触发/查询失败混淆。本任务用 fixture 矩阵回放数据源状态，确保 DATA-021 和 TA 报告不会把“正常无数据”当失败，也不会把失败当可用。
 - **优先级**：P1
 - **状态**：done -- commit 163e04e
+- **human_gate**：false
 - **前置条件**：DATA-021、DATA-017 完成。
 - **执行约束**：
   - 不调用 live API。
@@ -5133,6 +5347,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户会在周末/盘后生成候选池，用下一个交易日观察。本任务固定候选生成日、计划生效日、实际观察日三者的语义，避免盘中观察显示无数据或错取日期。
 - **优先级**：P1
 - **状态**：done -- commit 698d0ef
+- **human_gate**：false
 - **前置条件**：TF-OBS-004 完成。
 - **执行约束**：
   - 不调用 live API。
@@ -5153,6 +5368,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：观察仓现在有手动新增，但用户常会从截图/表格/外部清单批量导入。本任务提供 CSV/文本批量导入导出与去重合并，减少重复手工维护。
 - **优先级**：P1
 - **状态**：done -- commit 002da18
+- **human_gate**：false
 - **前置条件**：TRACK-001、TRACK-003 完成。
 - **执行约束**：
   - 不覆盖用户已有备注，除非显式 merge。
@@ -5173,6 +5389,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：历史报告可能缺少 `research_direction/execution_action/action_label/data_blockers`。本任务做只读迁移预检，告诉用户哪些历史报告可以补语义、哪些需要重新跑，不直接改生产数据。
 - **优先级**：P1
 - **状态**：done -- commit eecfe9f
+- **human_gate**：false
 - **前置条件**：DECISION-004、DATA-021 完成。
 - **执行约束**：
   - 只读扫描，不写生产 DB。
@@ -5193,6 +5410,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：H-015 已支持 API/latest。本任务补 CLI/脚本入口与保留策略，让夜间或手工可以生成 `docs/mandate_daily_reports/mandate-YYYY-MM-DD.*`，并清理过旧报告。
 - **优先级**：P2
 - **状态**：done -- commit cb8b2ec
+- **human_gate**：false
 - **前置条件**：H-015 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -5213,6 +5431,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：IC-TA-002 接入更多上下文后，需要固定盘前/盘后 briefing 的 dry-run 输出，确保 investment-controller 拿到的是流程提示和调度建议，而不是另一个 TA 结论。
 - **优先级**：P2
 - **状态**：done -- commit a1896ad
+- **human_gate**：false
 - **前置条件**：IC-TA-002 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -5233,6 +5452,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：盘后 Review 需要解释候选盘中是否触发、是否进入模拟账本、是否被人工确认。当前 Review 更多看候选自身，本任务接入 observe signals 与 paper ledger 归因。
 - **优先级**：P1
 - **状态**：done -- commit d1d90e0
+- **human_gate**：false
 - **前置条件**：TF-REVIEW-004、TF-PAPER-001 完成。
 - **执行约束**：
   - 不接真实交易。
@@ -5253,6 +5473,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户看到候选池、观察、Review、主题日报为空时，不知道该点什么。本任务统一 TradeFlow 各 tab 空状态和下一步按钮，降低试用迷路感。
 - **优先级**：P2
 - **状态**：done -- commit 1901fe2
+- **human_gate**：false
 - **前置条件**：UI-012、H-015 完成。
 - **执行约束**：
   - 不改核心业务逻辑。
@@ -5273,6 +5494,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：数据源能力分散在 source_catalog、docs 和报告里。用户需要知道行情/资金/龙虎榜/公告/评级/回购/研报分别来自哪里、fallback 是什么、是否实时。本任务导出统一矩阵。
 - **优先级**：P2
 - **状态**：done -- commit defb365
+- **human_gate**：false
 - **前置条件**：DATA-020、DATA-CATALOG-FIX 完成。
 - **执行约束**：
   - 不调用 live API。
@@ -5293,6 +5515,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：前端构建长期提示 bundle 超 500KB。PERF-005 只记录预算，本任务补体积趋势记录和低风险 code-split 建议，不强制拆大模块。
 - **优先级**：P2
 - **状态**：done -- commit 6dbdf55
+- **human_gate**：false
 - **前置条件**：PERF-005 完成。
 - **执行约束**：
   - 不做大规模前端重构。
@@ -5313,6 +5536,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：自动开发跑完后需要稳定回答“昨晚做了什么、失败在哪、明晚还有多少任务”。本任务验收 auto_dev_reports / DEVLOG / task_runs 的一致性。
 - **优先级**：P2
 - **状态**：done -- commit 6f585c3
+- **human_gate**：false
 - **前置条件**：AUTO-003 完成。
 - **执行约束**：
   - 不调用 OpenCode。
@@ -5333,6 +5557,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：NOTIFY-002 接入更多摘要后，需要保证不会把普通数据缺口、正常无数据、观察项全部推成盘中提醒。本任务做通知分层回放测试。
 - **优先级**：P2
 - **状态**：done -- commit 4aa806c
+- **human_gate**：false
 - **前置条件**：NOTIFY-002 完成。
 - **执行约束**：
   - dry-run，不真实发送。
@@ -5353,6 +5578,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户当前持仓通过 OpenClaw 导入，但 TA 跟踪看板前端没有明显入口，也没有说明 `/api/holdings` 与跟踪看板数据如何对齐。本任务补一个低成本、可验证的导入入口与契约说明。
 - **优先级**：P1
 - **状态**：done -- commit 09864cc
+- **human_gate**：false
 - **前置条件**：TRACK-003、TRACK-007 完成。
 - **执行约束**：
   - 不接真实券商交易。
@@ -5373,6 +5599,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户反馈跟踪看板“盘后复盘”区域出现乱码。本任务追踪从 Review 文本、数据库、API JSON 到前端渲染的编码链路，补充中文回归 fixture。
 - **优先级**：P1
 - **状态**：done -- commit 41d6989
+- **human_gate**：false
 - **前置条件**：TRACK-005、TRACK-007 完成。
 - **执行约束**：
   - 不重写 Review 生成逻辑。
@@ -5393,6 +5620,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户试用后认为候选池过多、像半山腰抄底，缺少真正可做 T 的优先级。本任务基于历史候选 fixture 做校准，明确主候选、观察候选、过滤候选三层。
 - **优先级**：P1
 - **状态**：done -- commit ed75000
+- **human_gate**：false
 - **前置条件**：TF-QUALITY-004、H-014 完成。
 - **执行约束**：
   - 不引入真实交易建议。
@@ -5413,6 +5641,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：昊天左侧候选不能只显示分数，需要展示政策版本、产业位置、公司角色三层证据，让用户判断是否值得长期观察。本任务生成可落库、可前端展示的 evidence packet。
 - **优先级**：P1
 - **状态**：done -- commit dafab39
+- **human_gate**：false
 - **前置条件**：H-015、H-016 完成。
 - **执行约束**：
   - 不调用 LLM。
@@ -5433,6 +5662,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：主力资金仍是用户高频痛点。本任务不直接更换供应商，而是建立 provider fallback 的 dry-run 检查与错误归因报告，明确 AKShare、备用源、网络、限流、无数据各自原因。
 - **优先级**：P1
 - **状态**：done -- commit bfc6d3e
+- **human_gate**：false
 - **前置条件**：DATA-022、DATA-023 完成。
 - **执行约束**：
   - 默认使用 fixture；live-smoke 必须显式开关。
@@ -5453,6 +5683,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户反馈最近三篇报告最终都变成“数据不足观察”，过于笼统。本任务把观察原因拆成数据缺口、门禁降级、结论冲突、未触发入场、风险优先等可解释标签。
 - **优先级**：P1
 - **状态**：done -- commit 81511d1
+- **human_gate**：false
 - **前置条件**：REPORT-UX-001、REPORT-UX-002 完成。
 - **执行约束**：
   - 不放宽强动作门禁。
@@ -5473,6 +5704,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户认为盘中观察需要手动点执行，且距离触发价的红绿含义反大 A 直觉。本任务增加更清晰的刷新入口和视觉语义说明。
 - **优先级**：P2
 - **状态**：done -- commit 70c289f
+- **human_gate**：false
 - **前置条件**：TF-OBS-005、UI-013 完成。
 - **执行约束**：
   - 不开启后台高频轮询。
@@ -5493,6 +5725,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：investment-controller 已转型为 TA 调度官/播报官。本任务固定它给飞书/总控的 briefing payload，验证盘前、盘中、盘后各自只做调度与摘要，不越权下最终交易结论。
 - **优先级**：P2
 - **状态**：done -- commit 4473a4d
+- **human_gate**：false
 - **前置条件**：IC-TA-003、NOTIFY-003 完成。
 - **执行约束**：
   - dry-run，不真实发送。
@@ -5513,6 +5746,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户准备拿约 5000 元试跑，需要一份 5 日纸面交易/模拟观察回放验收，验证候选收敛、观察触发、人工确认、盘后归因能闭环。
 - **优先级**：P2
 - **状态**：done -- commit 5e494c7
+- **human_gate**：false
 - **前置条件**：V-010、V-011 完成。
 - **执行约束**：
   - 不连接真实交易。
@@ -5533,6 +5767,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用户希望夜间能跑 3 小时左右。本任务给自动开发链增加续航预算报告：当前 ready 任务预计可跑多久、失败是否停止、是否会因任务池空而空转。
 - **优先级**：P2
 - **状态**：done -- commit 6b9e8b5
+- **human_gate**：false
 - **前置条件**：AUTO-003、V-011 完成。
 - **执行约束**：
   - 不改变 cron 时间。
@@ -5553,6 +5788,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 `~/Documents/knowledge/` 作为 TA 的本地投研知识源进行只读审计，确认 Tree Work 产物是否能被机器稳定检索和追溯。
 - **优先级**：P1
 - **状态**：done -- commit 97e997f
+- **human_gate**：false
 - **产出**：
   - `tradingagents/dataflows/local_knowledge_audit.py`（只读审计模块）
   - `scripts/audit_local_knowledge.py`（CLI）
@@ -5580,6 +5816,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 Tree Work 提出稳定的 investment wiki 输出协议，并在 TA 仓库实现 lint，避免后续消化研报后 TA 仍抓不到股票、主题、风险、来源和时效。
 - **优先级**：P1
 - **状态**：done -- commit f5bbb9d
+- **human_gate**：false
 - **产出**：
   - `tradingagents/dataflows/local_knowledge_lint.py`（lint 引擎：12 条规则、findings、machine_readiness、修复建议）
   - `scripts/lint_local_knowledge.py`（CLI：`--fail-on-error` CI 门禁，默认非阻塞）
@@ -5612,6 +5849,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TA 分析股票时，从 Tree Work 已消化的 `wiki/investment/` 中只读查询相关公司/主题，写入 `metadata.raw_evidence.local_knowledge`，并在报告中展示“本地知识补充”。
 - **优先级**：P1
 - **状态**：done -- commit 01d751c
+- **human_gate**：false
 - **前置条件**：KB-001、KB-002 完成。
 - **执行约束**：
   - TA 只接入消化后的 wiki，不直接读 raw PDF 做结论。
@@ -5633,6 +5871,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TradeFlow 昊天左侧候选应优先利用 Tree Work 已消化的产业认知，候选入池时显示“本地知识命中：公司/主题/产业链角色/风险”。
 - **优先级**：P1
 - **状态**：done — commit 1b94c70；claimed KB-004-20260704-020304，Codex review 补修完成
+- **human_gate**：false
 - **前置条件**：KB-003、H-017 完成。
 - **执行约束**：
   - 本地知识命中只加解释力，不单独触发候选入池。
@@ -5653,6 +5892,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立本地知识库清理清单，找出 inbox 积压、raw 已存但 wiki 未消化、wiki 有占位但未补充的内容，方便 Tree Work 后续处理。
 - **优先级**：P2
 - **状态**：done -- commit ca3a477
+- **human_gate**：false
 - **前置条件**：KB-001 完成。
 - **执行约束**：
   - 只生成清单，不移动/删除 knowledge 文件。
@@ -5672,6 +5912,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：提供只读 API/服务函数，让 investment-controller 在盘前/盘后 briefing 中引用 Tree Work 知识命中，而不是让它自己读文件或编造背景。
 - **优先级**：P2
 - **状态**：done — commit 96970d8；2026-07-06 范围补审通过并完成 P2 补修
+- **human_gate**：false
 - **前置条件**：KB-003、IC-TA-004 完成。
 - **执行约束**：
   - 只读，不写 knowledge。
@@ -5702,6 +5943,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：统计 Tree Work `wiki/investment/` 中每只股票被多少篇研报/评分表/主题页重复提及，形成“研报关注度/主题交叉度”因子，用于候选发现和中线研究优先级。
 - **优先级**：P1
 - **状态**：done -- commit 398917b
+- **human_gate**：false
 - **前置条件**：KB-001、KB-002 完成。
 - **执行约束**：
   - 不把多研报提及当成买入信号。
@@ -5730,6 +5972,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：将 KB-007 的研报关注度接入 TA 报告、TradeFlow 候选池和观察仓，使“多份研报反复提到同一股票”成为研究优先级和解释信息。
 - **优先级**：P1
 - **状态**：done -- commit 5be0f52
+- **human_gate**：false
 - **前置条件**：KB-003、KB-007 完成。
 - **执行约束**：
   - 仅作为候选排序/研究优先级因子，不直接改变交易动作。
@@ -5757,6 +6000,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：梳理免费可用研报来源，优先验证东方财富研报中心/AKShare `stock_research_report_em`，作为外部研报元数据补充源；其它免费页面先列入目录，不做重抓。
 - **优先级**：P2
 - **状态**：done -- commit a50e45c
+- **human_gate**：false
 - **前置条件**：DATA-011、DATA-023 完成。
 - **免费来源初版**：
   1. 东方财富研报中心/个股研报：可通过 AKShare `stock_research_report_em(symbol)` 获取个股研报元数据、机构、评级、盈利预测、日期、PDF链接。
@@ -5783,6 +6027,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：防止 Research Attention Score 被同源重复、过期周报或热门题材过度放大，加入去重、时效衰减和过热惩罚。
 - **优先级**：P2
 - **状态**：done -- commit 029d625
+- **human_gate**：false
 - **前置条件**：KB-007 完成。
 - **执行约束**：
   - 不压制真实多来源共识，只惩罚重复和过期。
@@ -5803,6 +6048,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 `local_knowledge_provider` / `research_attention` 增加轻量索引缓存和 freshness manifest，减少每次查询全量扫描 `~/Documents/knowledge` 的成本，并明确知识库是否过期。
 - **优先级**：P1
 - **状态**：done — commit f97c6f6；2026-07-06 范围补审通过并完成 P2 补修
+- **human_gate**：false
 - **前置条件**：KB-003、KB-007、KB-009 完成。
 - **执行约束**：
   - 只读 `~/Documents/knowledge`，不得修改 knowledge 文件。
@@ -5823,6 +6069,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：系统已经接入 `local_knowledge_summary`、`research_attention_score`、`research_attention_effective_score` 等字段，但需要确认 API schema、前端展示、空状态和负面信息不丢失。
 - **优先级**：P1
 - **状态**：done — commit e75eef4；2026-07-06 范围补审通过
+- **human_gate**：false
 - **前置条件**：KB-008、KB-009 完成。
 - **执行约束**：
   - 不新增模型调用。
@@ -5843,6 +6090,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把本次 `@test.com` 数据库污染治理固化为运行时健康检查，防止生产库再次积累测试用户、测试定时任务或测试报告。
 - **优先级**：P1
 - **状态**：done — commit dfc4460；2026-07-06 范围补审通过并完成 P2 补修
+- **human_gate**：false
 - **前置条件**：`scripts/cleanup_test_db_pollution.py` 已存在。
 - **执行约束**：
   - 默认只读，不自动删除生产数据。
@@ -5863,6 +6111,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：自动开发开始前应检查生产 DB 是否有测试污染、ready 队列是否足够续航、工作区是否干净；异常时停止或写明 NEEDS_HUMAN，避免夜间空转或继续污染。
 - **优先级**：P1
 - **状态**：done -- commit 553366b
+- **human_gate**：false
 - **前置条件**：AUTO-004、DATA-026 完成。
 - **执行约束**：
   - preflight 默认只读。
@@ -5883,6 +6132,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用历史报告样本回放验证"本地知识补充/研报关注度/数据不足观察原因"三者不会互相污染，避免本地知识被误当成行情事实或最终动作依据。
 - **优先级**：P1
 - **状态**：done — commit c0de17e；2026-07-06 范围补审通过
+- **human_gate**：false
 - **前置条件**：KB-003、KB-008、REPORT-UX-003 完成。
 - **执行约束**：
   - 不重跑 live TA。
@@ -5903,6 +6153,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：验证 KB-004/KB-009 接入后，TradeFlow 不会因为本地知识命中把技术弱、数据弱或过热候选错误提升为主候选。
 - **优先级**：P1
 - **状态**：done — commit 2ae32df；2026-07-06 范围补审通过
+- **human_gate**：false
 - **前置条件**：KB-004、KB-009 完成。
 - **执行约束**：
   - 本地知识分只能作为解释和排序辅助，不得单独触发候选入池。
@@ -5923,6 +6174,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 KB-002 lint、KB-005 backlog、KB-007/009 关注度结果整理成可直接发给 Tree Work 的补录任务包，帮助后续研报消化更符合 TA 消费要求。
 - **优先级**：P2
 - **状态**：done — commit 53cebbc；2026-07-06 范围补审通过
+- **human_gate**：false
 - **前置条件**：KB-002、KB-005、KB-007 完成。
 - **执行约束**：
   - 只生成任务包，不修改 knowledge。
@@ -5943,6 +6195,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：端到端验收本地知识链路：Tree Work wiki 被 TA raw_evidence 读取，报告展示补充区块，TradeFlow 候选显示知识分，investment-controller context 只读引用。
 - **优先级**：P2
 - **状态**：done — commit 72c20de；2026-07-06 范围补审通过
+- **human_gate**：false
 - **前置条件**：KB-006、TF-KB-001 完成。
 - **执行约束**：
   - 使用 fixture / dry-run，不调用 live LLM。
@@ -5963,6 +6216,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在现有 `docs/local_knowledge_contract.md` 基础上扩展半年报/中报消化协议，让 Tree Work 产出的半年报页面能被 TA 稳定消费。
 - **优先级**：P1
 - **状态**：done -- commit 58c23f8
+- **human_gate**：false
 - **前置条件**：KB-002、KB-012 完成。
 - **背景**：半年报季将带来大量公司事实数据。TA 不能只读“研报观点”，必须能区分财报事实、管理层表述、券商观点和二级市场演绎。
 - **执行约束**：
@@ -5985,6 +6239,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：基于持仓、观察仓、TradeFlow 候选、研报关注度和知识过期状态，生成 Tree Work 半年报补录优先队列。
 - **优先级**：P1
 - **状态**：done -- commit 9b84bf1
+- **human_gate**：false
 - **前置条件**：HY-001、KB-005、KB-012 完成。
 - **执行约束**：
   - 只读 TA 数据库和 `~/Documents/knowledge/`。
@@ -6005,6 +6260,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：从 Tree Work 已消化的半年报 wiki 中抽取结构化事实表，提供 TA/TradeFlow 可复用的只读查询接口。
 - **优先级**：P1
 - **状态**：done -- commit 678b234
+- **human_gate**：false
 - **前置条件**：HY-001、KB-010 完成。
 - **执行约束**：
   - 只读本地知识库，不写生产 DB。
@@ -6025,6 +6281,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：TA 分析报告中新增“半年报事实对照”区块，把 Tree Work 半年报事实作为背景证据展示，但不越权改变强动作门禁。
 - **优先级**：P1
 - **状态**：done -- commit 87ebda2
+- **human_gate**：false
 - **前置条件**：HY-003、KB-003、REPORT-UX-004 完成。
 - **执行约束**：
   - 本地知识只能作为背景补充，不得替代行情/资金/公告原文。
@@ -6045,6 +6302,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：检测 Tree Work 旧研报/评分表中的核心观点是否被最新半年报事实支持、削弱或打脸，形成“反证提醒”。
 - **优先级**：P1
 - **状态**：done -- commit b5db468
+- **human_gate**：false
 - **前置条件**：HY-003、KB-007、KB-009 完成。
 - **执行约束**：
   - 不做投资结论，只做证据一致性标注。
@@ -6065,6 +6323,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：让昊天左侧候选和 TradeFlow 候选展示半年报事实摘要，并在半年报事实明显削弱逻辑时降低候选优先级。
 - **优先级**：P1
 - **状态**：done -- commit 2225e51
+- **human_gate**：false
 - **前置条件**：HY-003、H-017、KB-004 完成。
 - **执行约束**：
   - 半年报知识不能单独把弱候选提升为主候选。
@@ -6085,6 +6344,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：让 investment-controller 的盘前/盘后 briefing 能读取半年报事实摘要和反证提醒，但只做调度提醒，不替 TA 下结论。
 - **优先级**：P2
 - **状态**：done — base commit `5463b16`；24 小时去重、冲突降级与混合 fresh/conflict 补修已通过最终 Codex review
+- **human_gate**：false
 - **前置条件**：HY-004、IC-TA-004、KB-006 完成。
 - **执行约束**：
   - 不直接输出补仓/清仓等动作。
@@ -6105,6 +6365,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：端到端验收 Tree Work 半年报 wiki → TA 报告 → TradeFlow 候选 → investment-controller briefing 的整条链路。
 - **优先级**：P2
 - **状态**：done — HY-008-20260713-190756，24 tests passed
+- **human_gate**：false
 - **前置条件**：HY-004、HY-005、HY-006、HY-007 完成。
 - **执行约束**：
   - fixture/dry-run，禁止 live LLM。
@@ -6125,6 +6386,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复自动开发中 Codex review 过长或卡住时的收口策略，避免 review 进程本身阻塞后续任务或留下锁/脏状态。
 - **优先级**：P1
 - **状态**：done -- commit f06793e
+- **human_gate**：false
 - **前置条件**：AUTO-004 完成。
 - **背景**：复杂文档/代码 review 可能超过 5 分钟；如果外层 timeout 先杀进程，容易留下半成品、锁文件和未归档 review。
 - **执行约束**：
@@ -6146,6 +6408,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 HY 系列准备不依赖真实知识库变动的半年报 fixture 样本，提前固定字段、状态和失败路径。
 - **优先级**：P1
 - **状态**：done [PASS_UNREVIEWED]
+- **human_gate**：false
 - **前置条件**：KB-002、KB-012 完成。
 - **执行约束**：
   - 不修改 `~/Documents/knowledge/`。
@@ -6166,6 +6429,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：建立本地知识和 TA 报告引用来源的可信度分层，明确公告/财报原文、券商研报、媒体观点、用户笔记的使用边界。
 - **优先级**：P1
 - **状态**：done — Codex review 补修完成，91 KB-014 tests + 581 KB 组合回归通过
+- **human_gate**：false
 - **前置条件**：DATA-025、KB-002 完成。
 - **执行约束**：
   - 不抓取新研报正文。
@@ -6186,6 +6450,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 DATA-025 基础上扩展免费源 smoke，覆盖研报元数据、公告/半年报披露、接口空结果和失败原因归因。
 - **优先级**：P2
 - **状态**：done — commit 559e95b + 4e7f5d3；Codex review 通过，103 tests passed
+- **human_gate**：false
 - **前置条件**：DATA-023、DATA-025 完成。
 - **执行约束**：
   - 默认 fixture/dry-run，不做大批量抓取。
@@ -6206,6 +6471,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：扩展 REPORT-UX-004 的回放范围，验证本地知识/研报关注度/未来半年报事实不会把最终动作重新压成笼统“观察”。
 - **优先级**：P2
 - **状态**：done -- commit 4c91d02
+- **human_gate**：false
 - **前置条件**：REPORT-UX-004、KB-003 完成。
 - **执行约束**：
   - 不改 prompts。
@@ -6226,6 +6492,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 Tree Work 已消化研报中的“观点、事实、预测、风险、待验证事项”拆成 TA 可消费的结构化摘要，避免研报观点被误当成公告/财报事实。
 - **优先级**：P1
 - **状态**：done -- commit d3ecc0f
+- **human_gate**：false
 - **前置条件**：KB-014、KB-003、HY-001 完成。
 - **执行约束**：
   - 只读 `~/Documents/knowledge/`，不得修改知识库。
@@ -6249,6 +6516,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：当多份研报涉及同一只股票时，聚合它们的一致性、分歧点、过期风险和重复覆盖度，形成“研报共识/分歧矩阵”。
 - **优先级**：P1
 - **状态**：done -- commit 7e1c6af
+- **human_gate**：false
 - **前置条件**：KB-015、KB-007、KB-009 完成。
 - **执行约束**：
   - 不把“多份研报提及”直接等同于买入信号。
@@ -6269,6 +6537,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用 KB-015 的研报观点结构和 HY-003 的半年报事实表做交叉审计，标记“已被事实支持/削弱/打脸/仍待验证”的观点。
 - **优先级**：P1
 - **状态**：done -- commit 0f8789b
+- **human_gate**：false
 - **前置条件**：KB-015、HY-003、KB-014 完成。
 - **执行约束**：
   - 只做证据一致性审计，不输出交易动作。
@@ -6289,6 +6558,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 KB-016 共识矩阵和 KB-017 事实审计之上，按时间还原同一股票核心观点如何被强化、削弱、反转或自然过期，避免只看最新一篇研报丢失上下文。
 - **优先级**：P1
 - **状态**：done -- commit 0879941
+- **human_gate**：false
 - **前置条件**：KB-015、KB-016、KB-017 完成。
 - **执行约束**：
   - 不调用 live LLM，不抓取新研报正文。
@@ -6329,6 +6599,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 fixture 验收之后，对 `~/Documents/knowledge/` 做一次只读 smoke，验证真实研报/半年报能否贯穿索引、共识、反证、报告区块和 briefing 契约。
 - **优先级**：P2
 - **状态**：done — 代码已提交、只读 smoke exit 0（日报 `docs/knowledge_reports/research_mainline_acceptance-2026-09-11.md`，4 条知识库侧 findings 已记录）；Codex review PASS（2026-09-12 统一复审放行）（运行档案 `docs/task_runs/V-014-20260911-000000/`）
+- **human_gate**：false
 - **depends_on**：HY-009-R1, UI-014-R1, HY-008, KB-016, KB-017, KB-018
 - **auto_release**：true
 - **允许修改**：本任务只读验收脚本、隔离测试、`docs/knowledge_reports/` 与任务档案；业务缺陷记录为 finding，不在验收任务中跨范围改代码。
@@ -6352,6 +6623,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：面向半年报集中披露期，把 `inbox/raw/wiki` 的新增、已消化、重复、缺字段和待更新资料整理为可回查的增量摄取清单，避免同一研报重复消化或遗漏。
 - **优先级**：P2
 - **状态**：done — commit 1273118（67 tests passed，ZCode dry-run 验证幂等，真实知识库 total=327/new=9/duplicate=8/needs_metadata=283/stale=27/conflict=0）
+- **human_gate**：false
 - **前置条件**：KB-005、KB-010、KB-012 完成。
 - **执行约束**：
   - 只读 `~/Documents/knowledge/`，不得移动、改写或删除 Tree Work 文件。
@@ -6372,6 +6644,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为单只股票提供统一的证据查询契约，把 KB-016 共识矩阵、KB-017 citation 审计、KB-018 观点时间线和 HY-003 半年报事实聚合到一个只读响应中。
 - **优先级**：P2
 - **状态**：done -- commit 77c8921
+- **human_gate**：false
 - **前置条件**：KB-016、KB-017、KB-018、HY-003 完成。
 - **执行约束**：
   - 不调用 LLM、不抓取正文、不写数据库；只返回摘要、状态、指标和来源路径。
@@ -6412,6 +6685,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把持仓、观察仓和昊天候选映射到半年报知识覆盖状态，输出“哪些票已有新事实、哪些仍缺半年报、哪些存在冲突或待 Tree Work 消化”的优先清单。
 - **优先级**：P2
 - **状态**：done -- commit 1b1b639
+- **human_gate**：false
 - **前置条件**：HY-003、HY-007、TRACK-001 完成；HY-009 完成后再补增量冲突字段，不阻塞本任务基础版。
 - **执行约束**：
   - 只读持仓/观察仓/候选和本地知识，不写生产数据库、不调用 LLM。
@@ -6432,6 +6706,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：对 KB-019/KB-020/UI-014/HY-010 做最终 fixture + 真实知识库只读验收，确认半年报集中导入时链路可用、可追溯、不会影响交易动作。
 - **优先级**：P2
 - **状态**：done — 代码已提交、fixture e2e 10 passed + 真实 smoke PASS；修复轮 1+2 完成（P1 空库误判 + P1 结构化失败门禁），Codex review PASS（2026-09-12 复审放行）（报告 `docs/knowledge_reports/research-operations-acceptance-2026-09-12.md`，运行档案 `docs/task_runs/V-015-20260911-000000/`）
+- **human_gate**：false
 - **depends_on**：V-014, KB-019, KB-020, UI-014-R1, HY-010
 - **auto_release**：true
 - **允许修改**：本任务端到端测试、隔离 fixture、验收报告和任务档案；真实资料只读，不写外部项目。
@@ -6455,6 +6730,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：让任务领取器真正理解依赖关系，避免把尚未满足前置条件的下游任务提前标成 ready，也避免前项完成后仍需人工改状态。
 - **优先级**：P1
 - **状态**：done — 依赖领取、自动解锁、dry-run 与显式状态优先级均已闭环；最终补修 `623f45c`
+- **human_gate**：false
 - **前置条件**：AUTO-006 完成。
 - **执行约束**：
   - 不降低 dirty-tree、测试、Codex review、失败即停四道门禁。
@@ -6475,6 +6751,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：基于现有 `local_knowledge_summary` 与 `half_year_facts_summary`，在 TA 报告中清晰显示“用了哪些本地资料、资料是否过期/冲突、还缺什么”，不等待新的聚合 API。
 - **优先级**：P2
 - **状态**：done -- commit b4fa3bc
+- **human_gate**：false
 - **前置条件**：KB-011、HY-004、REPORT-UX-005 完成。
 - **执行约束**：
   - 复用 ReportViewer，不新增重型页面；不展示长正文。
@@ -6495,6 +6772,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在大量半年报进入 Tree Work 前，对报告期、披露日期、修订版本、symbol/name 和来源类型做轻量校验，阻止错期、未来日期和修订稿覆盖原稿等元数据污染。
 - **优先级**：P2
 - **状态**：done — 超时半成品已人工收口；366 项定向/回归测试通过，真实知识库 115 页只读 smoke 无 HYM 误报且前后哈希一致，独立 Codex review 无 correctness finding
+- **human_gate**：false
 - **前置条件**：HY-001、KB-014、KB-002 完成。
 - **执行约束**：
   - 只做 lint/sanity，不修改知识库文件，不调用 LLM。
@@ -6519,6 +6797,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为基本面分析建立权威、结构化、可追溯的标的身份契约；公司画像缺失或代码/名称/交易所冲突时停止商业模式分析，禁止模型从财务特征猜行业。
 - **优先级**：P0
 - **状态**：done — 本轮直接开发，待专项 Codex review/提交
+- **human_gate**：false
 - **前置条件**：DATA-004、E-002、KB-014 完成。
 - **depends_on**：DATA-004, E-002, KB-014
 - **auto_release**：false
@@ -6542,6 +6821,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把利润表/现金流量表的累计期与资产负债表的时点口径结构化，所有同比、环比和单季度值由程序计算，禁止将年度累计值直接当 Q4。
 - **优先级**：P0
 - **状态**：done — 本轮直接开发，待专项 Codex review/提交
+- **human_gate**：false
 - **前置条件**：DATA-004、HY-011 完成。
 - **depends_on**：DATA-004, HY-011
 - **auto_release**：false
@@ -6565,6 +6845,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为收入、毛利率、利润、现金流和负债异常建立“公司解释优先”上下文，识别净额法/总额法、主要责任人/代理人、预收款、合同负债和集中交付；无强来源时只输出“原因未确认”。
 - **优先级**：P0
 - **状态**：done — 本轮直接开发，待专项 Codex review/提交
+- **human_gate**：false
 - **前置条件**：FUND-001、FUND-002、KB-014、HY-003 完成。
 - **depends_on**：FUND-001, FUND-002, KB-014, HY-003
 - **auto_release**：true
@@ -6587,6 +6868,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把现有空调用的 C-006 财务异常检测接入结构化事实，并增加身份、期间、计算和因果声明门禁；基础语义失败时报告必须进入 `NEEDS_REVIEW/INVALID`，不能只禁止强动作。
 - **优先级**：P0
 - **状态**：done — 本轮直接开发，待专项 Codex review/提交
+- **human_gate**：false
 - **前置条件**：FUND-001、FUND-002、FUND-003、C-006、D-002 完成。
 - **depends_on**：FUND-001, FUND-002, FUND-003, C-006, D-002
 - **auto_release**：true
@@ -6609,6 +6891,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：记录每个 Agent 实际使用的 provider、模型、tier、运行时间和输入证据状态，使事后可以确认“哪一个模型基于哪些数据生成了哪一段报告”。
 - **优先级**：P1
 - **状态**：done — 本轮直接开发，待专项 Codex review/提交
+- **human_gate**：false
 - **前置条件**：PERF-003、DATA-004 完成。
 - **depends_on**：PERF-003, DATA-004
 - **auto_release**：false
@@ -6630,6 +6913,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：对 FUND-001~005 做端到端回放，证明系统能拒绝“真数字 + 假公司/假期间/假原因”，再决定是否需要更换基本面模型。
 - **优先级**：P1
 - **状态**：done — 本轮直接开发，待专项 Codex review/提交
+- **human_gate**：false
 - **前置条件**：FUND-001、FUND-002、FUND-003、FUND-004、FUND-005 完成。
 - **depends_on**：FUND-001, FUND-002, FUND-003, FUND-004, FUND-005
 - **auto_release**：true
@@ -6654,6 +6938,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复公司画像只支持 Markdown 表格、无法消费 `cn_astock` 列表格式，以及常用主源缺主营业务导致 A 股长期全量降级的问题。
 - **优先级**：P0
 - **状态**：done — 真实巨潮宽表、主源全失败 fallback、跨源冲突截断、占位符容错和字段优先级均已通过对抗复审
+- **human_gate**：false
 - **预计耗时**：20-30 分钟（仅 Round 4 收口，不扩大范围）
 - **depends_on**：FUND-001
 - **auto_release**：false
@@ -6675,6 +6960,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把当前“公告出现任意关键词即可放行整段解释”改成 claim-level 证据绑定，防止无关合同负债公告放行“原材料下降/化工旺季/净额法”等错误叙事。
 - **优先级**：P0
 - **状态**：done — `aac9add` + `f5fc13f`，由 FUND-003A-B commit `2d98abc` 完成复审收口
+- **human_gate**：false
 - **预计耗时**：35-45 分钟
 - **depends_on**：FUND-001A, FUND-003, KB-014
 - **auto_release**：true
@@ -6692,6 +6978,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：收口 `aac9add` + `f5fc13f` 的复审问题，将证据方向、否定和因果关系从 entry 全局属性下沉到具体术语及每次出现，防止多指标/多句子误绑定。
 - **优先级**：P0
 - **状态**：done — commit `2d98abc`；72 项专项、271 项聚焦回归通过，Codex review 无 P0/P1/P2 correctness finding
+- **human_gate**：false
 - **预计耗时**：35-50 分钟
 - **depends_on**：FUND-001A
 - **auto_release**：true
@@ -6709,6 +6996,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 C-006 按指标各取最新值导致收入、成本、资产和负债跨日期或跨累计/单季度口径混算的问题。
 - **优先级**：P0
 - **状态**：done -- commit 33fa819
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：FUND-002, FUND-003A-B
 - **auto_release**：true
@@ -6726,6 +7014,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把语义门禁从最终 Risk Judge 前移到基本面 Agent 输出后；无效基本面不得继续污染 Bull/Bear、Research Manager、Trader 和记忆。
 - **优先级**：P0
 - **状态**：done -- commit d250dd8
+- **human_gate**：false
 - **预计耗时**：40-50 分钟
 - **depends_on**：FUND-001A, FUND-003A-B, FUND-004B, FUND-004
 - **auto_release**：true
@@ -6742,6 +7031,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复 `actual_model=requested_model` 的静态回填，补齐真实运行模型、fallback 和运行时间证据。
 - **优先级**：P1
 - **状态**：done -- commit fad65d9
+- **human_gate**：false
 - **预计耗时**：25-35 分钟
 - **depends_on**：FUND-004A, FUND-005, PERF-003
 - **auto_release**：true
@@ -6755,6 +7045,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用真实 provider 输出形态和完整 LangGraph 顺序重验 FUND 补修链；这是 live 603629 前的唯一放行门。
 - **优先级**：P1
 - **状态**：done -- commit 3655339
+- **human_gate**：false
 - **预计耗时**：40-50 分钟
 - **depends_on**：FUND-001A, FUND-003A-B, FUND-004A, FUND-004B, FUND-005A
 - **auto_release**：true
@@ -6771,6 +7062,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 603629 及跨行业财报回放中已经暴露的错误模式固化为确定性基准集和回归报告，使后续 provider、解析器或模型路由调整都能先证明没有重新引入"数字大体正确、因果解释错误"的故障。
 - **优先级**：P2
 - **状态**：done -- commit 208bd4f
+- **human_gate**：false
 - **预计耗时**：30-40 分钟
 - **depends_on**：FUND-006A
 - **auto_release**：true
@@ -6824,6 +7116,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 SCORE-001 loader 验收后，把只读摘要接入 KB-020 聚合响应、TA metadata 和 TradeFlow candidate detail；本任务只透传研究卡，不参与候选原分、动作或阶段计算。
 - **优先级**：P1
 - **状态**：done -- commit f366724
+- **human_gate**：false
 - **前置条件**：SCORE-001、KB-020 完成。
 - **depends_on**：SCORE-001, KB-020
 - **auto_release**：true
@@ -6844,6 +7137,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 TradeFlow 已有技术、资金、事件、拥挤/过热、触发距离和赔率字段组合成独立 `entry_timing` 评分卡，禁止另造一套行情和资金计算。
 - **优先级**：P1
 - **状态**：done -- commit 594d742
+- **human_gate**：false
 - **前置条件**：SCORE-001、TF-QUALITY-004、TF-RISK-001 完成。
 - **depends_on**：SCORE-001, TF-QUALITY-004, TF-RISK-001
 - **auto_release**：true
@@ -6865,6 +7159,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：基于账户权限、真实持仓、可用现金、行业集中度、标的流动性和风险预算生成独立 `portfolio_fit`，回答“这只票是否适合当前账户参与”。
 - **优先级**：P1
 - **状态**：done -- commit cd6bb36
+- **human_gate**：false
 - **前置条件**：SCORE-001、C-002、TF-RISK-001、IC-TA-001 完成。
 - **depends_on**：SCORE-001, C-002, TF-RISK-001, IC-TA-001
 - **auto_release**：true
@@ -6886,6 +7181,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把研究证据、TradeFlow 时机、账户适配和既有强动作门禁汇总成单一 `vetoes` 裁决层；评分再高也不得绕过否决项。
 - **优先级**：P0
 - **状态**：done — Codex review PASS（2026-09-13 第三轮复审放行，无 P0/P1/P2 correctness finding）。三轮复审：第一轮 3×P1+1×P2+2 复现 → 修复轮 1（6c11975）；第二轮 2×P2 → 修复轮 2（215f77f）；第三轮 PASS。实现 `unified_veto_gate.py` + 39 项测试；运行档案 `docs/task_runs/SCORE-004-20260913-025704/`（旧空运行档案保留于 docs/task_runs/SCORE-004-20260728-190004）
+- **human_gate**：false
 - **前置条件**：SCORE-002、SCORE-003、D-002、D-003、PLAYBOOK-001 完成。
 - **depends_on**：SCORE-002, SCORE-003, D-002, D-003, PLAYBOOK-001
 - **auto_release**：true
@@ -6909,6 +7205,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在 SCORE-004 后，把研究分、入场时机、组合适配、分数变化和否决结果映射到 PLAYBOOK-001 七阶段，同时保留 WAIT/ENTER/HOLD/REDUCE/EXIT 为底层兼容动作。
 - **优先级**：P1
 - **状态**：done（2026-09-16 第十五轮 Codex 独立 review PASS；最终修复 commit `7821393`；专项 148 passed、PLAYBOOK-001/SCORE-004 交叉回归 309 passed、`git diff --check` 通过）
+- **human_gate**：false
 - **前置条件**：SCORE-004、PLAYBOOK-001、DECISION-004 完成。
 - **depends_on**：SCORE-004, PLAYBOOK-001, DECISION-004
 - **auto_release**：true
@@ -6951,12 +7248,14 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### AUTO-009: 人工阻塞状态解析 fail-closed 补修（P1）
 - **描述**：补修 2026-10-02 项目审计 F10，阻止状态说明里的“闭环/已由/✓”把人工阻塞误分类为 done，导致依赖下游绕过人工确认。
 - **优先级**：P1
-- **状态**：blocked-human — NEEDS_HUMAN；修复轮 5（2026-12-10 21:3x 至 2026-12-11 00:5x，孟特批一轮）第 4 轮独立复审 FAIL（P0=0、P1=0、P2=3、P3=5），按规则再次停下等人工；候选改动与迁移后的任务池仍留在工作树，未提交代码
+- **状态**：done — 2026-12-14 孟特批放行：候选按第 4 轮复审时的样子入库；复审结论仍是 FAIL（P2=3、P3=5），未改判，三条 P2 记为已知残余（见下方记录）
 - **历史状态原文（2026-10-09 至 2026-12-09，前缀为 blocked-human）**：NEEDS_HUMAN；三轮独立复审均 FAIL，未验收通过；2026-10-09 Codex 已选择 ADR-008 的 B+C，设计阻塞已解决，但原一小时预算到界，等待新执行预算授权。17f4c62/1e0ff1b/d787bf4 与 ab883f4 现场保留。（2026-12-07 归档勘误：本行原写“SCORE-005A 修复轮 6 未领取”已过期——修复轮 6 已于 2026-10-17 独立复审 PASS 标 done，提交 6c5ec7f；第四轮 ADR-008 实现仍未开工，resolver 停在 d787bf4。会话归档见 docs/reviews/session-archive-20261207-score005a-auto009.md）
 - **修复轮 4 记录（2026-12-09 13:23 至 2026-12-10 01:10，前缀为 in_progress）**：ADR-008 B+C 的实现与真实池迁移已完成，候选改动（解析器、循环脚本、四个测试文件、协议文档、迁移后的任务池）留在工作树，未验收、未提交代码；四个测试文件共 501 条全绿。独立复审三轮均 FAIL（第 1 轮 P1=1、P2=5、P3=6；第 2 轮 P1=1、P2=2、P3=9；第 3 轮 P1=1、P2=2、P3=5），两轮修复名额用完。第 3 轮剩余的阻断级问题：开头列表之外的字段样子的行被静默忽略——后写的人工门禁、依赖、状态行不生效，相对 HEAD 是放行方向的回归；缩进的围栏或 HTML 块开头行被跳过后，其中顶格的示例行会被当成字段；release 翻转与 migrate 插行的行首锚定没有用例。详见运行档案 docs/task_runs/AUTO-009-20261209-132319/ 第 11–17 节。
 - **修复轮 5 授权（2026-12-10 21:3x）**：孟看过第 3 轮复审报告与停工汇报后回复“再批一轮修复”，授权解除人工门禁、再做一轮修复与第 4 轮独立复审；任务卡由主会话手工改回 in_progress、字段由 true 改回 false。本轮范围是第 3 轮复审的 1 条 P1、2 条 P2 与 5 条建议级里能在允许路径内修的部分；`.gitignore` 不在允许修改的路径内，临时文件残留只在解析器里修。修复与复审记录见运行档案 docs/task_runs/AUTO-009-20261209-132319/ 第 18 节起。
 - **修复轮 5 记录（2026-12-10 21:3x 至 2026-12-11 00:5x，前缀曾为 in_progress）**：按运行档案第 18 节的定案重做了字段行规则——缩进的块开头行终止开头列表；开头列表之外长得像字段的行不再静默忽略（done 卡附属文字里保留的旧字段行只提示）；标题必须与 ID 同一行；原子写在任何一步失败都清理临时文件。四个测试文件共 1114 条全绿，真实池迁移审计干净（346 张卡、可当作已完成的 314 张不变、迁移逐字节可重建）。第 4 轮独立复审 FAIL（P1=0、P2=3、P3=5），孟只批了这一轮，按规则再次停下等人工。剩余三条 P2：(1) 字段样子正则只认星号粗体一种装饰，下划线粗体、三连星号、反引号、方括号、等号分号、圆点做标记等写法的依赖行与门禁行仍被静默忽略，卡照常被领取（相对 HEAD 不是回归，只有行首零宽空格一例是）；(2) 在 done 卡的附属文字里补写 in_progress 或 blocked-human 的状态行不会收回“可作释放依据”，下游照常被释放；(3) 三处守卫没有用例——claim 对只带 stray 诊断的卡不打印 WARN、两位数字编号、下一张卡前没有空行。另有 5 条建议级：规则文档两处与行为不符（置为 in_progress 时 claim 退出码是 0；“长得像字段”的定义比正则宽）、过期锁恢复的定位正则没有跟着收紧、unknown 状态且有字段的卡没有任何提示、顶格围栏里写成整卡样子的示例会被循环脚本当真任务执行、五处报告与放宽方向的细节没有用例。报告 docs/reviews/AUTO-009-20261211-r4-independent-review.md；运行档案第 20–22 节。
-- **human_gate**：true
+- **特批放行记录（2026-12-14）**：孟在“再批一轮、特批放行、搁置”三个去向里回复“特批”，授权把候选改动按第 4 轮复审时的样子提交，三条 P2 记为已知残余。第 4 轮独立复审的结论仍是 FAIL（P0=0、P1=0、P2=3、P3=5），没有改判。任务卡由主会话用解析器的 `write-status` 写成 done，字段依据这次授权由 true 改回 false。提交前重跑四个测试文件（1114 条全绿）与真实池只读审计（354 张卡零诊断），经过见运行档案 docs/task_runs/AUTO-009-20261209-132319/ 第 23 节。
+- **已知残余（特批放行时未修）**：就是上一条列出的三条 P2 与 5 条建议级，建议的修法在运行档案第 22 节。在补修之前写卡要避开前两条：状态行、依赖行、门禁行都用规范写法（第 0 列的 `- **字段**：`，星号粗体），不写下划线粗体、三连星号、反引号、方括号这些装饰，行首不留零宽字符；不在 done 卡的附属文字（`####` 或 `---` 之后）里补写状态行。第三条是用例缺口，代码本身是对的。规则文档里“长得像字段”的定义比正则宽、“置为 in_progress 时 claim 以退出码 1 停住”与行为不符（实际是退出码 0、只有一行提示），也在这批残余里。
+- **human_gate**：false
 - **depends_on**：AUTO-008
 - **auto_release**：false
 - **预计耗时**：45-75 分钟（B+C 实现、受控迁移及隔离回归重估；review 等待另计，不续用原预算）。
@@ -6981,6 +7280,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把 SCORE-005 的纯函数裁决器接入 TA 报告与 TradeFlow 候选详情的只读服务链，确保生产响应使用同一个七阶段真源，不在 service 层复制阈值或重新解释四卡。
 - **优先级**：P1
 - **状态**：done — 2026-10-17 独立复审 PASS（修复轮 6 闭环；门禁 284/449/311 + 对抗探针通过；复审通道与实现方分离）。历史授权说明：2026-10-16 曾为 blocked-review（Codex 通道 400），以队列/179a 与当日复审收口为准；禁止按过期详情状态再次领取
+- **human_gate**：false
 - **前置条件**：SCORE-005、SCORE-001B、SCORE-002、SCORE-003 完成。
 - **depends_on**：SCORE-005, SCORE-001B, SCORE-002, SCORE-003
 - **auto_release**：true
@@ -7026,6 +7326,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为七阶段裁决结果补齐可选 API schema、报告持久化与读取往返，保证已裁决字段不会在保存、列表、详情或重启后丢失，也不会被读取层二次重算覆盖。
 - **优先级**：P1
 - **状态**：done — 2026-10-19 round1 独立复审 PASS（zhipu/glm-5.3 只读对抗复审，无 P0/P1/P2，4 条 P3 建议记入任务档案）
+- **human_gate**：false
 - **前置条件**：SCORE-005A、DECISION-004 完成。
 - **depends_on**：SCORE-005A, DECISION-004
 - **auto_release**：true
@@ -7046,6 +7347,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在现有报告详情与 TradeFlow 候选详情中展示七阶段、动作语义、否决原因和升级/降级/证伪条件，让用户能看懂“为什么现在观察、何时升级、什么情况退出”。
 - **优先级**：P1
 - **状态**：done — 2026-10-20 独立复审 round1 FAIL（P1：TradeFlow response schema 在 HTTP 边界剥离字段）→ R1 修复后主控复核 PASS，见 docs/reviews/SCORE-005C-20261020-round1-R1-PASS.txt 与 docs/task_runs/SCORE-005C-20261020-190000/。历史授权说明：详情曾误留可领取态；以队列表 179c 与复审 PASS 为准，禁止再领取已完成的 SCORE-005C
+- **human_gate**：false
 - **前置条件**：SCORE-005B、UI-014-R1 完成。
 - **depends_on**：SCORE-005B, UI-014-R1
 - **auto_release**：true
@@ -7065,6 +7367,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：用版本化 fixture 串起四卡、SCORE-004 veto、SCORE-005 resolver、服务接线、持久化/API 与前端 view-model，证明整条七阶段链在缺数据和冲突场景下不会 fail-open。本任务只验 fixture 链，不冒充 SCORE-006 的真实知识快照验收。
 - **优先级**：P1
 - **状态**：done — 2026-10-21 主控复核 PASS（fixture-only；后端门禁 350 + 前端 vitest 223 + build ✓；见 docs/reviews/SCORE-005D-20261021-主控复核-PASS.txt 与 docs/knowledge_reports/score005d-fixture-e2e-acceptance-2026-10-21.md）。历史授权说明：详情曾误留 blocked-auto；队列表 179d 已于 c5b1ce5 置 done，不得重新开发或领取 C/D
+- **human_gate**：false
 - **前置条件**：SCORE-005C、V-015 完成。
 - **depends_on**：SCORE-005C, V-015
 - **auto_release**：true
@@ -7084,6 +7387,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：从知识快照读取到 TradeFlow 评分、账户适配、硬门禁、七阶段、TA 报告/API/前端做完整回放，证明分层职责和失败降级真实生效。
 - **优先级**：P1
 - **状态**：in_progress — 2026-12-07 独立复审第 1 轮 FAIL（无 P0/P1，3 条已确认 P2：真实知识库 15 个标的的旧正式命名快照从可读变成 FAILED、候选列表路径裁决输入不完整且与详情不一致、三项确认事实仍无生产者且自动分析入口不传；另有 8 条 P3），报告见 `docs/reviews/SCORE-006-20261207-independent-review.md`；修复与处置（2026-12-08）：P2-2 已修复并经主会话核验（列表路径不再注入裁决，新增回归，门禁 556 passed）；P2-1 用户授权主会话把 14 个旧契约快照迁入知识库 `legacy/`（42 个文件迁移前后哈希一致，TA 侧只读复核 14 个标的由 FAILED 变为 NORMAL_NO_DATA）；P2-3 用户决定接受为已知缺口并立 `SCORE-007`（proposed）。三项处置经第 2 轮独立复审逐条判定成立（2026-12-08）：第 2 轮 **PASS**，无 P0–P2，13 条建议级，报告 `docs/reviews/SCORE-006-20261208-r2-independent-review.md`；候选已于 2026-12-08 非验收提交（`c18e9a6`），任务保持 in_progress，不代表验收通过。注意：不带 trusted key 时候选对 603127.SH、603629.SH 返回 FAILED / `FORMAL_KEY_UNAVAILABLE`（基线 HAS_DATA / LOW_CONFIDENCE），线上生效前需配置快照验签密钥。2026-12-07 用户授权在现有工作树续做并收口：独立对抗复审改由 `independent-reviewer`（GLM-5.4，只读，全新上下文）执行，主会话逐条复核；复审 PASS 且无 P0/P1/P2 后允许非验收提交（代码入库、任务保持 in_progress、不代表验收）；证据门禁见下方「证据门禁（2026-12-07 调整）」。历史：2026-11-04 单任务领取，基线 `c5b1ce5`，释放证据见 `docs/knowledge_reports/score006-release-request-2026-11-04.md`；11-04 独立复审 FAIL（两条 P1、一条 P2），两条 P1 已经同日回执复核，P2 接线补修于 11-05 实现、尚待复审；运行档案见 `docs/task_runs/SCORE-006-20261104-104552/task.md`，验收记录见 `docs/knowledge_reports/research-score-integration-acceptance-2026-11-04.md`。
+- **human_gate**：true
 - **前置条件**：SCORE-005、REPORT-UX-006、V-014 完成；ZC-RS-005 与 ZC-RS-006 由 ZCode 交付并提供至少一份真实快照，经人工确认。 — **2026-11-04 更新**：机器依赖已 done；真实快照 `603127.SH.20261029.v02` 已用户批准 publish（见释放申请）。
 - **depends_on**：SCORE-005, REPORT-UX-006, V-014
 - **auto_release**：false
@@ -7109,6 +7413,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：SCORE-001/001B 的 3 条测试依赖真实“现在”作分析时间，而夹具 as_of 固定为 2026-07-13；loader 的 120 天过期安全网使它们自 2026-11-11 起必然得到 STALE。只改测试，让这 3 条不再依赖真实日历；不改生产 loader，不放宽过期阈值。
 - **优先级**：P1
 - **状态**：done — 2026-12-07 独立复审 PASS（无 P0/P1/P2，4 条 P3：2 条已修、1 条为档案收口、1 条为范围外观察）；门禁 555 passed（隔离环境），`git diff --check` 通过。档案见 `docs/task_runs/SCORE-001-R2-20261207-201239/task.md`。历史说明：2026-12-07 20:12 用户授权立项并领取，基线 `c5b1ce5`。
+- **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
@@ -7182,6 +7487,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 OpenClaw 自动开发建立每日/每轮固定巡检清单，先检查项目状态、敏感风险、测试健康和 token/API 消耗风险，再决定是否进入代码开发。
 - **优先级**：高
 - **状态**：done — commit 2e0c946
+- **human_gate**：false
 - **执行时机**：
   - 每次 OpenClaw 自动开发开始前
   - OpenCode/OpenClaw 完成代码修改后
@@ -7210,6 +7516,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：为 TradeFlow 候选池接入真实公告/新闻事件源，支持公告、业绩预告、回购、增持、中标/订单、并购/重组、监管处罚等事件输入。
 - **优先级**：高
 - **状态**：done — 由 `b5131cd` + `3b232a3` 完成事件源与候选扫描接入
+- **human_gate**：false
 - **实现要点**：
   - 优先接入 AKShare 公告/业绩预告/回购/增持等结构化接口；接口不稳定时保守降级，不伪造事件。
   - 接入东财新闻关键词匹配，先做规则分类，不调用外部 LLM。
@@ -7225,6 +7532,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在不做全市场扫描的前提下，先对小范围股票池做候选发现，验证策略误报率和运行成本。
 - **优先级**：高
 - **状态**：done — commit 84813df
+- **human_gate**：false
 - **实现要点**：
   - 先支持手动行业池/自选池/持仓池扫描，不直接扫全 A 股。
   - 行业池优先选择 1-2 个申万二级行业试点。
@@ -7239,6 +7547,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：新增资金异动候选池，将主力资金连续流入、资金占比异常、个股/板块资金共振作为候选入池信号。
 - **优先级**：中
 - **状态**：done — commit 7c825f4
+- **human_gate**：false
 - **实现要点**：
   - 使用近 5-20 日个股资金流，校验单位和字段来源。
   - 个股资金与板块资金分开记录，禁止混用。
@@ -7251,6 +7560,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：把已完成的事件源模块纳入小范围 Discovery 和 Daily Plan，使公告、回购、评级等事件能在不全市场扫描的前提下自动进入候选池。
 - **优先级**：高
 - **状态**：done — commit 6944b2c
+- **human_gate**：false
 - **前置条件**：`N-001`、`N-004`、`T-002` 完成。
 - **执行约束**：
   - 不做全市场扫描；只在指定 symbols、自选池、持仓池、手动行业池或事件源返回的小范围内运行。
@@ -7272,6 +7582,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：修复事件源子 fetch 函数吞掉 AKShare/network 异常后，`fetch_daily_events_detailed()` 仍把结果标成 `OK` 的问题。
 - **优先级**：P1
 - **状态**：done — commit 0fc5552
+- **human_gate**：false
 - **前置条件**：`T-006`、`M-008` 完成。
 - **执行约束**：
   - 不做全市场扫描。
@@ -7295,6 +7606,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：在不启用真实盘中盯盘的情况下，用 fixture 回放验证 Observe 状态机、signals 落库、API 和前端显示一致，避免候选池有票但盘中观察页空白或状态断裂。
 - **优先级**：P2
 - **状态**：done（2026-06-08，commit f1bfd54 + 056a072）
+- **human_gate**：false
 - **前置条件**：`TF-OBS-001`、`UI-004` 完成 ✓。
 - **执行约束**：
   - 不启动真实 scheduler。
@@ -7326,6 +7638,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：对候选池做盘中低频触发检查，发现突破触发价、跌破失效价、异常放量等事件。
 - **优先级**：P1（本轮提升；用户反馈盘中观察无数据/需手动执行，阻塞 TradeFlow 日常使用）
 - **状态**：done — commit 6b9cb02
+- **human_gate**：false
 - **前置条件**：`TF-OBS-001`、`T-008` 完成 ✓。
 - **实现要点**：
   - 默认静默，只在触发条件满足时记录 signal。
@@ -7339,6 +7652,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **描述**：复盘候选池信号是否有效，记录命中率、误报率、继续观察/移除理由。
 - **优先级**：P1（本轮提升；用户反馈盘后 Review 无数据，阻塞候选池质量闭环）
 - **状态**：done — commit 6b9cb02
+- **human_gate**：false
 - **前置条件**：`M-007`、`T-008`、`V-005` 完成 ✓。
 - **验证方式**：
   - 每日可输出候选复盘表。
@@ -7354,6 +7668,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **背景**：603256.SH、002353.SZ、002138.SZ 暴露同类问题——基本面分析师孤立偏多时，研究经理缺少显式降权机制，导致最终结论可能被单点意见带偏
 - **优先级**：P1
 - **状态**：done（已由 `G-003` 补修并通过测试）
+- **human_gate**：false
 - **实现要点**：
   1. 统计 7 个 analyst 的方向分布，形成结构化多数/少数结果
   2. 当出现 1 对 6 或 2 对 5 时，孤立少数意见默认降权
@@ -7372,6 +7687,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **背景**：Codex 巡检发现 5 空 / 1 多的典型场景下 `_build_consensus_block()` 返回 `None`。原因是当前实现把 0 票方向也纳入少数方向排序，导致 minority 先选到 0 票方向后直接跳过。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **执行约束**：
   - 只修 deterministic 规则与测试，不改 `tradingagents/prompts/`。
   - 保持 G-002 输出为辅助降权摘要，不直接输出强买卖建议。
@@ -7395,6 +7711,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **背景**：Codex 巡检运行 `pytest tests/test_tradeflow_*.py -q` 出现 1 个失败：`TestPlanPersistence.test_save_candidates_persisted`。已有候选对象使用默认当天日期，导致查询指定计划日期时查不到落库记录。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **执行约束**：
   - 只修 TradeFlow P0 回归，不引入真实事件源/全市场扫描。
   - 不写入生产 `tradingagents.db`。
@@ -7415,6 +7732,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **背景**：600584.SH 报告生成于 2026-05-26 收盘后，但市场/量价分析仍只使用 2026-05-25 收盘 `80.17`，未使用 2026-05-26 新浪实时行情 `88.19`。代码中 `_maybe_append_realtime_row()` 走雪接口且异常静默吞掉，而更稳定的 `get_realtime_quotes()` 已能返回当日开高低收、成交量、成交额。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **执行约束**：
   - 不改 `tradingagents/prompts/`。
   - 不写入生产 `tradingagents.db`。
@@ -7438,6 +7756,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **背景**：600584.SH 报告已入 `reports` 表，但 `result_data` 中缺少 `metadata.raw_evidence` 和完整原始行情快照。事后只能看到模型文字，无法从数据库还原模型实际使用的数据，导致“数据真伪/来源”难审计。
 - **优先级**：P0
 - **状态**：done
+- **human_gate**：false
 - **执行约束**：
   - 优先写入 `reports.result_data.metadata.raw_evidence`，暂不大规模迁移生产数据库。
   - 如需新增表，先输出迁移方案并使用安全迁移函数，不直接破坏旧表。
@@ -7461,6 +7780,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **背景**：600584.SH 报告中 `smart_money_report` 明确写近20日主力资金 ProxyError、龙虎榜未触发，但研究经理/交易员仍多次使用"主力资金净流出"作为强证据，且将 5月22日龙虎榜事实与 5月26日未查询混在一起。
 - **优先级**：P1
 - **状态**：done
+- **human_gate**：false
 - **执行约束**：
   - 不把新闻中的“资金流向日报”直接等同于个股主力资金接口。
   - 个股资金、板块资金、新闻转述资金必须分字段记录，禁止混用。
@@ -7481,6 +7801,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **背景**：600584.SH 报告中一边使用 80.17 的行情，一边在基本面估值处使用“股价假设30元”计算总市值和 PE，导致 PE 从约90倍级别错写为36倍。
 - **优先级**：P1
 - **状态**：done（已由 `G-010` 补修并通过正式测试）
+- **human_gate**：false
 - **执行约束**：
   - 不改 prompt 作为唯一方案，优先在 readiness/quality 层做 deterministic sanity check。
   - 修改后更新 `docs/DEVLOG.md`。
@@ -7513,6 +7834,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### C-002: account_capability 配置（P1）
 - **描述**：增加账户能力配置，控制可交易品种
 - **状态**：done — `tradingagents/default_config.py` 已接入 `account_capability`，既有回归持续覆盖
+- **human_gate**：false
 - **实现要点**：
   - 配置项：`can_buy_kcb`（科创板）、`can_buy_chinext`（创业板）、`can_short`（做空，默认 false）
   - 不设 `max_single_stock_position` 和 `max_daily_new_position`（交给风控 Agent 动态判断）
@@ -7612,21 +7934,25 @@ Phase 3（优化期）：C-006 + C-008
 
 ### D-001: 修正数据完整度评分 ✅ 已完成（含真证据修复）
 - **状态**：done
+- **human_gate**：false
 - **描述**：risk_manager.py 从 state 传入全部 8 项数据源；evidence 不再因报告存在就标 HAS_DATA，需匹配具体原始字段
 - **验证方式**：只有 4 个基础报告时 source_coverage=50%；纯文本报告无 OHLC 表格时 evidence 不虚高
 
 ### D-002: 强结论证据门禁 ✅ 已完成（含真降级修复）
 - **状态**：done
+- **human_gate**：false
 - **描述**：新增 source_coverage/evidence_coverage 双维度评分；get_strong_action_gate 检查 7 项条件；gate 未通过时真正移除/替换强动作文本
 - **验证方式**：coverage<70 时强动作被替换为中性表达，原关键词不再出现在最终报告
 
 ### D-003: Risk Level / Buy Level 双等级输出 ✅ 已完成（含真信号修复）
 - **状态**：done
+- **human_gate**：false
 - **描述**：Risk Level 0-4 + Buy Level 0-4；从报告文本提取 14 项交易信号传入计算；持仓未知时 gate 语义修正
 - **验证方式**：Level 4 需全部条件满足；持仓未知+无强动作时 gate 通过
 
 ### D-004: Opportunity Score 机会评分 ✅ 已完成（含真信号修复）
 - **状态**：done
+- **human_gate**：false
 - **描述**：5 维加权 Opportunity Score 0-100；从报告文本提取趋势/资金共振/催化/盈亏比/入场质量信号传入计算
 - **验证方式**：Opportunity Score=100 但 coverage<70 时 Buy Level 仍受限；正向信号文本下 Score 明显高于默认值
 
@@ -7658,6 +7984,7 @@ Phase 3（优化期）：C-006 + C-008
 - **描述**：升级 VLM 截图解析，支持识别"自选候选表格"（含核心业务、所属板块、利好度、启动时间、周期、共识度），解析结果写入 watchlist_items.notes。
 - **优先级**：P1
 - **状态**：done
+- **human_gate**：false
 - **前置条件**：现有 VLM 链路可用（TA_VLM_* 环境变量）
 - **现有链路**：`Portfolio.tsx` → `POST /v1/portfolio/parse-image` → `vlm_position_parser.py` → `vlm_service.py`
 - **实现要点**：
@@ -7680,6 +8007,7 @@ Phase 3（优化期）：C-006 + C-008
 - **描述**：按 /Users/maybee/Documents/Codex/handoffs/2026-09-05-market-facts/README.md 与 TA-PLAN.md 执行 TA-MF-01：①盘点现有 HTTP 路由、认证、行情类型、provider 能力及已发布财务/治理包，区分可复用与真实缺口；②发布 docs/contracts/market-facts-v1.md + 可验证 JSON Schema + 跨仓脱敏共享 fixture；③固化八状态与包级可用性映射、证券类型/代码映射；④冻结只读接口清单（K线复用 /v1/market/kline），禁开放任意 Tushare endpoint 透传；⑤写清边界、缓存 TTL、超时与更新时间策略。
 - **优先级**：P1
 - **状态**：done — r1 review PASS，commit e9a5d32（2026-09-08 修正：依赖解析器误将本详情行旧 blocked-review 翻回 ready，恢复真实状态；队列行本已 done）。**2026-09-12 更正**：交付物为候选契约+fixture，文档标注 FROZEN 1.0.0 属超前表述；机器侧 MANIFEST.json 与 api 自描述端点仍为 `1.0.0-candidate.1/CANDIDATE`，"已冻结"以三方一致为准，由 `TA-MF-01-FREEZE-R1` 收口（HR-MF-01 因此继续保持 blocked）
+- **human_gate**：false
 - **depends_on**：
 - **auto_release**：true
 - **预计耗时**：60-90 分钟
@@ -7694,6 +8022,7 @@ Phase 3（优化期）：C-006 + C-008
 - **描述**：消除 market-facts 契约"文档已冻结、机器契约未冻结"的三方状态冲突：文档（market-facts-v1.md）标注 `1.0.0/FROZEN`，但 MANIFEST.json 与运行端常量/自描述端点仍为 `1.0.0-candidate.1/CANDIDATE`。本任务把机器侧收敛到 FROZEN 1.0.0，并加一致性防回退测试；完成后才通知海瑞解除 HR-MF-01 阻塞。
 - **优先级**：P0（2026-09-12 用户指示由 P1 上调；预计 30-60 分钟）
 - **状态**：done（2026-09-12 条件 1-6 全部通过；后端 PID 51321→65319，未鉴权 401、一次性 JWT 鉴权 200，运行端返回 `1.0.0/FROZEN`，7 个 Schema 与 Manifest 摘要核对一致；Codex 最终复审无 P0/P1/P2 correctness finding）
+- **human_gate**：false
 - **depends_on**：TA-MF-01
 - **auto_release**：false
 - **允许修改**：`docs/contracts/schemas/MANIFEST.json`（版本/状态/哈希）、`docs/contracts/market-facts-v1.md`（仅一致性措辞，如残留"候选版"标题）、`api/main.py` 自描述端点常量（MARKET_FACTS_CONTRACT_VERSION / status）、一致性测试、任务档案、TASKS/DEVLOG。
