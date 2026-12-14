@@ -55,6 +55,7 @@ clean tree
 - 2026-12-07：Codex 订阅停用，独立复审改为 ZCode 内 `independent-reviewer`（GLM-5.4）子代理，实现改为 `flash-worker`（GLM-5.3-Flash）子代理，定义在 `.zcode/agents/`，分工细则见 `.zcode/rules/tradingagents-development.md`「模型分工」。`scripts/auto_dev_loop.sh` 仍依赖 `codex review`，停用期间不要启动。改动 `.zcode/agents/` 后先各派一次只读冒烟确认子代理已加载（2026-12-07 实测新建定义会热加载进当前会话；派发报 agent type not found 时新开会话）。
 - 2026-12-09：任务卡新增机器字段 `human_gate`（ADR-008）。人工门禁、可领取条件、状态写入协议与释放规则见 `.zcode/rules/tradingagents-development.md`「任务状态与人工门禁」；解析器缺失时不再回退旧 picker，`claim` 或 `release` 退出码非 0 即停止。
 - 2026-12-10：字段行规则补严——缩进的代码块、HTML、标题行会终止开头列表；列表之外长得像字段的行不再静默忽略（记诊断 `stray_field_line`，卡片不可用；done 卡历史说明里的旧字段行只提示）。细则仍见规则文档「任务状态与人工门禁」。
+- 2026-12-14：AUTO-009 已由孟特批放行入库（`dc9f7fd`），复审结论仍是 FAIL，三条 P2 记为已知残余（见 `docs/TASKS.md` 的 AUTO-009 卡、规则文档「任务状态与人工门禁」里的残余说明与 `docs/DECISIONS.md` ADR-008）。写卡时状态、依赖、门禁三行用规范写法，不放在 done 卡的附属文字里。自动开发每天 14:00–18:00 不开工，见 `AGENTS.md`「自动开发避开高峰时段」。
 - 2026-09-10 已释放 C-001-R1，后续七项按 `docs/TASKS.md` 新批次依赖领取；每次启动仍须重新运行解析器核对实时状态。
 - 连续开发会增加本地提交，push 仍由用户决定。
 - 重复任务详情已改为历史说明；历史实现提交不等于补修验收通过，按 `-R1` 当前任务卡执行。
