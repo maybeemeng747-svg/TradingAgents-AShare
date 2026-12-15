@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-013 原型补丁：在仓库外副本上落源文件、旧测试与文档的改动。
+
+每处替换都断言旧文本恰好出现一次；任何一处对不上就整体退出，不写文件。
+用法：python patch_proto.py <copy_root>
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+
+
+def rep(rel: str, old: str, new: str, count: int = 1) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == count, f"{rel}: expected {count} occurrence(s), found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── tradingagents/tradeflow/strategy_config.py ──
+
+rep(
+    "tradingagents/tradeflow/strategy_config.py",
+    '''    # [CONFIG-DS-SCHEDULE-R1] DeepSeek stays blocked by default (explicit
+    # authorization + paid-model protection). The block can ONLY be lifted
+    # through the switch below — no code path may unblock it implicitly.
+    deep_ta_blocked_models: tuple = ("deepseek",)
+    # [CONFIG-DS-SCHEDULE-R1] Explicit DeepSeek authorization switch.
+    # Default False. Set to True only when the operator has explicitly
+    # authorized DeepSeek usage (billing/model confirmed). The switch is
+    # carried onto DeepTADispatcher.deepseek_authorized and enforced by
+    # check_deep_ta_gate on every path (including direct construction):
+    # without it DeepSeek stays blocked even if deep_ta_blocked_models is
+    # cleared; with it only "deepseek" is dropped from the blocked list.
+    deep_ta_deepseek_authorized: bool = False
+''',
+    '''    # [CONFIG-DS-SCHEDULE-R1] DeepSeek was blocked by default (explicit
+    # authorization + paid-model protection) and could ONLY be unblocked
+    # through the switch below.
+    # [UPSTREAM-1208-013] deepseek_unblock 2026-12-15: the operator (孟)
+    # explicitly authorized DeepSeek for TradeFlow deep TA, so the default
+    # blocked list is now empty. List a model here to block it. To block
+    # DeepSeek again, set the switch below to False instead: from_config
+    # re-adds "deepseek" even when this list is empty (fail closed).
+    deep_ta_blocked_models: tuple = ()
+    # [CONFIG-DS-SCHEDULE-R1] Explicit DeepSeek authorization switch.
+    # Default True since the operator's 2026-12-15 authorization
+    # ([UPSTREAM-1208-013] deepseek_unblock). The switch is carried onto
+    # DeepTADispatcher.deepseek_authorized and enforced by check_deep_ta_gate
+    # on every path (including direct construction): without it DeepSeek
+    # stays blocked even if deep_ta_blocked_models is cleared; with it only
+    # "deepseek" is dropped from the blocked list.
+    deep_ta_deepseek_authorized: bool = True
+''',
+)
+
+# ── tradingagents/tradeflow/gated_deep_ta.py ──
+
+G = "tradingagents/tradeflow/gated_deep_ta.py"
+
+rep(
+    G,
+    '''3. Block forbidden models (e.g. DeepSeek) by default; DeepSeek requires the
+   explicit authorization switch ``deep_ta_deepseek_authorized`` (see
+   [CONFIG-DS-SCHEDULE-R1] in strategy_config).
+''',
+    '''3. Block models listed in ``blocked_models``. No model is blocked by default
+   since the operator authorized DeepSeek on 2026-12-15
+   ([UPSTREAM-1208-013] deepseek_unblock); setting the authorization switch
+   ``deep_ta_deepseek_authorized`` to False blocks DeepSeek again (see
+   [CONFIG-DS-SCHEDULE-R1] in strategy_config).
+''',
+)
+
+rep(
+    G,
+    '''- Default: do NOT call DeepSeek or any blocked model. DeepSeek is only
+  unblocked when the config explicitly sets deep_ta_deepseek_authorized=True.
+''',
+    '''- Default: no model is blocked. DeepSeek was unblocked by the operator's
+  explicit authorization on 2026-12-15 ([UPSTREAM-1208-013] deepseek_unblock);
+  it is blocked again whenever the config sets
+  deep_ta_deepseek_authorized=False, and a model listed in
+  deep_ta_blocked_models is blocked regardless of that switch.
+''',
+)
+
+rep(
+    G,
+    '''    blocked_models: tuple = ("deepseek",)  # [CONFIG-DS-SCHEDULE-R1] default block restored; explicit authorization required to lift
+    # [CONFIG-DS-SCHEDULE-R1] DeepSeek explicit authorization is carried on the
+    # dispatcher itself and enforced by check_deep_ta_gate, so direct
+    # construction (not just from_config) cannot bypass the paid-model gate.
+    deepseek_authorized: bool = False
+''',
+    '''    # [UPSTREAM-1208-013] deepseek_unblock 2026-12-15: the default DeepSeek
+    # block from [CONFIG-DS-SCHEDULE-R1] is lifted by the operator's explicit
+    # authorization — no model is blocked by default. List a model to block it.
+    blocked_models: tuple = ()
+    # [CONFIG-DS-SCHEDULE-R1] DeepSeek explicit authorization is carried on the
+    # dispatcher itself and enforced by check_deep_ta_gate, so direct
+    # construction (not just from_config) cannot bypass the paid-model gate.
+    # Default True since the 2026-12-15 authorization ([UPSTREAM-1208-013]).
+    deepseek_authorized: bool = True
+''',
+)
+
+rep(
+    G,
+    '''        # - unauthorized (default): keep "deepseek" blocked even if a config
+        #   accidentally dropped it — fail closed, never implicitly unblocked.
+''',
+    '''        # - unauthorized (switch False): keep "deepseek" blocked even if a
+        #   config dropped it — fail closed, never implicitly unblocked.
+''',
+)
+
+rep(
+    G,
+    '''    # from_config — so direct construction with a cleared blocked_models tuple
+    # still cannot bypass the paid-model protection.
+    if "deepseek" in model_lower and not dispatcher.deepseek_authorized:
+''',
+    '''    # from_config — so direct construction with a cleared blocked_models tuple
+    # still cannot bypass the paid-model protection.
+    # [UPSTREAM-1208-013] deepseek_unblock: the default of that authorization
+    # is True since 2026-12-15; this branch is the revocation path.
+    if "deepseek" in model_lower and not dispatcher.deepseek_authorized:
+''',
+)
+
+# ── tests/test_config_ds_schedule_r1.py ──
+
+S = "tests/test_config_ds_schedule_r1.py"
+
+rep(
+    S,
+    '''1. P1 — DeepSeek explicit authorization gate: default blocked, explicit
+   switch to lift, fail-closed when the switch is off — enforced by the
+   gate on the dispatcher itself, including direct construction.
+''',
+    '''1. P1 — DeepSeek explicit authorization gate. Since the operator authorized
+   DeepSeek on 2026-12-15 ([UPSTREAM-1208-013] deepseek_unblock) the default
+   is "allowed, nothing blocked"; setting the switch to False blocks again,
+   fail-closed — enforced by the gate on the dispatcher itself, including
+   direct construction.
+''',
+)
+
+p1_path = ROOT / S
+text = p1_path.read_text(encoding="utf-8")
+start_marker = "# ── P1: DeepSeek explicit authorization gate ──\n"
+end_marker = "# ── P2: 13:15 frontend/backend default unification ──"
+assert text.count(start_marker) == 1 and text.count(end_marker) == 1
+start = text.index(start_marker)
+end = text.index(end_marker)
+old_block = text[start:end]
+assert old_block.count("class ") == 2, "P1 block shape changed"
+assert 'def test_default_config_blocks_deepseek_and_is_unauthorized' in old_block
+new_block = '''# ── P1: DeepSeek explicit authorization gate ──
+
+
+class TestDeepSeekExplicitAuthorizationConfig:
+    # [UPSTREAM-1208-013] deepseek_unblock: the operator authorized DeepSeek
+    # on 2026-12-15, so "default" is now allowed with an empty blocked list.
+    # The fail-closed side is unchanged: the switch set to False blocks again.
+
+    def test_default_config_authorizes_deepseek_and_blocks_nothing(self):
+        cfg = StrategyConfig()
+        assert cfg.deep_ta_blocked_models == ()
+        assert cfg.deep_ta_deepseek_authorized is True
+        assert DEFAULT_STRATEGY_CONFIG.deep_ta_blocked_models == ()
+        assert DEFAULT_STRATEGY_CONFIG.deep_ta_deepseek_authorized is True
+
+    def test_dispatcher_class_default_authorizes_deepseek(self):
+        d = DeepTADispatcher()
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
+
+    def test_from_config_default_allows_deepseek(self):
+        d = DeepTADispatcher.from_config()
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
+
+    def test_from_config_unauthorized_readds_deepseek_fail_closed(self):
+        # Revoking the switch while the blocked list is empty (the default)
+        # must not silently keep DeepSeek allowed.
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
+        d = DeepTADispatcher.from_config(cfg)
+        assert "deepseek" in d.blocked_models
+        assert d.deepseek_authorized is False
+
+    def test_from_config_authorized_removes_only_deepseek(self):
+        cfg = StrategyConfig(
+            deep_ta_blocked_models=("deepseek", "doubao"),
+            deep_ta_deepseek_authorized=True,
+        )
+        d = DeepTADispatcher.from_config(cfg)
+        assert d.blocked_models == ("doubao",)
+
+    def test_from_config_authorized_does_not_mutate_declared_config(self):
+        cfg = StrategyConfig(
+            deep_ta_blocked_models=("deepseek",),
+            deep_ta_deepseek_authorized=True,
+        )
+        d = DeepTADispatcher.from_config(cfg)
+        assert d.blocked_models == ()
+        assert cfg.deep_ta_blocked_models == ("deepseek",)
+
+    def test_to_dict_includes_authorization_switch(self):
+        d = StrategyConfig().to_dict()
+        assert d["deep_ta_deepseek_authorized"] is True
+        assert d["deep_ta_blocked_models"] == ()
+
+
+class TestDeepSeekGateDecisions:
+    def _check(self, dispatcher: DeepTADispatcher, model: str):
+        return check_deep_ta_gate(
+            dispatcher=dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=90.0,
+            completeness=0.95,
+            position_context="holding",
+            model=model,
+        )
+
+    def test_gate_allows_deepseek_by_default(self):
+        decision = self._check(DeepTADispatcher.from_config(), "deepseek-chat")
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_gate_blocks_deepseek_when_authorization_is_revoked(self):
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
+        decision = self._check(DeepTADispatcher.from_config(cfg), "deepseek-chat")
+        assert decision.allowed is False
+        assert "deepseek" in decision.reason.lower()
+
+    def test_gate_allows_deepseek_when_authorized(self):
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=True)
+        decision = self._check(DeepTADispatcher.from_config(cfg), "deepseek-chat")
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_gate_blocks_other_models_without_authorization_relevance(self):
+        cfg = StrategyConfig(
+            deep_ta_blocked_models=("deepseek", "doubao"),
+            deep_ta_deepseek_authorized=True,
+        )
+        decision = self._check(DeepTADispatcher.from_config(cfg), "doubao-pro")
+        assert decision.allowed is False
+
+    def test_direct_construction_cannot_bypass_revoked_authorization(self):
+        # [P1 round1] Authorization lives on the dispatcher and is enforced
+        # by the gate itself: with the switch set to False,
+        # DeepTADispatcher(blocked_models=()) must fail closed.
+        decision = self._check(
+            DeepTADispatcher(blocked_models=(), deepseek_authorized=False),
+            "deepseek-chat",
+        )
+        assert decision.allowed is False
+        assert "deepseek" in decision.reason.lower()
+
+    def test_direct_construction_authorized_allows_deepseek(self):
+        decision = self._check(
+            DeepTADispatcher(blocked_models=(), deepseek_authorized=True),
+            "deepseek-chat",
+        )
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_direct_construction_default_allows_deepseek(self):
+        decision = self._check(DeepTADispatcher(), "deepseek-chat")
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+
+'''
+p1_path.write_text(text[:start] + new_block + text[end:], encoding="utf-8")
+
+# ── tests/test_m006_gated_deep_ta.py ──
+
+M = "tests/test_m006_gated_deep_ta.py"
+
+rep(
+    M,
+    '''        assert d.daily_limit == 3
+        assert d.blocked_models == ("deepseek",)
+        assert d.default_model == ""
+        assert d.max_retries == 1
+        assert d.min_composite_score == 40.0
+''',
+    '''        assert d.daily_limit == 3
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
+        assert d.default_model == ""
+        assert d.max_retries == 1
+        assert d.min_composite_score == 40.0
+''',
+)
+
+rep(
+    M,
+    '''        d = DeepTADispatcher.from_config()
+        assert d.daily_limit == 3
+        assert d.blocked_models == ("deepseek",)
+        assert d.default_model == ""
+''',
+    '''        d = DeepTADispatcher.from_config()
+        assert d.daily_limit == 3
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
+        assert d.default_model == ""
+''',
+)
+
+rep(
+    M,
+    '''        d = DeepTADispatcher.from_config(cfg)
+        assert d.daily_limit == 5
+        assert d.default_model == "gpt-4o"
+        assert d.blocked_models == ("deepseek", "doubao")
+''',
+    '''        d = DeepTADispatcher.from_config(cfg)
+        assert d.daily_limit == 5
+        assert d.default_model == "gpt-4o"
+        # deepseek is dropped: the default config authorizes it
+        # ([UPSTREAM-1208-013] deepseek_unblock); doubao stays blocked.
+        assert d.blocked_models == ("doubao",)
+''',
+)
+
+rep(
+    M,
+    '''    def test_blocked_model_deepseek(self):
+        decision = check_deep_ta_gate(
+            dispatcher=self.dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=80.0,
+            completeness=0.9,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is False
+        assert "deepseek" in decision.reason.lower()
+        assert decision.record.status == DeepTAStatus.BLOCKED
+
+    def test_blocked_model_default_model_deepseek(self):
+        self.dispatcher.default_model = "deepseek-v3"
+        decision = check_deep_ta_gate(
+''',
+    '''    def test_deepseek_allowed_by_default(self):
+        # [UPSTREAM-1208-013] deepseek_unblock: the operator authorized
+        # DeepSeek on 2026-12-15.
+        decision = check_deep_ta_gate(
+            dispatcher=self.dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=80.0,
+            completeness=0.9,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_deepseek_blocked_once_authorization_is_revoked(self):
+        dispatcher = DeepTADispatcher(deepseek_authorized=False)
+        decision = check_deep_ta_gate(
+            dispatcher=dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=80.0,
+            completeness=0.9,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is False
+        assert "deepseek" in decision.reason.lower()
+        assert decision.record.status == DeepTAStatus.BLOCKED
+
+    def test_blocked_model_default_model_deepseek(self):
+        self.dispatcher.default_model = "deepseek-v3"
+        self.dispatcher.deepseek_authorized = False
+        decision = check_deep_ta_gate(
+''',
+)
+
+rep(
+    M,
+    '''    def test_empty_blocked_models_tuple(self):
+        # [CONFIG-DS-SCHEDULE-R1] Authorization is carried on the dispatcher
+        # and enforced by the gate: clearing blocked_models alone can no
+        # longer bypass the DeepSeek paid-model protection via direct
+        # construction.
+        d = DeepTADispatcher(blocked_models=())
+        assert d.deepseek_authorized is False
+''',
+    '''    def test_empty_blocked_models_tuple(self):
+        # [CONFIG-DS-SCHEDULE-R1] Authorization is carried on the dispatcher
+        # and enforced by the gate: once the authorization is revoked
+        # ([UPSTREAM-1208-013] deepseek_unblock: the default is now True),
+        # clearing blocked_models alone cannot re-allow DeepSeek via direct
+        # construction.
+        d = DeepTADispatcher(blocked_models=(), deepseek_authorized=False)
+        assert d.deepseek_authorized is False
+''',
+)
+
+rep(
+    M,
+    '''        # Direct construction with the explicit authorization switch is the
+        # only way to lift the DeepSeek block on this path.
+        d = DeepTADispatcher(blocked_models=(), deepseek_authorized=True)
+''',
+    '''        # Direct construction carries the authorization switch (True by
+        # default since [UPSTREAM-1208-013] deepseek_unblock): DeepSeek is allowed.
+        d = DeepTADispatcher(blocked_models=(), deepseek_authorized=True)
+''',
+)
+
+rep(
+    M,
+    '''    def test_from_config_carries_authorization_flag(self):
+        assert DeepTADispatcher.from_config().deepseek_authorized is False
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=True)
+        assert DeepTADispatcher.from_config(cfg).deepseek_authorized is True
+''',
+    '''    def test_from_config_carries_authorization_flag(self):
+        assert DeepTADispatcher.from_config().deepseek_authorized is True
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
+        assert DeepTADispatcher.from_config(cfg).deepseek_authorized is False
+''',
+)
+
+rep(
+    M,
+    '''        assert cfg.deep_ta_default_model == ""
+        assert cfg.deep_ta_blocked_models == ("deepseek",)
+        assert cfg.deep_ta_max_retries == 1
+        assert cfg.deep_ta_min_composite_score == 40.0
+''',
+    '''        assert cfg.deep_ta_default_model == ""
+        assert cfg.deep_ta_blocked_models == ()
+        assert cfg.deep_ta_max_retries == 1
+        assert cfg.deep_ta_min_composite_score == 40.0
+''',
+)
+
+rep(
+    M,
+    '''    def test_deepseek_always_blocked_by_default(self):
+        dispatcher = DeepTADispatcher.from_config()
+        decision = check_deep_ta_gate(
+            dispatcher=dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=90.0,
+            completeness=0.95,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is False
+''',
+    '''    def test_deepseek_dispatched_by_default(self):
+        # [UPSTREAM-1208-013] deepseek_unblock: the operator authorized
+        # DeepSeek on 2026-12-15.
+        dispatcher = DeepTADispatcher.from_config()
+        decision = check_deep_ta_gate(
+            dispatcher=dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=90.0,
+            completeness=0.95,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_deepseek_blocked_once_authorization_is_revoked(self):
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
+        dispatcher = DeepTADispatcher.from_config(cfg)
+        decision = check_deep_ta_gate(
+            dispatcher=dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=90.0,
+            completeness=0.95,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is False
+''',
+)
+
+# ── docs ──
+
+rep(
+    "docs/LLM_API_USAGE.md",
+    '''旧 `deepseek-v4-flash` / `deepseek-v4-pro` 配置仍由官方兼容，但新配置统一使用 `deepseek-flash`。切换模型名时使用 `warmup=false`，避免仅为配置迁移产生一次额外调用。
+''',
+    '''旧 `deepseek-v4-flash` / `deepseek-v4-pro` 配置仍由官方兼容，但新配置统一使用 `deepseek-flash`。切换模型名时使用 `warmup=false`，避免仅为配置迁移产生一次额外调用。
+
+2026-12-15 孟定：DeepSeek 两档预置都用 `deepseek-flash`，与上面这份备选配置一致；TradeFlow 深度分析不再默认拦截 DeepSeek——`StrategyConfig.deep_ta_deepseek_authorized` 与 `DeepTADispatcher.deepseek_authorized` 默认 `True`、默认屏蔽表为空，要重新拦就把授权开关设为 `False`（改动见 `docs/DEVLOG.md` 的 UPSTREAM-1208-013 条）。两点说明：这道闸目前没有被任何生产路径调用，解禁只是把默认值、测试和文档改成一致；旧的 `deepseek-v4-pro` 等名字仍按上面的规则改写成 `deepseek-flash`，所以现在实际用不到 V4 Pro，要不要让它恢复可选待孟定（UPSTREAM-1208-017）。
+''',
+)
+
+rep(
+    "docs/MODEL_API_CATALOG.md",
+    '''| `deepseek` | DeepSeek V4.1 Flash | `openai` | `https://api.deepseek.com/v1` | `deepseek-flash` | `deepseek-flash` | 备选；与代码执行器分开用量时使用，优先空闲时段运行 |
+''',
+    '''| `deepseek` | DeepSeek V4.1 Flash | `openai` | `https://api.deepseek.com/v1` | `deepseek-flash` | `deepseek-flash` | 备选；与代码执行器分开用量时使用，优先空闲时段运行；孟 2026-12-15 确认两档都用 Flash，TradeFlow 深度分析不再默认拦截 DeepSeek |
+''',
+)
+
+print("prototype patch applied to", ROOT)

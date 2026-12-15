@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-013 变异抽查：逐个把实现改坏，确认用例变红。
+
+每个变异：改副本里的一个文件 → 跑三个测试文件 → 记录变红的用例 → 还原。
+只解析 “FAILED tests/” 行，其余输出不计。用法：python mutate.py <copy_root> <out_json>
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+SC = "tradingagents/tradeflow/strategy_config.py"
+GD = "tradingagents/tradeflow/gated_deep_ta.py"
+TESTS = [
+    "tests/test_config_ds_schedule_r1.py",
+    "tests/test_m006_gated_deep_ta.py",
+    "tests/test_upstream_1208_013_deepseek_unblock.py",
+]
+
+MUTATIONS = [
+    ("M01", SC, "deep_ta_deepseek_authorized: bool = True", "deep_ta_deepseek_authorized: bool = False"),
+    ("M02", SC, 'deep_ta_blocked_models: tuple = ()\n', 'deep_ta_blocked_models: tuple = ("deepseek",)\n'),
+    ("M03", GD, "    deepseek_authorized: bool = True\n", "    deepseek_authorized: bool = False\n"),
+    ("M04", GD, "    blocked_models: tuple = ()\n", '    blocked_models: tuple = ("deepseek",)\n'),
+    (
+        "M05",
+        GD,
+        '        elif "deepseek" not in {str(m).lower() for m in blocked_models}:\n'
+        '            blocked_models = blocked_models + ("deepseek",)\n',
+        "",
+    ),
+    (
+        "M06",
+        GD,
+        '    if "deepseek" in model_lower and not dispatcher.deepseek_authorized:\n',
+        '    if False and "deepseek" in model_lower and not dispatcher.deepseek_authorized:\n',
+    ),
+    (
+        "M07",
+        GD,
+        '    if "deepseek" in model_lower and not dispatcher.deepseek_authorized:\n',
+        '    if "deepseek" in resolved_model and not dispatcher.deepseek_authorized:\n',
+    ),
+    (
+        "M08",
+        GD,
+        '        deepseek_authorized = bool(getattr(cfg, "deep_ta_deepseek_authorized", False))\n',
+        "        deepseek_authorized = True\n",
+    ),
+    ("M09", GD, "            deepseek_authorized=deepseek_authorized,\n", "            deepseek_authorized=True,\n"),
+    (
+        "M10",
+        GD,
+        '                m for m in blocked_models if str(m).lower() != "deepseek"\n',
+        "                m for m in blocked_models if True\n",
+    ),
+    (
+        "M11",
+        GD,
+        '        blocked_models = tuple(getattr(cfg, "deep_ta_blocked_models", ("deepseek",)))\n',
+        "        blocked_models = ()\n",
+    ),
+    (
+        "M12",
+        GD,
+        "        if blocked and blocked.lower() in model_lower:\n",
+        "        if False:\n",
+    ),
+]
+
+results = []
+survivors = []
+for mid, rel, old, new in MUTATIONS:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        results.append({"id": mid, "file": rel, "error": f"anchor found {found} times", "killed": None})
+        survivors.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["bash", "scripts/isolated_pytest.sh", *TESTS, "-q"],
+            cwd=ROOT,
+            env={**__import__("os").environ, "PYTHON": f"{REPO}/.venv/bin/python"},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        path.write_text(original, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    failed = sorted(set(re.findall(r"^FAILED (tests/\S+)", out, flags=re.M)))
+    errors = sorted(set(re.findall(r"^ERROR (tests/\S+)", out, flags=re.M)))
+    summary = [ln for ln in out.splitlines() if re.search(r"\d+ (passed|failed)", ln)]
+    killed = bool(failed or errors) or proc.returncode != 0
+    results.append(
+        {
+            "id": mid,
+            "file": rel,
+            "rc": proc.returncode,
+            "failed": failed,
+            "errors": errors,
+            "summary": summary[-1] if summary else "",
+            "killed": killed,
+        }
+    )
+    if not killed:
+        survivors.append(mid)
+
+OUT.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+for r in results:
+    print(r["id"], "KILLED" if r.get("killed") else "SURVIVED", r.get("summary") or r.get("error"), len(r.get("failed", [])))
+print("survivors:", survivors)

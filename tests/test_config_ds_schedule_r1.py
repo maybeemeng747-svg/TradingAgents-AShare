@@ -2,9 +2,11 @@
 """Tests for CONFIG-DS-SCHEDULE-R1.
 
 Covers:
-1. P1 — DeepSeek explicit authorization gate: default blocked, explicit
-   switch to lift, fail-closed when the switch is off — enforced by the
-   gate on the dispatcher itself, including direct construction.
+1. P1 — DeepSeek explicit authorization gate. Since the operator authorized
+   DeepSeek on 2026-12-15 ([UPSTREAM-1208-013] deepseek_unblock) the default
+   is "allowed, nothing blocked"; setting the switch to False blocks again,
+   fail-closed — enforced by the gate on the dispatcher itself, including
+   direct construction.
 2. P2 — 13:15 default intraday time: backend defaults unified with the
    frontend Portfolio.tsx DEFAULT_SCHEDULED_TASKS contract.
 3. P2 — Legacy 14:30 schedules: no row rewriting at all — existing
@@ -47,27 +49,34 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestDeepSeekExplicitAuthorizationConfig:
-    def test_default_config_blocks_deepseek_and_is_unauthorized(self):
+    # [UPSTREAM-1208-013] deepseek_unblock: the operator authorized DeepSeek
+    # on 2026-12-15, so "default" is now allowed with an empty blocked list.
+    # The fail-closed side is unchanged: the switch set to False blocks again.
+
+    def test_default_config_authorizes_deepseek_and_blocks_nothing(self):
         cfg = StrategyConfig()
-        assert cfg.deep_ta_blocked_models == ("deepseek",)
-        assert cfg.deep_ta_deepseek_authorized is False
-        assert DEFAULT_STRATEGY_CONFIG.deep_ta_blocked_models == ("deepseek",)
-        assert DEFAULT_STRATEGY_CONFIG.deep_ta_deepseek_authorized is False
+        assert cfg.deep_ta_blocked_models == ()
+        assert cfg.deep_ta_deepseek_authorized is True
+        assert DEFAULT_STRATEGY_CONFIG.deep_ta_blocked_models == ()
+        assert DEFAULT_STRATEGY_CONFIG.deep_ta_deepseek_authorized is True
 
-    def test_dispatcher_class_default_blocks_deepseek(self):
+    def test_dispatcher_class_default_authorizes_deepseek(self):
         d = DeepTADispatcher()
-        assert d.blocked_models == ("deepseek",)
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
 
-    def test_from_config_default_keeps_deepseek_blocked(self):
+    def test_from_config_default_allows_deepseek(self):
         d = DeepTADispatcher.from_config()
-        assert "deepseek" in d.blocked_models
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
 
     def test_from_config_unauthorized_readds_deepseek_fail_closed(self):
-        # A config that drops deepseek from the blocked list WITHOUT the
-        # explicit authorization switch must not silently unblock it.
-        cfg = StrategyConfig(deep_ta_blocked_models=())
+        # Revoking the switch while the blocked list is empty (the default)
+        # must not silently keep DeepSeek allowed.
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
         d = DeepTADispatcher.from_config(cfg)
         assert "deepseek" in d.blocked_models
+        assert d.deepseek_authorized is False
 
     def test_from_config_authorized_removes_only_deepseek(self):
         cfg = StrategyConfig(
@@ -88,7 +97,8 @@ class TestDeepSeekExplicitAuthorizationConfig:
 
     def test_to_dict_includes_authorization_switch(self):
         d = StrategyConfig().to_dict()
-        assert d["deep_ta_deepseek_authorized"] is False
+        assert d["deep_ta_deepseek_authorized"] is True
+        assert d["deep_ta_blocked_models"] == ()
 
 
 class TestDeepSeekGateDecisions:
@@ -104,8 +114,14 @@ class TestDeepSeekGateDecisions:
             model=model,
         )
 
-    def test_gate_blocks_deepseek_by_default(self):
+    def test_gate_allows_deepseek_by_default(self):
         decision = self._check(DeepTADispatcher.from_config(), "deepseek-chat")
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_gate_blocks_deepseek_when_authorization_is_revoked(self):
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
+        decision = self._check(DeepTADispatcher.from_config(cfg), "deepseek-chat")
         assert decision.allowed is False
         assert "deepseek" in decision.reason.lower()
 
@@ -123,11 +139,14 @@ class TestDeepSeekGateDecisions:
         decision = self._check(DeepTADispatcher.from_config(cfg), "doubao-pro")
         assert decision.allowed is False
 
-    def test_direct_construction_cannot_bypass_authorization(self):
+    def test_direct_construction_cannot_bypass_revoked_authorization(self):
         # [P1 round1] Authorization lives on the dispatcher and is enforced
-        # by the gate itself: DeepTADispatcher(blocked_models=()) used to
-        # allow deepseek-chat; it must now fail closed.
-        decision = self._check(DeepTADispatcher(blocked_models=()), "deepseek-chat")
+        # by the gate itself: with the switch set to False,
+        # DeepTADispatcher(blocked_models=()) must fail closed.
+        decision = self._check(
+            DeepTADispatcher(blocked_models=(), deepseek_authorized=False),
+            "deepseek-chat",
+        )
         assert decision.allowed is False
         assert "deepseek" in decision.reason.lower()
 
@@ -136,6 +155,11 @@ class TestDeepSeekGateDecisions:
             DeepTADispatcher(blocked_models=(), deepseek_authorized=True),
             "deepseek-chat",
         )
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_direct_construction_default_allows_deepseek(self):
+        decision = self._check(DeepTADispatcher(), "deepseek-chat")
         assert decision.allowed is True
         assert decision.model == "deepseek-chat"
 

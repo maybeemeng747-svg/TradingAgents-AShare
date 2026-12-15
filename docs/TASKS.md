@@ -745,7 +745,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### UPSTREAM-1208-013: DeepSeek 配置——解禁 TradeFlow 深度分析对 DeepSeek 的拦截，两档预置定为 Flash（P2）
 - **描述**：孟 2026-12-15 定了两件事：DeepSeek 的深档预置用 Flash；解禁 TradeFlow 完整 TA 对 DeepSeek 的拦截。核对现状：后端目录（`tradingagents/llm_clients/model_catalog.py`）与设置页预置（`frontend/src/pages/Settings.tsx`）两档都已是 `deepseek-flash`，Key 在，这部分不用改代码。要改的是 TradeFlow 这边：`tradingagents/tradeflow/strategy_config.py` 与 `gated_deep_ta.py` 按 CONFIG-DS-SCHEDULE-R1 的设计默认屏蔽 DeepSeek，要显式授权（`deep_ta_deepseek_authorized`）才放行，两个测试文件钉着“默认拦截”。说明：这道闸目前没有被任何生产路径调用（只有测试引用），解禁是把默认值、测试与文档改成一致，运行上没有可见变化。
 - **优先级**：P2
-- **状态**：ready — 2026-12-15 孟定下深档用 Flash、解禁 TradeFlow 的拦截，范围收窄为 DeepSeek 这一部分（原卡里的“模型目录刷新”拆到 UPSTREAM-1208-017）。
+- **状态**：done — 2026-12-15 独立复审第 1 轮 PASS（P0=0、P1=0、P2=0、P3=3 建议级未改码）
 - **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
@@ -756,6 +756,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **禁止修改**：模型目录与别名改写（`tradingagents/llm_clients/`）、模型配置的读取路径、prompts、强动作门禁、生产数据库、调度配置、`.env*`、前端。
 - **验收方式**：`scripts/isolated_pytest.sh tests/test_config_ds_schedule_r1.py tests/test_m006_gated_deep_ta.py tests/test_deepseek_v41_upgrade.py` 与新增的测试文件全部通过；新用例覆盖默认放行 DeepSeek、撤销授权后两条路径都拦、显式屏蔽表里的其它模型照旧拦、`to_dict` 带出授权开关的值；全程离线，不做 live LLM；独立复审 PASS。
 - **代码标注要求**：`# [UPSTREAM-1208-013] deepseek_unblock`
+- **复审记录**：2026-12-15 独立复审第 1 轮 PASS（18:00 至 18:26；P0=0、P1=0、P2=0、P3=3 建议级，未改码）。复审员自己重跑了四项门禁（卡的四个文件 135 条、`test_v003_tradeflow_acceptance_replay.py` 84 条全过）与 `tests/test_strategy_config.py`（42 条），写了 10 条撤销授权探针（经 `StrategyConfig`、直接构造且屏蔽表为空，五种模型名写法、默认模型路径都拦），做了 17 个变异、全部变红，并核实“这道闸在仓库内没有生产调用方”。三条建议级：(1) `gated_deep_ta.py` 的模块说明里“写在屏蔽表里的模型不论开关都拦”这半句对 DeepSeek 与代码相反——默认授权下把 `deepseek` 写进屏蔽表，`from_config` 会把它剔除并放行，直接构造却会拦；要拦 DeepSeek 应当用授权开关。(2) `docs/LLM_API_USAGE.md` 引用的 DEVLOG 条目在复审时还没写，入库时已补。(3) `from_config` 对缺字段对象的两个回退值仍是旧默认（开关按 False、屏蔽表按 `("deepseek",)`），方向保守，没有用例钉住。它另外记了几处没有深究的既有行为：`STRATEGY_CONFIG_VERSION` 没有随默认值翻转升版本；开关传字符串 `"False"` 时 `bool()` 得 True（没有反序列化入口）；屏蔽表里有非字符串项时闸门会抛 `AttributeError`；两处模型名匹配都是子串匹配。报告在 `docs/reviews/UPSTREAM-1208-013-20261215-independent-review.md`。
 - **登记**：2026-12-08 主会话根据用户转达的交接材料起草；2026-12-15 按孟的决定收窄范围并转为 ready。
 
 ### UPSTREAM-1208-014: 原版 v1.0 三个设计思想的借鉴评估（P3）

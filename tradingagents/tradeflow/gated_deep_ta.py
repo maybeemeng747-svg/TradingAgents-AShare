@@ -5,16 +5,21 @@ after an intraday observe trigger.
 Responsibilities:
 1. Check executable conditions before dispatching TA.
 2. Enforce daily hard cap on TA dispatch count.
-3. Block forbidden models (e.g. DeepSeek) by default; DeepSeek requires the
-   explicit authorization switch ``deep_ta_deepseek_authorized`` (see
+3. Block models listed in ``blocked_models``. No model is blocked by default
+   since the operator authorized DeepSeek on 2026-12-15
+   ([UPSTREAM-1208-013] deepseek_unblock); setting the authorization switch
+   ``deep_ta_deepseek_authorized`` to False blocks DeepSeek again (see
    [CONFIG-DS-SCHEDULE-R1] in strategy_config).
 4. Record dispatch reason, model, duration, report path.
 5. Limit retries on failure — no infinite retry loops.
 6. Require position_context for all dispatches.
 
 Design constraints:
-- Default: do NOT call DeepSeek or any blocked model. DeepSeek is only
-  unblocked when the config explicitly sets deep_ta_deepseek_authorized=True.
+- Default: no model is blocked. DeepSeek was unblocked by the operator's
+  explicit authorization on 2026-12-15 ([UPSTREAM-1208-013] deepseek_unblock);
+  it is blocked again whenever the config sets
+  deep_ta_deepseek_authorized=False, and a model listed in
+  deep_ta_blocked_models is blocked regardless of that switch.
 - Daily TA deep analysis count has a hard upper limit.
 - need_deep_ta=False → never dispatch.
 - Exceeds daily limit → never dispatch.
@@ -77,11 +82,15 @@ class DeepTADispatcher:
     trade_date: str = ""
     daily_count: int = 0
     daily_limit: int = 3
-    blocked_models: tuple = ("deepseek",)  # [CONFIG-DS-SCHEDULE-R1] default block restored; explicit authorization required to lift
+    # [UPSTREAM-1208-013] deepseek_unblock 2026-12-15: the default DeepSeek
+    # block from [CONFIG-DS-SCHEDULE-R1] is lifted by the operator's explicit
+    # authorization — no model is blocked by default. List a model to block it.
+    blocked_models: tuple = ()
     # [CONFIG-DS-SCHEDULE-R1] DeepSeek explicit authorization is carried on the
     # dispatcher itself and enforced by check_deep_ta_gate, so direct
     # construction (not just from_config) cannot bypass the paid-model gate.
-    deepseek_authorized: bool = False
+    # Default True since the 2026-12-15 authorization ([UPSTREAM-1208-013]).
+    deepseek_authorized: bool = True
     default_model: str = ""
     max_retries: int = 1
     min_composite_score: float = 40.0
@@ -101,8 +110,8 @@ class DeepTADispatcher:
         deepseek_authorized = bool(getattr(cfg, "deep_ta_deepseek_authorized", False))
         blocked_models = tuple(getattr(cfg, "deep_ta_blocked_models", ("deepseek",)))
         # [CONFIG-DS-SCHEDULE-R1] DeepSeek explicit authorization gate:
-        # - unauthorized (default): keep "deepseek" blocked even if a config
-        #   accidentally dropped it — fail closed, never implicitly unblocked.
+        # - unauthorized (switch False): keep "deepseek" blocked even if a
+        #   config dropped it — fail closed, never implicitly unblocked.
         # - authorized: drop only "deepseek"; every other blocked entry stays.
         if deepseek_authorized:
             blocked_models = tuple(
@@ -183,6 +192,8 @@ def check_deep_ta_gate(
     # on the dispatcher itself. Enforced here in the gate — not only in
     # from_config — so direct construction with a cleared blocked_models tuple
     # still cannot bypass the paid-model protection.
+    # [UPSTREAM-1208-013] deepseek_unblock: the default of that authorization
+    # is True since 2026-12-15; this branch is the revocation path.
     if "deepseek" in model_lower and not dispatcher.deepseek_authorized:
         record.status = DeepTAStatus.BLOCKED
         record.block_reason = (

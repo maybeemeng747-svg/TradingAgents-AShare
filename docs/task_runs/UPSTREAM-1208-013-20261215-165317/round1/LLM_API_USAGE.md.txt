@@ -1,0 +1,75 @@
+# LLM API 使用规则
+
+> 这份文档给 OpenClaw、OpenCode、Codex 和后续子 agent 使用。目标是让大家知道当前项目有哪些模型配置，同时避免擅自消耗用户 token 或泄露密钥。
+
+## 先读和先查
+
+任何 agent 如果要改模型、调用模型、排查模型问题，先读：
+
+1. `docs/MODEL_API_CATALOG.md` — 项目支持的模型端点目录
+2. 本文件 — 模型 API 使用边界
+3. 运行只读审计脚本：
+
+```bash
+source .venv/bin/activate
+python scripts/audit_llm_config.py
+```
+
+脚本只输出 provider、base URL、模型名和 `HAS_KEY/NO_KEY`，不会解密或打印 API Key。
+
+## 当前本机主配置快照
+
+最后审计时间：2026-12-08
+
+| 字段 | 当前值 |
+|------|--------|
+| provider | `openai` |
+| base_url | `https://open.bigmodel.cn/api/coding/paas/v4` |
+| quick_model | `glm-5.3-flash` |
+| deep_model | `glm-5.4` |
+| max_debate_rounds | `2` |
+| max_risk_discuss_rounds | `1` |
+
+2026-12-08 由用户决定并授权切换（此前为 DeepSeek `deepseek-v4-flash` / `deepseek-v4-pro`）。两个模型各做过 1 次探测，见 `docs/DEVLOG.md` 2026-12-08 条。
+
+当前主用户保存的 key scope：
+
+| key_scope | 状态 | 备注 |
+|-----------|------|------|
+| `openai:https://open.bigmodel.cn/api/coding/paas/v4` | `HAS_KEY` | 默认推荐，智谱 Coding Plan |
+| `openai:https://token-plan-cn.xiaomimimo.com/v1` | `HAS_KEY` | 小米 MiMo Token Plan |
+| `openai:https://api.deepseek.com` | `HAS_KEY` | DeepSeek 旧端点 scope，保留兼容 |
+| `openai:https://api.deepseek.com/v1` | `HAS_KEY` | DeepSeek 当前 TA 配置 scope |
+
+## 使用边界
+
+- 定时任务：用户主动创建并启用的定时分析任务可以正常消耗 token。
+- 手动分析：用户明确要求“跑一次分析/测试模型/验证报告”时，可以使用当前配置。
+- 代码工作：agent 改代码、写测试、做 review 时，不应自行调用付费 LLM API 来完成普通 coding 工作。
+- 需要 live LLM 的测试：必须先说明 provider、base_url、模型名、预计调用次数，并向用户确认。
+- 模型切换：不要擅自把默认模型切到 DeepSeek、OpenAI、Moonshot 等付费端点；如需切换先问用户。
+- 密钥处理：禁止读取、解密、打印、复制、提交任何 API Key 明文。只能使用 `HAS_KEY/NO_KEY` 级别的信息。
+
+## 推荐默认
+
+当前本机主配置（2026-12-08 起，用户选择）：智谱 Coding Plan 上决策档用 GLM-5.4、快档用 GLM-5.3-Flash，即上面的「当前本机主配置快照」。
+
+```text
+provider=openai
+base_url=https://open.bigmodel.cn/api/coding/paas/v4
+quick_model=glm-5.3-flash
+deep_model=glm-5.4
+```
+
+备选是 DeepSeek V4.1 Flash（成本更低，且不与代码执行器抢额度）：
+
+```text
+provider=openai
+base_url=https://api.deepseek.com/v1
+quick_model=deepseek-flash
+deep_model=deepseek-flash
+```
+
+旧 `deepseek-v4-flash` / `deepseek-v4-pro` 配置仍由官方兼容，但新配置统一使用 `deepseek-flash`。切换模型名时使用 `warmup=false`，避免仅为配置迁移产生一次额外调用。
+
+2026-12-15 孟定：DeepSeek 两档预置都用 `deepseek-flash`，与上面这份备选配置一致；TradeFlow 深度分析不再默认拦截 DeepSeek——`StrategyConfig.deep_ta_deepseek_authorized` 与 `DeepTADispatcher.deepseek_authorized` 默认 `True`、默认屏蔽表为空，要重新拦就把授权开关设为 `False`（改动见 `docs/DEVLOG.md` 的 UPSTREAM-1208-013 条）。两点说明：这道闸目前没有被任何生产路径调用，解禁只是把默认值、测试和文档改成一致；旧的 `deepseek-v4-pro` 等名字仍按上面的规则改写成 `deepseek-flash`，所以现在实际用不到 V4 Pro，要不要让它恢复可选待孟定（UPSTREAM-1208-017）。

@@ -71,3 +71,5 @@ deep_model=deepseek-flash
 ```
 
 旧 `deepseek-v4-flash` / `deepseek-v4-pro` 配置仍由官方兼容，但新配置统一使用 `deepseek-flash`。切换模型名时使用 `warmup=false`，避免仅为配置迁移产生一次额外调用。
+
+2026-12-15 孟定：DeepSeek 两档预置都用 `deepseek-flash`，与上面这份备选配置一致；TradeFlow 深度分析不再默认拦截 DeepSeek——`StrategyConfig.deep_ta_deepseek_authorized` 与 `DeepTADispatcher.deepseek_authorized` 默认 `True`、默认屏蔽表为空，要重新拦就把授权开关设为 `False`（改动见 `docs/DEVLOG.md` 的 UPSTREAM-1208-013 条）。两点说明：这道闸目前没有被任何生产路径调用，解禁只是把默认值、测试和文档改成一致；旧的 `deepseek-v4-pro` 等名字仍按上面的规则改写成 `deepseek-flash`，所以现在实际用不到 V4 Pro，要不要让它恢复可选待孟定（UPSTREAM-1208-017）。

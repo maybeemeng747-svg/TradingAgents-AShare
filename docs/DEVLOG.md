@@ -1,5 +1,19 @@
 # 修改日志
 
+## 2026-12-15 | UPSTREAM-1208-013 DeepSeek 配置——解禁 TradeFlow 深度分析对 DeepSeek 的默认拦截，两档预置定为 Flash（独立复审 1 轮 PASS，建议级 3 条未改码）
+
+- 起因：孟 16:46 指示“继续下一张卡，升档的话还是用 flash 吧然后解禁 Trade flow 的拦截”，把这张卡上的两个待定定了；卡收窄并转为 ready（`76e9501`），模型目录刷新的其余部分拆到 `UPSTREAM-1208-017`（proposed）。
+- 核对现状：后端目录（`tradingagents/llm_clients/model_catalog.py`）与设置页预置（`frontend/src/pages/Settings.tsx`）两档本来就是 `deepseek-flash`，这部分没有改代码。要改的是 TradeFlow 这边：`StrategyConfig` 与 `DeepTADispatcher` 按 CONFIG-DS-SCHEDULE-R1 的设计默认屏蔽 DeepSeek。这道闸目前没有被任何生产路径调用（`tradingagents`、`api`、`scheduler`、`scripts` 下没有文件 import `tradingagents.tradeflow.gated_deep_ta`，引用它的只有三个测试文件），所以解禁在运行上没有可见变化，改的是默认值、测试与文档三者的一致性。
+- 改动：
+  - `tradingagents/tradeflow/strategy_config.py`：`deep_ta_deepseek_authorized` 默认 `False` 改为 `True`，`deep_ta_blocked_models` 默认 `("deepseek",)` 改为 `()`；注释写明这是孟 2026-12-15 的授权，要重新拦就把开关设为 False——`from_config` 会把 `deepseek` 加回屏蔽表；授权状态下往屏蔽表里填 `deepseek` 会被剔除，所以不能靠屏蔽表拦。
+  - `tradingagents/tradeflow/gated_deep_ta.py`：`DeepTADispatcher` 的 `blocked_models`、`deepseek_authorized` 两个默认值同步；模块说明与三处注释改成现状。`from_config` 的“未授权就把 deepseek 加回屏蔽表”分支、闸门里的授权判断与屏蔽表循环一行没动。
+  - 测试：`tests/test_config_ds_schedule_r1.py` 与 `tests/test_m006_gated_deep_ta.py` 里钉旧默认值的断言翻过来；原来靠“默认拦”覆盖拦截路径的用例改成显式撤销授权，拦截路径的覆盖不丢。新增 `tests/test_upstream_1208_013_deepseek_unblock.py` 17 条：默认放行（含 `to_dict` 与默认模型路径）；撤销授权的两条路径都拦（经 `StrategyConfig`、直接构造，屏蔽表为空也拦，大小写不绕过）；显式屏蔽表里的其它模型照旧拦，授权开关只管 DeepSeek。
+  - 文档：`docs/LLM_API_USAGE.md` 在 DeepSeek 备选配置后加一段，记下孟的两个决定、怎么重新拦、这道闸没有生产调用方、V4 Pro 目前实际选不到；`docs/MODEL_API_CATALOG.md` 的 DeepSeek 行备注补一句。
+- 验证：卡的四个文件 135 条，加 `tests/test_v003_tradeflow_acceptance_replay.py` 84 条共 219 条（后者不在卡的门禁里，它也调用这道闸，跑它是为了确认没有波及）；更新后的测试放到改动前的源文件上 20 条失败、109 条通过（通过的都是行为不变的守卫）；主会话 12 个变异全部变红。独立复审 1 轮 PASS（18:00 至 18:26）：复审员自己重跑了四项门禁（135 条与 84 条全过）、另跑 `tests/test_strategy_config.py` 42 条全过，写了 10 条撤销授权探针，做了 17 个变异、全部变红（11 个与主会话的重合，6 个是它补的）。它给出三条建议级，PASS 后没有为建议级改码（范围一变结论就作废），记在卡上：`gated_deep_ta.py` 的模块说明里有一句与代码相反（授权时写在屏蔽表里的 `deepseek` 不生效）；本文档在复审时还没有 013 条目（本条即补上）；`from_config` 的回退值没有用例钉住。复审员按高峰时段规则自行等到 18:00 才开始（孟本人说今天特批解除，它不认转达）。经过见 `docs/task_runs/UPSTREAM-1208-013-20261215-165317/`。
+- 没有动的：别名改写（`deepseek-chat`、`deepseek-reasoner`、`deepseek-v4-flash`、`deepseek-v4-pro` 在官方端点上仍改写成 `deepseek-flash`）、当前运行的智谱配置、两档预置。V4 Pro 要不要恢复可选待孟定（`UPSTREAM-1208-017`）。
+- 已知边界：`from_config` 的 `getattr` 回退值没有改——配置对象缺这两个字段时仍按“未授权、屏蔽 DeepSeek”处理；它只对不是 `StrategyConfig` 的对象生效，没有生产场景，也没有用例钉它。这道闸将来接入生产调用方时，撤销授权要走开关。
+- 生效条件：改的是模块默认值，后端与调度器进程重启后才加载新代码（改动在后端 16:46 重启之后才落地，两个进程里加载的还是旧默认值）；这道闸没有生产调用方，不重启也没有可见差别。
+
 ## 2026-12-15 | UPSTREAM-1208-003 模型调用韧性——截断标注、按 SDK 判据重试并盖到流式路径、并发上限环境变量（第 1 轮独立复审 FAIL 后返工，第 2 轮 PASS，提交见本条末尾的入库记录）
 
 - 起因与发现：孟上午指示“继续下一张卡”。开工读代码发现全部 agent 都用 `llm.astream(...)` 消费模型（`tradingagents/agents/` 下 14 处，另加 `api/main.py:5682`），而 `UnifiedChatOpenAI` 只重写了 `invoke`/`ainvoke`，构造时又传了 `max_retries=0`——主分析路径此前既没有重试也不经并发信号量，分析进行中一次 429 或连接错误会直接抛给 agent。卡是 2026-12-08 起草的，按卡原样做，截断检测一份报告也盖不到。

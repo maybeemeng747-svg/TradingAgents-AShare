@@ -98,7 +98,8 @@ class TestDeepTADispatcher:
         d = DeepTADispatcher()
         assert d.daily_count == 0
         assert d.daily_limit == 3
-        assert d.blocked_models == ("deepseek",)
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
         assert d.default_model == ""
         assert d.max_retries == 1
         assert d.min_composite_score == 40.0
@@ -110,7 +111,8 @@ class TestDeepTADispatcher:
     def test_from_config_default(self):
         d = DeepTADispatcher.from_config()
         assert d.daily_limit == 3
-        assert d.blocked_models == ("deepseek",)
+        assert d.blocked_models == ()
+        assert d.deepseek_authorized is True
         assert d.default_model == ""
         assert d.max_retries == 1
 
@@ -127,7 +129,9 @@ class TestDeepTADispatcher:
         d = DeepTADispatcher.from_config(cfg)
         assert d.daily_limit == 5
         assert d.default_model == "gpt-4o"
-        assert d.blocked_models == ("deepseek", "doubao")
+        # deepseek is dropped: the default config authorizes it
+        # ([UPSTREAM-1208-013] deepseek_unblock); doubao stays blocked.
+        assert d.blocked_models == ("doubao",)
         assert d.max_retries == 2
         assert d.min_composite_score == 50.0
         assert d.min_completeness == 0.6
@@ -288,9 +292,25 @@ class TestCheckDeepTAGate:
         )
         assert decision.allowed is True
 
-    def test_blocked_model_deepseek(self):
+    def test_deepseek_allowed_by_default(self):
+        # [UPSTREAM-1208-013] deepseek_unblock: the operator authorized
+        # DeepSeek on 2026-12-15.
         decision = check_deep_ta_gate(
             dispatcher=self.dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=80.0,
+            completeness=0.9,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_deepseek_blocked_once_authorization_is_revoked(self):
+        dispatcher = DeepTADispatcher(deepseek_authorized=False)
+        decision = check_deep_ta_gate(
+            dispatcher=dispatcher,
             symbol="002138.SZ",
             need_deep_ta=True,
             observe_state="TRIGGERED",
@@ -304,6 +324,7 @@ class TestCheckDeepTAGate:
 
     def test_blocked_model_default_model_deepseek(self):
         self.dispatcher.default_model = "deepseek-v3"
+        self.dispatcher.deepseek_authorized = False
         decision = check_deep_ta_gate(
             dispatcher=self.dispatcher,
             symbol="002138.SZ",
@@ -406,10 +427,11 @@ class TestCheckDeepTAGate:
 
     def test_empty_blocked_models_tuple(self):
         # [CONFIG-DS-SCHEDULE-R1] Authorization is carried on the dispatcher
-        # and enforced by the gate: clearing blocked_models alone can no
-        # longer bypass the DeepSeek paid-model protection via direct
+        # and enforced by the gate: once the authorization is revoked
+        # ([UPSTREAM-1208-013] deepseek_unblock: the default is now True),
+        # clearing blocked_models alone cannot re-allow DeepSeek via direct
         # construction.
-        d = DeepTADispatcher(blocked_models=())
+        d = DeepTADispatcher(blocked_models=(), deepseek_authorized=False)
         assert d.deepseek_authorized is False
         decision = check_deep_ta_gate(
             dispatcher=d,
@@ -424,8 +446,8 @@ class TestCheckDeepTAGate:
         assert "deepseek" in decision.reason.lower()
 
     def test_empty_blocked_models_with_authorization_allows_deepseek(self):
-        # Direct construction with the explicit authorization switch is the
-        # only way to lift the DeepSeek block on this path.
+        # Direct construction carries the authorization switch (True by
+        # default since [UPSTREAM-1208-013] deepseek_unblock): DeepSeek is allowed.
         d = DeepTADispatcher(blocked_models=(), deepseek_authorized=True)
         decision = check_deep_ta_gate(
             dispatcher=d,
@@ -455,9 +477,9 @@ class TestCheckDeepTAGate:
         assert decision.allowed is False
 
     def test_from_config_carries_authorization_flag(self):
-        assert DeepTADispatcher.from_config().deepseek_authorized is False
-        cfg = StrategyConfig(deep_ta_deepseek_authorized=True)
-        assert DeepTADispatcher.from_config(cfg).deepseek_authorized is True
+        assert DeepTADispatcher.from_config().deepseek_authorized is True
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
+        assert DeepTADispatcher.from_config(cfg).deepseek_authorized is False
 
     def test_no_model_blocks(self):
         decision = check_deep_ta_gate(
@@ -781,7 +803,7 @@ class TestStrategyConfigDeepTA:
         cfg = StrategyConfig()
         assert cfg.deep_ta_daily_limit == 3
         assert cfg.deep_ta_default_model == ""
-        assert cfg.deep_ta_blocked_models == ("deepseek",)
+        assert cfg.deep_ta_blocked_models == ()
         assert cfg.deep_ta_max_retries == 1
         assert cfg.deep_ta_min_composite_score == 40.0
         assert cfg.deep_ta_min_completeness == 0.5
@@ -950,8 +972,25 @@ class TestFullDeepTAWorkflow:
         assert decision3.allowed is False
         assert "重试" in decision3.reason
 
-    def test_deepseek_always_blocked_by_default(self):
+    def test_deepseek_dispatched_by_default(self):
+        # [UPSTREAM-1208-013] deepseek_unblock: the operator authorized
+        # DeepSeek on 2026-12-15.
         dispatcher = DeepTADispatcher.from_config()
+        decision = check_deep_ta_gate(
+            dispatcher=dispatcher,
+            symbol="002138.SZ",
+            need_deep_ta=True,
+            observe_state="TRIGGERED",
+            composite_score=90.0,
+            completeness=0.95,
+            model="deepseek-chat",
+        )
+        assert decision.allowed is True
+        assert decision.model == "deepseek-chat"
+
+    def test_deepseek_blocked_once_authorization_is_revoked(self):
+        cfg = StrategyConfig(deep_ta_deepseek_authorized=False)
+        dispatcher = DeepTADispatcher.from_config(cfg)
         decision = check_deep_ta_gate(
             dispatcher=dispatcher,
             symbol="002138.SZ",

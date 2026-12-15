@@ -1,0 +1,63 @@
+UPSTREAM-1208-013 主会话原型验证记录（2026-12-15 16:55 至 17:10）
+
+副本
+- /tmp/ta-proto013.yl6SRx，仓库外；rsync 自 HEAD 76e9501 的工作树，不含 .git、.venv、*.db*、.env*、logs、eval_results；含 frontend 源码（不含 node_modules、dist）。
+- 副本里跑测试一律经副本自己的 scripts/isolated_pytest.sh，PYTHON 指向仓库的 .venv。
+- 改动由 proto/patch_proto.py 一次落下去（每处替换断言旧文本恰好出现一次），新测试文件单独复制；七个目标文件的指纹见 round1/target-sha256.txt。
+
+一、改动前基线
+- tests/test_config_ds_schedule_r1.py tests/test_m006_gated_deep_ta.py tests/test_deepseek_v41_upgrade.py：114 passed。
+
+二、改动后
+- 上述三个文件 + tests/test_upstream_1208_013_deepseek_unblock.py + tests/test_v003_tradeflow_acceptance_replay.py：219 passed。
+- 逐文件收集数：test_config_ds_schedule_r1 47、test_m006_gated_deep_ta 65、test_deepseek_v41_upgrade 6、test_upstream_1208_013_deepseek_unblock 17、test_v003_tradeflow_acceptance_replay 84。前四个文件合计 135。
+- test_v003_tradeflow_acceptance_replay.py 不在卡的门禁里，也不在允许修改范围内：它的三条用例也调用这道闸，但模型用的是 glm-4-flash，不钉旧默认值。跑它是为了确认解禁没有波及；它没有改。
+- 五个 Python 文件 py_compile 通过。
+
+三、前后对照（新用例放到改动前的源文件上）
+- 把副本里的两个源文件换回 HEAD 的版本，保留更新后的两个旧测试文件与新测试文件：20 failed, 109 passed。
+- 变红的 20 条：
+  test_config_ds_schedule_r1.py
+    TestDeepSeekExplicitAuthorizationConfig.test_default_config_authorizes_deepseek_and_blocks_nothing
+    TestDeepSeekExplicitAuthorizationConfig.test_dispatcher_class_default_authorizes_deepseek
+    TestDeepSeekExplicitAuthorizationConfig.test_from_config_default_allows_deepseek
+    TestDeepSeekExplicitAuthorizationConfig.test_to_dict_includes_authorization_switch
+    TestDeepSeekGateDecisions.test_gate_allows_deepseek_by_default
+    TestDeepSeekGateDecisions.test_direct_construction_default_allows_deepseek
+  test_m006_gated_deep_ta.py
+    TestDeepTADispatcher.test_default_init
+    TestDeepTADispatcher.test_from_config_default
+    TestDeepTADispatcher.test_from_config_custom
+    TestCheckDeepTAGate.test_deepseek_allowed_by_default
+    TestCheckDeepTAGate.test_from_config_carries_authorization_flag
+    TestStrategyConfigDeepTA.test_default_values
+    TestFullDeepTAWorkflow.test_deepseek_dispatched_by_default
+  test_upstream_1208_013_deepseek_unblock.py
+    TestDefaultAllowsDeepseek.test_config_defaults
+    TestDefaultAllowsDeepseek.test_module_level_default_config
+    TestDefaultAllowsDeepseek.test_dispatcher_class_defaults
+    TestDefaultAllowsDeepseek.test_from_config_defaults
+    TestDefaultAllowsDeepseek.test_from_config_default_dispatches_deepseek_flash
+    TestDefaultAllowsDeepseek.test_default_model_path
+    TestDefaultAllowsDeepseek.test_to_dict_reports_the_decision
+- 通过的 109 条是“行为不变”的守卫：撤销授权的两条路径仍然拦、显式屏蔽表里的其它模型仍然拦、其余闸门条件不变。
+
+四、变异抽查（proto/mutate.py，结果在 proto/mutation-results.json.txt）
+- 每个变异只改副本里的一个文件，跑 test_config_ds_schedule_r1.py、test_m006_gated_deep_ta.py、test_upstream_1208_013_deepseek_unblock.py（129 条），跑完还原。只解析 “FAILED tests/” 行。
+- M01 StrategyConfig.deep_ta_deepseek_authorized 默认改回 False：14 条变红
+- M02 StrategyConfig.deep_ta_blocked_models 默认改回 ("deepseek",)：6 条变红
+- M03 DeepTADispatcher.deepseek_authorized 默认改回 False：5 条变红
+- M04 DeepTADispatcher.blocked_models 默认改回 ("deepseek",)：5 条变红
+- M05 去掉 from_config 里“未授权就把 deepseek 加回屏蔽表”的分支：3 条变红
+- M06 去掉闸门里“未获授权就拦”的判断：8 条变红
+- M07 闸门里那一行改成按原大小写匹配（model_lower 换成 resolved_model）：1 条变红（TestRevocationBlocksDeepseek.test_revoke_via_direct_construction_ignores_model_case）
+- M08 from_config 不读配置里的授权开关、恒为 True：8 条变红
+- M09 from_config 不把授权开关带到 dispatcher（恒传 True）：4 条变红
+- M10 授权时不再从屏蔽表里剔除 deepseek：3 条变红
+- M11 from_config 不读配置里的屏蔽表：6 条变红
+- M12 闸门里屏蔽表循环失效：5 条变红
+- 12 个全部变红，无存活。跑完后七个目标文件的指纹与 round1/target-sha256.txt 一致（副本已还原）。
+
+五、没有验证到的
+- 真实运行：这道闸没有被任何生产路径调用（tradingagents、api、scheduler 下只有 gated_deep_ta.py 自己定义它，调用方只有测试），所以没有可见的运行路径可以验证；解禁的可见效果只有配置默认值。
+- 全量测试套件没有跑（规则不允许在工作树里跑全量）；与这两个字段有关的测试文件已用 grep 找全，见 task.md 第 2 节。

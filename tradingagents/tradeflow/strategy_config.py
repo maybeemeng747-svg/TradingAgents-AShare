@@ -181,18 +181,23 @@ class StrategyConfig:
     # ── Deep TA Dispatch Gate [M-006] ──
     deep_ta_daily_limit: int = 3
     deep_ta_default_model: str = ""
-    # [CONFIG-DS-SCHEDULE-R1] DeepSeek stays blocked by default (explicit
-    # authorization + paid-model protection). The block can ONLY be lifted
-    # through the switch below — no code path may unblock it implicitly.
-    deep_ta_blocked_models: tuple = ("deepseek",)
+    # [CONFIG-DS-SCHEDULE-R1] DeepSeek was blocked by default (explicit
+    # authorization + paid-model protection) and could ONLY be unblocked
+    # through the switch below.
+    # [UPSTREAM-1208-013] deepseek_unblock 2026-12-15: the operator (孟)
+    # explicitly authorized DeepSeek for TradeFlow deep TA, so the default
+    # blocked list is now empty. List a model here to block it. To block
+    # DeepSeek again, set the switch below to False instead: from_config
+    # re-adds "deepseek" even when this list is empty (fail closed).
+    deep_ta_blocked_models: tuple = ()
     # [CONFIG-DS-SCHEDULE-R1] Explicit DeepSeek authorization switch.
-    # Default False. Set to True only when the operator has explicitly
-    # authorized DeepSeek usage (billing/model confirmed). The switch is
-    # carried onto DeepTADispatcher.deepseek_authorized and enforced by
-    # check_deep_ta_gate on every path (including direct construction):
-    # without it DeepSeek stays blocked even if deep_ta_blocked_models is
-    # cleared; with it only "deepseek" is dropped from the blocked list.
-    deep_ta_deepseek_authorized: bool = False
+    # Default True since the operator's 2026-12-15 authorization
+    # ([UPSTREAM-1208-013] deepseek_unblock). The switch is carried onto
+    # DeepTADispatcher.deepseek_authorized and enforced by check_deep_ta_gate
+    # on every path (including direct construction): without it DeepSeek
+    # stays blocked even if deep_ta_blocked_models is cleared; with it only
+    # "deepseek" is dropped from the blocked list.
+    deep_ta_deepseek_authorized: bool = True
     deep_ta_max_retries: int = 1
     deep_ta_min_composite_score: float = 40.0
     deep_ta_min_completeness: float = 0.5
