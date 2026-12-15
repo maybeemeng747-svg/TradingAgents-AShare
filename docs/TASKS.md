@@ -787,10 +787,10 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **auto_release**：false
 - **登记**：2026-12-08 主会话根据 UPSTREAM-1208-001 第 1 轮独立复审起草。
 
-### UPSTREAM-1208-017: 模型目录刷新——其余厂商的预置、目录版本与默认配置，含 DeepSeek V4 Pro 是否恢复可选（P2）
-- **描述**：从 UPSTREAM-1208-013 拆出来的其余部分。`tradingagents/llm_clients/model_catalog.py:14` 的目录版本停在 2026-09-15；OpenAI、智谱标准版、Anthropic、Google 的预置仍是 `gpt-4o`、`glm-4.5-air`、`glm-5-turbo`、`claude-sonnet-4-5`、`gemini-2.5`；`tradingagents/default_config.py:12-13` 的默认值是 `gpt-4o` / `gpt-4o-mini`，而实际运行配置已是 `glm-5.3-flash` / `glm-5.4`。另一件待孟定：`model_catalog.py:20-25` 把仍在售的 `deepseek-v4-pro` 当作退役别名，读取时静默改写成 `deepseek-flash`，用户在 TA 内选不回 V4 Pro（`tests/test_deepseek_v41_upgrade.py` 钉着这个行为）。孟 2026-12-15 定了深档预置用 Flash，没有说 V4 Pro 要不要保留为可选。
+### UPSTREAM-1208-017: 模型目录刷新——其余厂商的预置、目录版本与默认配置（P2）
+- **描述**：从 UPSTREAM-1208-013 拆出来的其余部分。`tradingagents/llm_clients/model_catalog.py:14` 的目录版本停在 2026-09-15；OpenAI、智谱标准版、Anthropic、Google 的预置仍是 `gpt-4o`、`glm-4.5-air`、`glm-5-turbo`、`claude-sonnet-4-5`、`gemini-2.5`；`tradingagents/default_config.py:12-13` 的默认值是 `gpt-4o` / `gpt-4o-mini`，而实际运行配置已是 `glm-5.3-flash` / `glm-5.4`。另一件待孟定：`model_catalog.py:20-25` 把仍在售的 `deepseek-v4-pro` 当作退役别名，读取时静默改写成 `deepseek-flash`，用户在 TA 内选不回 V4 Pro（`tests/test_deepseek_v41_upgrade.py` 钉着这个行为）。孟 2026-12-15 定了深档预置用 Flash；18:2x 又定“可以恢复可选”，这一件已拆到 `UPSTREAM-1215-004`（P2，ready），本卡只剩其余厂商的预置、目录版本与默认配置。
 - **优先级**：P2
-- **状态**：proposed — 2026-12-15 从 UPSTREAM-1208-013 拆出；范围待孟确认后才能转为 ready，其中“是否恢复 V4 Pro 可选”需要孟决定。
+- **状态**：proposed — 2026-12-15 从 UPSTREAM-1208-013 拆出；范围待孟确认后才能转为 ready。“V4 Pro 是否恢复可选”同日已由孟定下并拆到 `UPSTREAM-1215-004`。
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：false
@@ -903,7 +903,55 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **禁止修改**：`tradingagents/llm_clients/` 下的实现、prompts、强动作门禁、生产数据库、调度配置。
 - **验收方式**：`scripts/isolated_pytest.sh tests/test_upstream_1208_003_llm_resilience.py tests/test_llm_rate_limiter.py` 与新增的测试文件全部通过；说明里点名的变异各自让哪条用例变红要能跑出来；全程离线；独立复审 PASS。
 - **代码标注要求**：`[UPSTREAM-1215-001] llm_resilience_followup`（用在测试文件的用例名或注释里）
-- **登记**：2026-12-15 主会话根据复审报告立卡，孟指示“可以补卡”。
+- **登记**：2026-12-15 主会话根据复审报告立卡，孟指示“可以补卡”。 同日 17:4x 补记：三条已知边界里的第三条（截断的最终决策仍按正文解析）孟已定单独立卡，见 `UPSTREAM-1215-002`（P0）；前两条（两种漏标的断流）补不补待孟定。
+
+### UPSTREAM-1215-002: 截断的交易方案一律降级为等待人工复核——截断标注参与系统动作（P0）
+- **描述**：孟 2026-12-15 17:3x 的原话：“第五点，这个需要单独立卡，优先级放最前面嘛，因为这是影响决策的。万一我整篇分析没有看，只看了他最后的决策操作错了。”背景：UPSTREAM-1208-003（提交 `75c810c`）之后，模型输出被长度上限截断时，正文末尾有“【输出被截断】…以上内容不是完整结论。”的标注；但页面上的决策先读后端自己追加的“系统执行结论”里的系统动作，系统动作由风控经理按执行质检（`build_trade_quality_check`）算出来，不看这个标注。主会话 2026-12-15 17:20 在仓库外副本上的探针（手写样本，不是实证；脚本与结果入库到 `docs/task_runs/UPSTREAM-1208-003-20261215-105737/probes/`）：强动作门禁通过、Buy Level 2、Risk Level 0、空仓时，交易员方案截在止损价之前——执行质检报缺止损，系统动作“WAIT/观察”；截在止损价之后——执行质检通过，系统动作“ENTER/条件入场”，决策 BUY；完整方案带了“不交易情形：若放量跌破 9.50 元则放弃”，系统动作反而是“WAIT/观察”。也就是截断可能把“观察”变成“条件入场”。
+- **优先级**：P0
+- **状态**：ready — 2026-12-15 孟指示“需要单独立卡，优先级放最前面”。
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：UPSTREAM-1208-003
+- **auto_release**：false
+- **预计耗时**：60-90 分钟。
+- **实现要点**：(1) 执行质检识别截断：`build_trade_quality_check`（`tradingagents/agents/utils/trade_setup.py`）拼起来的三段文本（investment_plan、trader_plan、final_decision）里只要有截断标注（`tradingagents.llm_clients.openai_client.TRUNCATED_NOTICE`，按常量比对，不复制文案、不做关键词匹配），就在 `do_not_trade_if` 的最前面加一条禁止交易条件，写明“交易方案被截断，结论不完整，需人工复核”，并把 `action` 置为“等待人工复核”。(2) 系统动作一律降级：`_format_visible_execution_summary`（`tradingagents/agents/managers/risk_manager.py`）里，只要禁止交易条件里有这一条，系统动作就是“WAIT/等待人工复核”——空仓、持仓、强动作门禁未通过、Risk Level 4（立即清仓）、Risk Level 2/3（条件减仓、触发止损）都盖过；这个判断排在现有分支之前。孟的要求是截断时不能给出任何可操作的决策。(3) 决策与展示跟着走：`SignalProcessor.process_signal`、`_extract_decision_semantics` 读到“系统动作：WAIT/等待人工复核”得到 HOLD/WAIT，执行质检区块里列出这条禁止交易条件——这部分不改代码，用例证明结果。(4) 用例：探针的六种截断位置写成回归用例（截在止损价之前、之后都是“WAIT/等待人工复核”；完整方案的结果与改动前逐项相同）；三段文本任一被截断都生效；持仓、Risk Level 4、Risk Level 2/3、强动作门禁未通过各自与截断组合；从 `build_trade_quality_check` 到 `_format_visible_execution_summary` 再到 `_extract_decision_keyword`、`_extract_decision_semantics` 的端到端结果；标注靠常量比对（改掉 `TRUNCATED_NOTICE` 的文字后用例仍成立，照抄文案的变异要变红）。(5) 不做：两种漏标的断流（服务端在 `[DONE]` 之前干净断开、带 `finish_reason` 但 `delta` 为 null 的收尾分片被库丢弃）另议；正文为空的截断显示另议；不改标注文案；不改 prompts；不改前端——交易员正文里写的那句“最终交易建议：买入”照旧显示，靠段末的截断标注提示，最终交易决策区块里的系统动作与禁止交易条件说明结论不可用。已知边界：下游模型在正文里照抄标注（例如交易员复述一份被截断的投资方案）也会被当成截断处理——这是偏安全的误判，本卡不区分。
+- **允许修改**：`tradingagents/agents/utils/trade_setup.py`、`tradingagents/agents/managers/risk_manager.py`、`tests/test_trade_setup.py`、新增一个测试文件、`docs/task_runs/UPSTREAM-1208-003-20261215-105737/probes/`（探针脚本与结果入库）、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：`tradingagents/llm_clients/`（标注文案与截断判定）、prompts、强动作门禁与风险等级的计算、`api/` 与前端的接口、生产数据库、调度配置。
+- **验收方式**：`scripts/isolated_pytest.sh tests/test_trade_setup.py tests/test_readiness_score.py tests/test_decision_semantics.py tests/test_f001_report_execution_fixes.py tests/test_p0_p1_acceptance.py tests/test_report_ux003_wait_reason_codes.py tests/test_c005_delta_check.py` 与新增的测试文件全部通过；实现要点第 (4) 条点名的用例与变异各自让哪条用例变红要能跑出来；全程离线，不做 live LLM；独立复审 PASS。
+- **代码标注要求**：`[UPSTREAM-1215-002] truncated_plan_downgrade`
+- **登记**：2026-12-15 主会话按孟当天 17:3x 的指示立卡（“这个需要单独立卡，优先级放最前面”）；探针记录见本卡描述。
+
+### UPSTREAM-1215-003: 流式输出两种漏标补齐——结束标记之前断开、库丢弃的收尾分片（P2）
+- **描述**：UPSTREAM-1208-003 只在流里出现 `finish_reason` 为 `length`/`max_tokens`/`token_limit` 时标注截断，有两处漏标。(1) 服务端在 `[DONE]` 之前干净地关闭连接：库不报错、流直接结束，没有 `finish_reason`。(2) 装在环境里的 langchain-openai 在 `_convert_chunk_to_generation_chunk` 里遇到 `delta` 为 null 的分片整片返回 None，哪怕它带着 `finish_reason`，我们看不到；OpenAI 官方收尾发的是空对象 `{}`，不受影响，其它提供方没有证据。孟 2026-12-15 17:3x 问“如果要补的话，你打算怎么补”，18:2x 听完方案后说“那你就列一个卡吧，然后做 3 次真实调用的原始流”。三次真实调用的原始流样本（智谱、MiMo、DeepSeek 各一次）入库到本任务运行档案，补法以样本为准。
+- **优先级**：P2
+- **状态**：ready — 2026-12-15 孟指示立卡并做三次真实调用采流。
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：UPSTREAM-1215-002
+- **auto_release**：false
+- **预计耗时**：90-120 分钟。
+- **实现要点**：(1) 断流一：`UnifiedChatOpenAI.astream` 记录这条流有没有出现过 `finish_reason`。流正常结束（没有抛异常）却一次都没出现、并且已经吐出过正文，就在末尾补一个中断标注分片（文案与截断标注不同，例如“【输出中断】连接在模型写完之前断开，后面没有写完；以上内容不是完整结论。”，同样不得触发报告解析关键词）并打 WARNING `[LLM Interruption]`。启用与否以真实流样本为准：样本证明该提供方正常结束时一定发 `finish_reason` 才启用标注；样本里正常结束没有 `finish_reason` 的提供方不标注、只打 WARNING。范围按 base_url 判断，不按模型名。(2) 断流二：在 `UnifiedChatOpenAI` 子类里重写 `_convert_chunk_to_generation_chunk`：`delta` 为 null 且带 `finish_reason` 时返回一个空正文的分片，把 `finish_reason` 放进 `generation_info`；其余情况照旧调用父类。配一条走真实库的用例钉住库的这个行为——库升级后不再经过这个方法时用例要变红。(3) UPSTREAM-1215-002 的降级要认中断标注：`_is_truncated_plan` 同时比对截断标注与中断标注，都按常量。(4) 首个分片之前就断开、没有吐出任何正文的，照 003 的做法不写标注、只打 WARNING。(5) 用例：走真实库（`httpx.MockTransport`，替身按 `OpenAIClient.get_llm()` 的生产参数构造）的 SSE 样本——缺 `[DONE]` 且没有 `finish_reason` 的干净结束；`delta: null` 加 `finish_reason: length`；正常结束不标注；首个分片之前断开；三次真实调用的样本回放。(6) 不做：在传输层读原始 SSE；首个分片之后的断流不重试；不改 prompts。
+- **允许修改**：`tradingagents/llm_clients/openai_client.py`、`tradingagents/agents/utils/trade_setup.py`（只限认中断标注）、`tests/test_upstream_1208_003_llm_resilience.py`、`tests/test_upstream_1215_002_truncated_plan_downgrade.py`、新增一个测试文件、本任务运行档案（含真实流样本）、`docs/TASKS.md`、`docs/DEVLOG.md`、`docs/LLM_API_USAGE.md`。
+- **禁止修改**：`tradingagents/llm_clients/rate_limiter.py` 的重试预算、prompts、强动作门禁、生产数据库、调度配置、`.env*`。
+- **验收方式**：`scripts/isolated_pytest.sh tests/test_upstream_1208_003_llm_resilience.py tests/test_upstream_1215_002_truncated_plan_downgrade.py tests/test_trade_setup.py tests/test_mimo_client.py tests/test_market_analyst.py` 与新增的测试文件全部通过；实现要点第 (5) 条的样本各自有用例；标注文案不触发报告解析关键词；除第 (5) 条的真实流样本回放外全程离线；独立复审 PASS。
+- **代码标注要求**：`[UPSTREAM-1215-003] stream_gap_flags`
+- **登记**：2026-12-15 主会话按孟当天 18:2x 的指示立卡。
+
+### UPSTREAM-1215-004: DeepSeek V4 Pro 恢复可选——不再把 deepseek-v4-pro 改写成 deepseek-flash（P2）
+- **描述**：孟 2026-12-15 18:2x 说“第 2 点，你可以恢复可选啊”。现状：`tradingagents/llm_clients/model_catalog.py` 的 `_DEEPSEEK_LEGACY_MODEL_NAMES` 把 `deepseek-v4-pro` 与 `deepseek-chat`、`deepseek-reasoner`、`deepseek-v4-flash` 一起列为退役别名，`canonicalize_deepseek_model` 在官方端点上把它们一律改写成 `deepseek-flash`；`api/main.py` 读配置与 `openai_client.py` 建客户端时都会走这一步，所以 V4 Pro 实际选不到。两档预置保持 `deepseek-flash`（孟 2026-12-15 定）。
+- **优先级**：P2
+- **状态**：ready — 2026-12-15 孟指示“可以恢复可选”。
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **预计耗时**：30-45 分钟。
+- **实现要点**：(1) 把 `deepseek-v4-pro` 从退役别名里拿掉：它原样传给提供方，不再改写；其余三个旧名字照旧改写成 `deepseek-flash`，非官方端点照旧不改写。(2) 预置不动：后端目录与设置页的快档、深档仍是 `deepseek-flash`；V4 Pro 只是“可以选”——在设置页把模型名填成 `deepseek-v4-pro` 时不再被换掉。(3) 按名字判断的分支（推理模型判定等）确认对 `deepseek-v4-pro` 仍然成立。(4) 目录内容变了，`MODEL_API_CATALOG_VERSION` 升到当天；用例里的版本号同步。(5) 用例：`tests/test_deepseek_v41_upgrade.py` 相应调整，补上 `deepseek-v4-pro` 原样透传、其它旧名字仍改写、非官方端点不改写、已保存的 `deepseek-v4-pro` 配置不再被迁移。(6) 文档：`docs/LLM_API_USAGE.md`、`docs/MODEL_API_CATALOG.md` 写明 V4 Pro 可选、价格比 Flash 高、预置仍是 Flash。(7) 不做：其它厂商的预置与默认配置（留在 UPSTREAM-1208-017）；不做 live 调用验证模型名，需要的话另请孟确认。
+- **允许修改**：`tradingagents/llm_clients/model_catalog.py`、`tests/test_deepseek_v41_upgrade.py`、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`、`docs/LLM_API_USAGE.md`、`docs/MODEL_API_CATALOG.md`。
+- **禁止修改**：prompts、当前运行的智谱配置、`.env*`、生产数据库、调度配置、前端（预置不变）。
+- **验收方式**：`scripts/isolated_pytest.sh tests/test_deepseek_v41_upgrade.py tests/test_config_fallback.py tests/test_b001r1_mimo_config_routing.py tests/test_llm_rate_limiter.py tests/test_mimo_client.py` 与 `tests/test_upstream_1208_013_deepseek_unblock.py` 全部通过；实现要点第 (5) 条点名的用例都在；全程离线；独立复审 PASS。
+- **代码标注要求**：`[UPSTREAM-1215-004] deepseek_v4_pro_selectable`
+- **登记**：2026-12-15 主会话按孟当天 18:2x 的指示立卡；从 UPSTREAM-1208-017 里拆出“V4 Pro 是否恢复可选”这一件。
 
 ### B-002-R1: 调度回调报告字段补修（P2）
 - **描述**：定时分析回调必须携带已持久化的 risk/score/metric 字段，避免 OpenClaw 收到残缺报告。

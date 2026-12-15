@@ -83,3 +83,4 @@
 - **protected 有一处不一致，已只读归因**：`protected-after-review-r1.txt` 与开工快照只差 `tradingagents.db-wal` 的修改时间（大小相同，4429032 字节），修改时间换算成本机时间是 18:25:17。后端访问日志最后一次写入也是 18:25，内容是持仓导入的页面请求（`POST /v1/portfolio/imports/dry-run`、`POST /v1/portfolio/imports`）；只读查询看到 `user_tokens.last_used_at` 的最大值是 2026-12-15 10:25:17（库内存的是 UTC，换算过来就是本机 18:25:17）。也就是孟在网页上操作时，运行中的后端更新了令牌的最后使用时间，写进了生产库。本任务的实现工、复审员与主会话都没有命令会写生产库（测试一律经 `scripts/isolated_pytest.sh` 用临时库；主会话的查询都是 `mode=ro`）。
 - 写 DEVLOG 条目（第 8 节第 2 条的建议）、任务卡复审记录；`write-status` 把 013 写成 done；`release`：没有下游任务，未写入。
 - 提交拆成两个：013 的代码、测试、文档、运行档案、复审报告、DEVLOG，以及 `docs/TASKS.md` 里 013 自己的改动（用 `git apply --cached` 只暂存相关的块）；`UPSTREAM-1215-002` 的立卡改动另成一个提交。孟 18:2x 说“该 push 就 push”，入库后推到 `myfork`（`origin` 不动）。
+- 提交：`51e9fdb`。入库前 `subagent_guard.py index --against` 退出码 0，摘要仍是 `20c73c53…`；`git diff --cached --check` 无输出。`docs/TASKS.md` 只带入了 013 自己的两个块（状态行与复审记录），`UPSTREAM-1215-002` 的立卡改动留在工作树，与同日新立的 `UPSTREAM-1215-003`、`UPSTREAM-1215-004` 和探针记录一起另成提交。
