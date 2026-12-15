@@ -13,6 +13,7 @@
 - 生效条件：运行中的后端不带 `--reload`，**要重启后端才生效**。`TA_MAX_CONCURRENCY` 只管非流式调用（`invoke`/`ainvoke`：信号处理、预热、配置探测等），写进 `.env` 即可；agents 的流式调用不受它限制。`.env.example` 没有加说明——守卫脚本 `scripts/subagent_guard.py` 把 `.env.*` 列为任务期间不得变动的红线。
 - 已知边界（未改，记在卡上）：服务端在 `[DONE]` 之前干净关闭连接时没有 `finish_reason`，不标注；带 `finish_reason` 但 `delta` 为空的分片被库整片丢弃，不标注；截断的最终决策仍按正文解析成 BUY/SELL/HOLD，标注不参与任何门禁；正文为空的截断只在日志里有 WARNING，报告里看不出来。
 - 没验证到的：真实提供方（智谱、MiMo、DeepSeek）的真实流格式与错误形态；真实浏览器、SSE 与通知渲染；重启后的后端。
+- 入库记录：提交 `75c810c`（本地）。暂存的三个文件与第 2 轮复审前的范围指纹逐字节相同；HEAD 的解析器读 HEAD 的任务池零诊断，`claim` 回到 `UPSTREAM-1208-004`，`release` 无下游、未写入。按孟当天的授权，这一轮做完之后 push 到 `myfork`。
 
 ## 2026-12-14 | UPSTREAM-081-002-R1 面板卡在“分析中”的修复——第 1 轮复审 FAIL 后返工，第 2 轮 PASS，提交 `a8918ca`（未 push）
 

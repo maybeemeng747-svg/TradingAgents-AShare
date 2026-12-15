@@ -132,3 +132,12 @@
 
 - **归档**：复审员两轮的探针脚本、变异脚本与原始输出拷在本档案 `probes/reviewer-r1/` 与 `probes/reviewer-r2/` 下（脚本带 `.txt` 后缀，免得被 pytest 捡到）。有 7 个原始文件带行尾空白，`git diff --check` 过不了，没有拷进来：`ta-review-1208-003-probe_regress_patched.txt`、`ta-review-1208-003-probe_parsers.txt`、`ta-review-1208-003-probe_regress_baseline.txt`、`ta-review-1208-003-probe_cancel.py.txt`、`probe_regress_patched.txt`、`probe_r2_extra_baseline.txt`、`probe_parsers_patched.txt`。主会话自己的脚本与输出在 `probes/` 根下与 `main_mutate.py`、`main-mutation-r1/r2/r3-results.txt`。
 - **入库时的两处改名**：实现工 r1、r2 用的目标文件原先放在本档案的 `target/` 下，仓库的 `.gitignore` 忽略 `target/`，入库前改名为 `round1/`（`worker-brief-r1.md` 里写的 `target/…` 路径指的就是它）；复审员第 1 轮的门禁日志 `gate1.log` 因为 `.gitignore` 忽略 `*.log`，拷进档案时加了 `.txt` 后缀。
+
+## 12. 入库记录（2026-12-15 13:11）
+
+- 提交 `75c810c`（本地）。范围：两个模块、新测试文件、任务卡（done）、`docs/DEVLOG.md`、两份复审报告与重发稿、本档案（106 个文件；入库前把 `target/` 改名 `round1/`、给复审员的 `gate1.log` 加 `.txt` 后缀，因为仓库的 `.gitignore` 忽略 `target/` 与 `*.log`）。
+- 暂存后核对：`subagent_guard.py index --against` 与第 2 轮复审前的 `scope` 快照逐字节一致（`0ce5dbf5…`、`a7c7bc97…`、`bee28d84…`，摘要 `787639d5…`），没有 `UNREVIEWED_STAGED`；收口文档、报告与档案文件共 111 个路径逐个 `--allow-extra` 豁免；`git diff --cached --check` 通过；提交前 `protected` 与复审后一致。
+- 入库后：HEAD 的解析器读 HEAD 的任务池（临时副本）`dry-run` 退出码 0、无诊断，356 张卡、done 317 张，`claim` 第一张是 `UPSTREAM-1208-004`；真实任务池上 `release --task-id UPSTREAM-1208-003` 输出 `no downstream tasks to release`、退出码 0、没有写入；提交里三个文件的指纹与复审时的相同；`protected` 未变；工作树只剩两份别的会话留下的未跟踪归档文件。
+- 生效：运行中的后端（launchd，不带 `--reload`）没有加载这次改动，重启后才生效；没有重启，时机等孟定。
+- push：孟 2026-12-15 授权“等这轮开发完你就 push 吧”。这一轮做完之后 push 到 `myfork`（不是 `origin`），在本记录提交之后执行；结果向孟汇报，不写回仓库。
+- 留给孟定的（都不在本卡范围）：重启后端的时机；agents 的流式调用要不要受并发上限管；正文为空的截断要不要在报告里显示出来（要动研究总监等消费方）；截断的最终决策要不要降级为等待或人工复核；`[DONE]` 之前干净断开这类断流要不要也标注；DeepSeek 配置（`UPSTREAM-1208-013`）的范围与“是否恢复 V4 Pro 可选”。
