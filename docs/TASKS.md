@@ -742,14 +742,21 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **auto_release**：false
 - **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
 
-### UPSTREAM-1208-013: 模型目录刷新与 DeepSeek 别名修正（P2）
-- **描述**：`tradingagents/llm_clients/model_catalog.py:14` 的目录版本停在 2026-09-15；预置仍是 `glm-4.5-air`、`glm-5-turbo`、`gpt-4o`、`claude-sonnet-4-5`、`gemini-2.5`；`default_config.py:12-13` 的默认值是 `gpt-4o` / `gpt-4o-mini`；实际运行配置已是 `glm-5.3-flash` / `glm-5.4`。与 2026-12-07 记下的一条 P2 相邻：`model_catalog.py:20-25` 把仍在售的 `deepseek-v4-pro` 当作已退役别名，读取时静默改写成 `deepseek-flash`，用户在 TA 内选不回 V4 Pro（`tests/test_deepseek_v41_upgrade.py` 需同步）。
+### UPSTREAM-1208-013: DeepSeek 配置——解禁 TradeFlow 深度分析对 DeepSeek 的拦截，两档预置定为 Flash（P2）
+- **描述**：孟 2026-12-15 定了两件事：DeepSeek 的深档预置用 Flash；解禁 TradeFlow 完整 TA 对 DeepSeek 的拦截。核对现状：后端目录（`tradingagents/llm_clients/model_catalog.py`）与设置页预置（`frontend/src/pages/Settings.tsx`）两档都已是 `deepseek-flash`，Key 在，这部分不用改代码。要改的是 TradeFlow 这边：`tradingagents/tradeflow/strategy_config.py` 与 `gated_deep_ta.py` 按 CONFIG-DS-SCHEDULE-R1 的设计默认屏蔽 DeepSeek，要显式授权（`deep_ta_deepseek_authorized`）才放行，两个测试文件钉着“默认拦截”。说明：这道闸目前没有被任何生产路径调用（只有测试引用），解禁是把默认值、测试与文档改成一致，运行上没有可见变化。
 - **优先级**：P2
-- **状态**：proposed — 2026-12-08 用户指示布置；范围待用户确认后才能转为 ready，其中“是否恢复 V4 Pro 可选”需要用户决定（主会话 2026-12-07 的建议是保持 Flash 默认）。
+- **状态**：ready — 2026-12-15 孟定下深档用 Flash、解禁 TradeFlow 的拦截，范围收窄为 DeepSeek 这一部分（原卡里的“模型目录刷新”拆到 UPSTREAM-1208-017）。
+- **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：false
-- **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+- **预计耗时**：30-45 分钟。
+- **实现要点**：(1) `StrategyConfig.deep_ta_deepseek_authorized` 默认改为 True、`deep_ta_blocked_models` 默认改为空；`DeepTADispatcher` 的两个对应字段同步（`deepseek_authorized=True`、`blocked_models=()`）。`from_config` 的“失败关闭”逻辑不动：授权开关设为 False 时，即使屏蔽表为空也把 deepseek 加回去。注释写明这是孟 2026-12-15 的授权，以及怎么重新拦。(2) 预置不动。(3) 测试：默认改为放行；撤销授权的两条路径（经 `StrategyConfig`、直接构造 `DeepTADispatcher`）都要有用例证明会拦；显式屏蔽表里的其它模型照旧拦。(4) `docs/LLM_API_USAGE.md` 与 `docs/MODEL_API_CATALOG.md` 记下孟的这两个决定。(5) 不动：`deepseek-chat`、`deepseek-reasoner`、`deepseek-v4-flash`、`deepseek-v4-pro` 到 `deepseek-flash` 的别名改写（是否恢复 V4 Pro 可选待孟定，见 UPSTREAM-1208-017）；不改当前运行的智谱配置。
+- **允许修改**：`tradingagents/tradeflow/strategy_config.py`、`tradingagents/tradeflow/gated_deep_ta.py`、`tests/test_config_ds_schedule_r1.py`、`tests/test_m006_gated_deep_ta.py`、新增一个测试文件、`docs/LLM_API_USAGE.md`、`docs/MODEL_API_CATALOG.md`、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：模型目录与别名改写（`tradingagents/llm_clients/`）、模型配置的读取路径、prompts、强动作门禁、生产数据库、调度配置、`.env*`、前端。
+- **验收方式**：`scripts/isolated_pytest.sh tests/test_config_ds_schedule_r1.py tests/test_m006_gated_deep_ta.py tests/test_deepseek_v41_upgrade.py` 与新增的测试文件全部通过；新用例覆盖默认放行 DeepSeek、撤销授权后两条路径都拦、显式屏蔽表里的其它模型照旧拦、`to_dict` 带出授权开关的值；全程离线，不做 live LLM；独立复审 PASS。
+- **代码标注要求**：`# [UPSTREAM-1208-013] deepseek_unblock`
+- **登记**：2026-12-08 主会话根据用户转达的交接材料起草；2026-12-15 按孟的决定收窄范围并转为 ready。
 
 ### UPSTREAM-1208-014: 原版 v1.0 三个设计思想的借鉴评估（P3）
 - **描述**：原版 TauricResearch/TradingAgents v1.0 起整体重写为 TypeScript 终端工具，没有 A 股数据适配，只能借鉴设计、无法代码级移植。三个值得评估的思想：观点压力测试（反方论证、事前验尸、与他人共识的差异、什么会推翻观点）；逐数字引用到具体工具调用和日期；预算用完时用已有材料写出结论并说明缺什么，而不是直接失败。涉及提示词，必须走审批。
@@ -778,6 +785,15 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **depends_on**：UPSTREAM-1208-001
 - **auto_release**：false
 - **登记**：2026-12-08 主会话根据 UPSTREAM-1208-001 第 1 轮独立复审起草。
+
+### UPSTREAM-1208-017: 模型目录刷新——其余厂商的预置、目录版本与默认配置，含 DeepSeek V4 Pro 是否恢复可选（P2）
+- **描述**：从 UPSTREAM-1208-013 拆出来的其余部分。`tradingagents/llm_clients/model_catalog.py:14` 的目录版本停在 2026-09-15；OpenAI、智谱标准版、Anthropic、Google 的预置仍是 `gpt-4o`、`glm-4.5-air`、`glm-5-turbo`、`claude-sonnet-4-5`、`gemini-2.5`；`tradingagents/default_config.py:12-13` 的默认值是 `gpt-4o` / `gpt-4o-mini`，而实际运行配置已是 `glm-5.3-flash` / `glm-5.4`。另一件待孟定：`model_catalog.py:20-25` 把仍在售的 `deepseek-v4-pro` 当作退役别名，读取时静默改写成 `deepseek-flash`，用户在 TA 内选不回 V4 Pro（`tests/test_deepseek_v41_upgrade.py` 钉着这个行为）。孟 2026-12-15 定了深档预置用 Flash，没有说 V4 Pro 要不要保留为可选。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-15 从 UPSTREAM-1208-013 拆出；范围待孟确认后才能转为 ready，其中“是否恢复 V4 Pro 可选”需要孟决定。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-15 主会话拆卡。
 
 ### UPSTREAM-1211-001: 涨停池主路径的日期口径（P2）
 - **描述**：主会话复核 `DATA-015-R1` 时的发现，不在侧会话交接范围内。cn_akshare 的涨停池主路径（`stock_zt_pool_em`）与兜底用同一个 push2ex 接口：接口对晚于最新可用日的请求原样返回最新一天的池子，而 AKShare 1.18.30 的封装不保留 `qdate`。午夜实测：请求 2026-12-11（当天未开盘）返回 12-10 的 59 只。所以盘前以当天为分析日的运行，会把前一天的涨停池当成当天的。盘中（09:30–15:00）返回的是实时快照还是收盘池、收盘后何时更新，午夜测不了，需要白天复核。
@@ -871,6 +887,22 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **登记**：2026-12-11 主会话起草。
 
 > 2026-12-08 对照调查明确不吸收：Investoday、You.com 数据源（需第三方 Key 与授权，`UPSTREAM-081-005` 仍 blocked）；KylinMountain PR #213 盘中概念板块扫描 v2（未合并、遗留缺陷未清，本地有禁令）；原版 v1.0 的代码（TypeScript，无 A 股数据）；mootdx、百度概念板块；simonlin v0.3.0 删除价位输出、Streamlit 界面与命令行；大版本前端依赖升级（此前已定不吸收）。已核实本地没有问题、不必再排查的项见侧会话交接材料与项目记忆 `upstream-repos-baseline`。
+
+### UPSTREAM-1215-001: UPSTREAM-1208-003 复审留下的用例缺口与已知边界补修（P3）
+- **描述**：UPSTREAM-1208-003（模型调用韧性，提交 `75c810c`）第 2 轮独立复审 PASS 时留下五条建议级，另有三条已知边界没有用例锁定。(1) 端到端用例 `test_truncated_empty_report_is_not_a_vote_for_the_research_manager` 里的共识断言没有区分力：另外六份报告都是无 VERDICT 的“正文”、全算中性，多一张中性票不改变 `_build_consensus_block` 的结果，删掉这条断言用例照样绿。(2) `_get_async_semaphore` 这次加的锁与写回没有并发用例：去掉 `with _semaphore_lock` 后 107 条仍全过。(3) 非流式对 `content` 是分块列表的截断既不标注也没有用例（生产里 `get_llm()` 不设 `output_version`，正文恒为字符串）。(4) 只有空白、标点或 VERDICT 注释的截断，加不加标注没有用例锁定；它们仍被研究总监计票并触发基本面门禁，改动前就如此。(5) 走真实库的用例没有覆盖超时类异常（`ReadTimeout`、`WriteTimeout`、`PoolTimeout`）、流中途的 SSE error 事件、空响应体——复审员的 66 场景矩阵确认这些路径现在行为正确，但库升级后没有用例会变红。三条已知边界：服务端在 `[DONE]` 之前干净关闭连接时不标注；带 `finish_reason` 但 `delta` 为空的分片被库整片丢弃、不标注；截断的最终决策仍按正文解析、标注不参与门禁。
+- **优先级**：P3
+- **状态**：ready — 2026-12-15 孟指示“可以补卡”。
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：UPSTREAM-1208-003
+- **auto_release**：false
+- **预计耗时**：40-60 分钟。
+- **实现要点**：只补用例与锁现状，不改行为。(1) 共识断言改成有区分力的写法（另外的报告带方向分歧，使“多一张中性票”会改变结果），让删掉断言或删掉 `assert report == ""` 的变异变红。(2) 加并发用例：多线程加一个事件循环同时首次创建两个信号量，断言无死锁、各自拿到同一个对象、上限一致；让去掉锁或去掉写回的变异变红。(3) 分块列表正文：加用例钉住“不标注、正文不变”。(4) 只有空白、标点、VERDICT 注释的截断：各加一条用例钉住现状（带标注，计票结论与不带标注相同）。(5) 真实库用例补超时类异常（首个分片之前重试一次）、流中途的 SSE error 事件（原样抛、不重试）、空响应体（原样抛）；替身按 `OpenAIClient.get_llm()` 的生产参数构造。三条已知边界只写进 DEVLOG，不在本卡改行为——要不要改由孟另定。
+- **允许修改**：`tests/test_upstream_1208_003_llm_resilience.py`、新增一个测试文件、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：`tradingagents/llm_clients/` 下的实现、prompts、强动作门禁、生产数据库、调度配置。
+- **验收方式**：`scripts/isolated_pytest.sh tests/test_upstream_1208_003_llm_resilience.py tests/test_llm_rate_limiter.py` 与新增的测试文件全部通过；说明里点名的变异各自让哪条用例变红要能跑出来；全程离线；独立复审 PASS。
+- **代码标注要求**：`[UPSTREAM-1215-001] llm_resilience_followup`（用在测试文件的用例名或注释里）
+- **登记**：2026-12-15 主会话根据复审报告立卡，孟指示“可以补卡”。
 
 ### B-002-R1: 调度回调报告字段补修（P2）
 - **描述**：定时分析回调必须携带已持久化的 risk/score/metric 字段，避免 OpenClaw 收到残缺报告。
