@@ -96,3 +96,13 @@
   3. 护栏自测里域名解析那一句的目标是保留域名 `example.invalid`，护栏一旦失效，后果是一次真实的域名查询；另外两句的目标是回环地址的 1 端口。
 - 复审员对“已持仓时对 Risk Level 的三种说法”这条边界的判断：记录属实、写得够，不该算发现；卡的 `human_gate` 是 false，解析器不会替孟把住这一条，收口时要把它单独摆到孟面前；选 (B) 会改行为，要另立卡，选 (A) 只改一句文案。
 - 入库前的收口：DEVLOG 条目的两处占位已填；卡的状态写成 done；运行档案入库前去掉了 `round2/`、`round3/` 的整文件副本（两个目录各留一份 README 说明），指纹文件保留。`docs/TASKS.md` 只暂存本卡的块（1215-003 那张卡的改动另成提交）。
+
+## 11. 入库记录（21:50 至 21:56）
+
+- 提交 `f72a497`：三个源文件、新测试文件、`docs/DEVLOG.md`、三份复审报告、本运行档案，`docs/TASKS.md` 只带入本卡的块（按卡片块拼出只含本卡改动的整份文件，`git hash-object -w` 写成 blob 后 `git update-index --cacheinfo` 暂存，不碰工作树）。提交 `ce0456c`：UPSTREAM-1215-003 的卡片收窄与采流档案、UPSTREAM-1215-007 与 UPSTREAM-1215-008 两张 proposed 卡。两个提交都已推到 `myfork`（`146f7f9..ce0456c`），`origin` 没有动。
+- 入库后核对：解析器对第 3 轮报告判 PASS（退出码 0）；暂存内容经 `index --against scope-before-review-r3.txt` 核对退出码 0，四个代码路径的指纹与复审前相同（摘要 `c048aa91…`），收口文档、三份复审报告与本档案逐个文件用 `--allow-extra` 豁免；`git diff --cached --check` 无输出；HEAD 的任务池在临时副本上 dry-run 无阻塞问题，本卡的状态是 done，`release` 退出码 0；`protected` 与实现工 r3 之前的快照逐行相同。
+- 生效条件：**已满足**。孟 2026-12-15 18:4x 批准“入库之后，当然可以一起重启”。重启前只读核对：`reports` 表没有 running（completed 257、failed 17），`scheduled_analyses` 0 行。21:53:00 `launchctl kickstart -k gui/$(id -u)/com.tradingagents.backend`，约 18 秒后 `/openapi.json` 返回 200，启动日志 21:53:15 “Application startup complete”（新进程 pid 83925）；21:53:15 `launchctl kickstart -k gui/$(id -u)/com.tradingagents.scheduler`（新进程 pid 83951）。两个进程都在提交之后启动，加载的是新代码。前端服务（`com.tradingagents.frontend`）没有动。
+- 留给孟定的事项：
+  1. 已持仓 + 截断时离场口径的两种收法：(A) 离场仍按 Risk Level，说明行对已持仓改成“入场相关等级仅供参考，离场动作仍按 Risk Level”；(B) 离场也等人工复核，就绪度区块对已持仓也只允许观察（会改行为，要另立卡）。
+  2. `UPSTREAM-1215-007`（残余出口：Bark 推送要点、持仓看板交易员建议、观察原因码、截断的止损价）与 `UPSTREAM-1215-008`（交易员方案为空时不给入场动作）两张 proposed 卡的范围与优先级。
+  3. 工作树里 `tradingagents/portfolio/analysis/delta_log/002837.SZ.json` 与 `301200.SZ.json` 现在是测试正文（21:18 实现工自检时写入；此前多次测试运行也写过）：删掉，还是等 72 小时过期。留着的话，002837 在 72 小时内的真实翻转不会触发警告，301200 的真实看多结论会触发一次翻转警告并引用测试正文。隔离的根因归 proposed 卡 `TEST-HYGIENE-001`。
