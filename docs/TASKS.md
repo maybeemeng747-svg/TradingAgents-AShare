@@ -953,6 +953,38 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **代码标注要求**：`[UPSTREAM-1215-004] deepseek_v4_pro_selectable`
 - **登记**：2026-12-15 主会话按孟当天 18:2x 的指示立卡；从 UPSTREAM-1208-017 里拆出“V4 Pro 是否恢复可选”这一件。
 
+### UPSTREAM-1215-005: 历史报告回放样本冻结——test_decision_replay 读的是运行时文件（P3）
+- **描述**：`tests/test_decision_replay.py` 把 5 份历史报告的结论重新喂给 `_extract_decision_semantics`，核对方向、执行动作与标签（DECISION-002 的回放保护）。样本读的是 `tradingagents/portfolio/analysis/delta_log/<代码>.json`——这个目录在 `.gitignore:270` 被忽略，由 `tradingagents/agents/utils/delta_check.py` 在每次真实分析后覆盖。603256.SH 在 2026-08-13 被真实分析覆盖，结论里的触发价变成 163.61，用例期望 180.0，这条从 2026-12-07 的全量清点起就在既有失败里（TEST-HYGIENE-002）；其余四份目前对得上，但同样会被覆盖。孟 2026-12-15 听完解释后说“立卡是可以的”。本卡是 TEST-HYGIENE-002 按模块拆出的小卡，不依赖先能在临时副本里稳定复现全量结果。
+- **优先级**：P3
+- **状态**：ready — 2026-12-15 孟指示立卡。
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **预计耗时**：30-45 分钟。
+- **实现要点**：(1) 把五份样本冻结进版本库：`tests/fixtures/decision_replay/` 下按原文件名各放一份，从当前的 delta_log 复制；入库前检查样本里没有个人信息（它们是 TA 对公开股票的分析结论）。(2) 用例改读 fixtures，不再读运行时目录。(3) 603256.SH 这一份的期望值按冻结后的样本逐项核对后写明（触发价是 163.61；方向、执行动作、标签以报告文字为准核对解析结果），核对依据记在运行档案。如果解析结果与报告文字明显不符，停下来报给主会话——那是产品缺陷，不是测试过时。(4) 补一条用例：五份样本齐全、都能加载。(5) 不删用例，不放宽断言，不给容差留后门。
+- **允许修改**：`tests/test_decision_replay.py`、新增 `tests/fixtures/decision_replay/*.json`、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：`tradingagents/` 下的实现代码、`tradingagents/portfolio/`（运行时数据）、prompts、生产数据库。
+- **验收方式**：`scripts/isolated_pytest.sh tests/test_decision_replay.py` 全部通过；把 fixtures 里某份样本的触发价改掉一个数字，对应用例变红；在仓库外删掉 delta_log 目录后用例仍通过（证明不再依赖运行时文件）；独立复审 PASS。
+- **代码标注要求**：`[UPSTREAM-1215-005] decision_replay_frozen_fixtures`
+- **登记**：2026-12-15 主会话按孟当天 18:4x 的指示立卡；从 TEST-HYGIENE-002 拆出。
+
+### UPSTREAM-1215-006: 做空措辞过滤用例的执行顺序污染排查（P2）
+- **描述**：`tests/test_c003_short_strategy_filter.py::TestRiskManagerStreamNoLeak::test_no_raw_short_token_reaches_tracker` 检查风控经理的流式输出经清洗后没有漏出原始的做空措辞。2026-12-15 在仓库外副本里：单独跑通过（连跑 3 次都过），与同文件其它用例一起跑失败（整文件 54 条里这 1 条失败），在 HEAD 的代码上同样如此。这条从 2026-12-07 的全量清点起就在既有失败里（TEST-HYGIENE-002）。说明前序用例留下的某个状态（全局变量、环境变量、缓存、过滤器实例或没还原的替换）影响了它。孟 2026-12-15 听完解释后说“立卡是可以的”。本卡是 TEST-HYGIENE-002 按模块拆出的小卡。
+- **优先级**：P2
+- **状态**：ready — 2026-12-15 孟指示立卡。
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **预计耗时**：45-60 分钟。
+- **实现要点**：(1) 找污染源：二分法找出让这条用例失败的最小前序用例集合，以及没有还原的那一处状态。(2) 归类：测试过时（前序用例或 fixture 没清理）还是代码缺陷（某个全局状态在特定顺序下真的让过滤器失效），依据记在运行档案。(3) 修法：测试过时——在用例或 fixture 里显式还原、隔离；代码缺陷——修代码并补上“那个顺序下过滤器仍然生效”的用例，改动前在卡上补记。(4) 不删用例，不放宽断言，不标成不稳定或排除掉。
+- **允许修改**：`tests/test_c003_short_strategy_filter.py`、`tests/conftest.py`（仅当污染源是 fixture 泄漏）、`tradingagents/agents/utils/readiness_score.py` 或 `tradingagents/agents/managers/risk_manager.py`（仅当判定为代码缺陷，且要先在卡上补记）、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **禁止修改**：prompts、强动作门禁的计算、生产数据库、调度配置。
+- **验收方式**：`scripts/isolated_pytest.sh tests/test_c003_short_strategy_filter.py` 整文件通过，单独跑那条也通过，连续 3 次都通过；把修复去掉后用例重新变红；根因、归类与修法写在运行档案；独立复审 PASS。
+- **代码标注要求**：`[UPSTREAM-1215-006] short_filter_test_isolation`
+- **登记**：2026-12-15 主会话按孟当天 18:4x 的指示立卡；从 TEST-HYGIENE-002 拆出。
+
 ### B-002-R1: 调度回调报告字段补修（P2）
 - **描述**：定时分析回调必须携带已持久化的 risk/score/metric 字段，避免 OpenClaw 收到残缺报告。
 - **优先级**：P2
@@ -8184,7 +8216,7 @@ Phase 3（优化期）：C-006 + C-008
 - **auto_release**：false
 - **执行约束**：每条失败先给出根因与归类（测试过时、代码缺陷、环境依赖），再决定修法；不删用例，不放宽断言掩盖缺陷；环境类问题（如 `python` 可执行名）优先在 `scripts/isolated_pytest.sh` 里统一处理。
 - **验收方式**：临时副本全量运行 0 failed，或剩余失败逐条有登记在案的理由并经用户确认；独立复审 PASS。
-- **登记**：2026-12-08 主会话起草，用户同意立项。
+- **登记**：2026-12-08 主会话起草，用户同意立项。2026-12-15 补记：其中两条已按模块拆成小卡——`test_decision_replay.py` 1 条拆到 `UPSTREAM-1215-005`（P3，ready），`test_c003_short_strategy_filter.py` 1 条拆到 `UPSTREAM-1215-006`（P2，ready），孟当天说“立卡是可以的”；这两条不再算在本卡里。
 
 ### ZCODE-GUARD-R1: 子代理门禁工具的建议级加固（P3）
 - **描述**：`76613f5` 的第 3 轮独立复审留下 10 条建议级事项（`docs/reviews/REVIEW-CHANNEL-20261208-independent-review.md`）。要点：`tests/conftest.py` 的硬拦截对带主机名的 `file://localhost/` URI、APFS 大小写变体文件名、`:memory:` 连接上的 `ATTACH DATABASE` 放行；`--noconftest` 或 `tests/` 目录之外的用例不受硬拦截；解析器对“行首裸写的高级别发现后面跟一个方括号低级别标签”的行只计低级别，三节标题加重复填充也能过完整性检查；守卫的暂存路径清单默认带重命名检测，`--allow-extra` 不限于文档；两个脚本权限是 644，按规则直接调用会退出 126；脚本测试没有钉住新增的三项保证；`PYTEST_PLUGINS` 未清空；规则没写子代理输出文件的位置，复审返回后没有重比 `git status` 基线；复审员定义里“格式不严会被判 UNKNOWN”对发现行不准确；四个拦截用例在拦截失效时会真的打开生产库。
