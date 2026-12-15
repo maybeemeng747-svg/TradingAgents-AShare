@@ -123,3 +123,4 @@
 - 暂存后核对：`scripts/subagent_guard.py index --against` 与第 2 轮复审前的 `scope` 快照逐字节一致（两个前端路径的指纹 `3c4186a1…`、`6a9fbb65…`），没有 `UNREVIEWED_STAGED`；收口文档、报告与档案文件逐个用 `--allow-extra` 豁免；`git diff --cached --check` 通过。
 - 入库后：HEAD 的解析器读 HEAD 的任务池（临时副本）`dry-run` 退出码 0、无诊断，`claim` 回到 `UPSTREAM-1208-003`；在真实任务池上跑依赖释放检查 `release --task-id UPSTREAM-081-002-R1`，输出 `no downstream tasks to release`，退出码 0，没有写入；提交里的两个前端文件与复审时的指纹相同；`protected` 快照与复审后一致；工作树只剩两份别的会话留下的未跟踪归档文件。
 - 用户侧：vite 开发服务器在 18:19（第 1 轮）与 19:08（返工）两次把组件热更新到页面，最终版就是 19:08 那次；没有在真实浏览器里验证。让孟刷新页面；如果面板仍显示“分析中”，点一次“停止”。
+- **孟的确认（2026-12-15）**：“页面正常了”。三条建议级按孟的指示立了 `UPSTREAM-081-002-R2`（P3，ready）；孟同时授权这一轮开发做完之后 push。

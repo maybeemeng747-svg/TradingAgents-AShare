@@ -533,6 +533,24 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
   - 在 `frontend` 目录运行 `npx vitest run <新用例文件> src/utils/jobLifecycle.test.ts` 全绿；`npx tsc --noEmit` 通过。
 - **复审记录**：第 1 轮（2026-12-14 19:03 返回）FAIL（P1=1、P2=1、P3=2）。P1 是按原先的实现要点做出来之后，卸载不再中止提交路径的回查——卡给的修法本身有缺陷；P2 是“挂载回查进行中点停止”没有用例。两条 P3（StrictMode 下系统提示出现两次；`getReports` 之后缺 `signal.aborted` 判断，改动前就如此）没有改。第 2 轮按更正后的实现要点补做，经过见运行档案 docs/task_runs/UPSTREAM-081-002-R1-20261214-180151/ 第 9 节起。第 2 轮（19:39 返回）PASS（建议级 3 条，未改码）：上轮两条阻断级核实已修掉；三条建议级是 StrictMode 下系统提示出现两次、`getReports` 之后缺 `signal.aborted` 判断（既有行为）、用例 (a) 没断言提示恰好一条。热更新与真实浏览器没有实测。
 - **登记**：2026-12-14 主会话排查后立卡，用户指示 18:00 开工。
+### UPSTREAM-081-002-R2: 挂载恢复的三条建议级收尾（P3）
+- **描述**：`UPSTREAM-081-002-R1` 第 2 轮独立复审留下的三条建议级，报告 `docs/reviews/UPSTREAM-081-002-R1-20261214-r2-independent-review.md`。孟 2026-12-15 指示立卡。
+  1. 开发构建（`React.StrictMode`）下，挂载恢复的系统提示“分析流中断，正在回查任务状态：…”出现两次、多发一次状态查询。只影响 vite 开发版，孟用的正是开发版。
+  2. `recoverInterruptedJob` 的已完成分支里，`await api.getReports(...)` 之后没有 `signal.aborted` 判断：真正卸载恰好落在这个窗口时，仍会把运行态写成 completed 并推入完成提示。改动前就如此。
+  3. 回归用例 (a) 只断言“任务状态已失效”的提示出现，没断言恰好一条；未改动代码里两个 `signal.aborted` 判断（`ChatCopilotPanel.tsx` 245、300 行附近）各删一处时会出现两条相同的收口提示，而门禁仍绿。
+- **优先级**：P3
+- **状态**：ready — 2026-12-15 孟指示立卡（“建议需要立卡”）
+- **human_gate**：false
+- **depends_on**：UPSTREAM-081-002-R1
+- **auto_release**：false
+- **允许修改**：`frontend/src/components/ChatCopilotPanel.tsx` 中挂载恢复与 `recoverInterruptedJob` 的提示时机和 `signal.aborted` 判断；`frontend/src/components/ChatCopilotPanel.mountRecovery.test.tsx`；此任务卡、`docs/DEVLOG.md`、此任务档案。
+- **禁止修改**：状态机的收口规则（什么情况下算 completed、failed）、`useAnalysisStore`、后端；不重构。
+- **实现要点**：
+  1. 第 1 条：让第一次被中止的执行不留下提示，例如把系统提示挪到第一次状态查询返回之后，或在副作用里记住本次挂载是否已经提示过；生产构建下提示仍只出现一次、时机不变。
+  2. 第 2 条：`getReports` 之后补 `signal.aborted` 判断，卸载后不再写状态。
+  3. 第 3 条：用例 (a) 收紧为恰好一条收口提示；为第 1、2 条各补用例（StrictMode 下系统提示恰好一条；`getReports` 挂起时卸载，放行后运行状态仍是 running、没有完成提示）。复审员的探针在 `docs/task_runs/UPSTREAM-081-002-R1-20261214-180151/probes/` 下，可以改作回归用例。
+- **验收方式**：`cd frontend && npx vitest run src/components/ChatCopilotPanel.mountRecovery.test.tsx src/utils/jobLifecycle.test.ts` 全绿；`cd frontend && npx tsc --noEmit` 通过；`UPSTREAM-081-002-R1` 的七条用例不放松；把两个 `signal.aborted` 判断各删一处时有用例变红。
+- **登记**：2026-12-15 主会话按孟的指示立卡。
 ### UPSTREAM-081-003: AKShare v0.8.1 差异审计与最小修复（P1）
 - **描述**：审计上游 `aa79bca`（#195）对雪球 token、全球新闻、行业资金流、龙虎榜参数和热门数据接口的修复；逐项与本地多源 fallback、八态证据契约和 Tushare 主源比较，只移植仍有效且有真实小范围证据的修复。
 - **优先级**：P1
