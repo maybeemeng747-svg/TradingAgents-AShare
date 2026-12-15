@@ -925,20 +925,20 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **登记**：2026-12-15 主会话按孟当天 17:3x 的指示立卡（“这个需要单独立卡，优先级放最前面”）；探针记录见本卡描述。
 
 ### UPSTREAM-1215-003: 流式输出两种漏标补齐——结束标记之前断开、库丢弃的收尾分片（P2）
-- **描述**：UPSTREAM-1208-003 只在流里出现 `finish_reason` 为 `length`/`max_tokens`/`token_limit` 时标注截断，有两处漏标。(1) 服务端在 `[DONE]` 之前干净地关闭连接：库不报错、流直接结束，没有 `finish_reason`。(2) 装在环境里的 langchain-openai 在 `_convert_chunk_to_generation_chunk` 里遇到 `delta` 为 null 的分片整片返回 None，哪怕它带着 `finish_reason`，我们看不到；OpenAI 官方收尾发的是空对象 `{}`，不受影响，其它提供方没有证据。孟 2026-12-15 17:3x 问“如果要补的话，你打算怎么补”，18:2x 听完方案后说“那你就列一个卡吧，然后做 3 次真实调用的原始流”。三次真实调用的原始流样本（智谱、MiMo、DeepSeek 各一次）入库到本任务运行档案，补法以样本为准。
+- **描述**：UPSTREAM-1208-003 只在流里出现 `finish_reason` 为 `length`/`max_tokens`/`token_limit` 时标注截断，有两处漏标。(1) 服务端在 `[DONE]` 之前干净地关闭连接：库不报错、流直接结束，没有 `finish_reason`。(2) 装在环境里的 langchain-openai 在 `_convert_chunk_to_generation_chunk` 里遇到 `delta` 为 null 的分片整片返回 None，哪怕它带着 `finish_reason`，我们看不到；OpenAI 官方收尾发的是空对象 `{}`，不受影响，其它提供方没有证据。孟 2026-12-15 17:3x 问“如果要补的话，你打算怎么补”，18:2x 听完方案后说“那你就列一个卡吧，然后做 3 次真实调用的原始流”。三次真实调用的原始流样本入库到 `docs/task_runs/UPSTREAM-1215-003-20261215-190318/live-stream-samples/`，补法以样本为准。2026-12-15 19:03 的结果：智谱（`glm-5.3-flash`，coding 端点）与 DeepSeek（`deepseek-flash`，官方 `/v1`）各取到一份正常结束的原始流——两家都在最后一个数据分片上带 `finish_reason: "stop"`（`delta` 是对象，不是 null）、同一个分片里带 usage，随后是 `data: [DONE]`；两份样本里都没有 `delta` 为 null 的分片。MiMo（token-plan 端点）返回 401 Invalid API Key，没有取到样本——设置页里那把 MiMo Key 已失效，要孟在设置页更新后再采一次。
 - **优先级**：P2
 - **状态**：ready — 2026-12-15 孟指示立卡并做三次真实调用采流。
 - **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：UPSTREAM-1215-002
 - **auto_release**：false
-- **预计耗时**：90-120 分钟。
-- **实现要点**：(1) 断流一：`UnifiedChatOpenAI.astream` 记录这条流有没有出现过 `finish_reason`。流正常结束（没有抛异常）却一次都没出现、并且已经吐出过正文，就在末尾补一个中断标注分片（文案与截断标注不同，例如“【输出中断】连接在模型写完之前断开，后面没有写完；以上内容不是完整结论。”，同样不得触发报告解析关键词）并打 WARNING `[LLM Interruption]`。启用与否以真实流样本为准：样本证明该提供方正常结束时一定发 `finish_reason` 才启用标注；样本里正常结束没有 `finish_reason` 的提供方不标注、只打 WARNING。范围按 base_url 判断，不按模型名。(2) 断流二：在 `UnifiedChatOpenAI` 子类里重写 `_convert_chunk_to_generation_chunk`：`delta` 为 null 且带 `finish_reason` 时返回一个空正文的分片，把 `finish_reason` 放进 `generation_info`；其余情况照旧调用父类。配一条走真实库的用例钉住库的这个行为——库升级后不再经过这个方法时用例要变红。(3) UPSTREAM-1215-002 的降级要认中断标注：`_is_truncated_plan` 同时比对截断标注与中断标注，都按常量。(4) 首个分片之前就断开、没有吐出任何正文的，照 003 的做法不写标注、只打 WARNING。(5) 用例：走真实库（`httpx.MockTransport`，替身按 `OpenAIClient.get_llm()` 的生产参数构造）的 SSE 样本——缺 `[DONE]` 且没有 `finish_reason` 的干净结束；`delta: null` 加 `finish_reason: length`；正常结束不标注；首个分片之前断开；三次真实调用的样本回放。(6) 不做：在传输层读原始 SSE；首个分片之后的断流不重试；不改 prompts。
+- **预计耗时**：60-90 分钟（2026-12-15 断流二不再做之后收窄）。
+- **实现要点**：(1) 断流一：`UnifiedChatOpenAI.astream` 记录这条流有没有出现过 `finish_reason`。流正常结束（没有抛异常）却一次都没出现、并且已经吐出过正文，就在末尾补一个中断标注分片（文案与截断标注不同，例如“【输出中断】连接在模型写完之前断开，后面没有写完；以上内容不是完整结论。”，同样不得触发报告解析关键词）并打 WARNING `[LLM Interruption]`。启用范围以真实流样本为准：样本证明正常结束时一定发 `finish_reason` 的提供方才启用标注——智谱 coding 端点（`https://open.bigmodel.cn/api/coding/paas/v4`）与 DeepSeek 官方端点（`https://api.deepseek.com`、`https://api.deepseek.com/v1`）启用；没有样本的提供方（MiMo，Key 已失效）与其余地址不标注、只打 WARNING。范围按 base_url 判断，不按模型名。(2) 断流二不再做（2026-12-15 收窄）：两份真实样本里都没有出现 `delta` 为 null 的收尾分片，没有证据说明现有提供方会这样发；库会丢弃这种分片的事实保留为已知边界，等真实出现再说，不为此重写库的转换函数。(3) UPSTREAM-1215-002 的降级要认中断标注：`_is_truncated_plan` 同时比对截断标注与中断标注，都按常量。(4) 首个分片之前就断开、没有吐出任何正文的，照 003 的做法不写标注、只打 WARNING。(5) 用例：走真实库（`httpx.MockTransport`，替身按 `OpenAIClient.get_llm()` 的生产参数构造）的 SSE 样本——缺 `[DONE]` 且没有 `finish_reason` 的干净结束；正常结束不标注；首个分片之前断开；两次真实调用的样本回放（智谱、DeepSeek）；启用范围之外的地址同样断开时只打 WARNING、不标注。(6) 不做：在传输层读原始 SSE；首个分片之后的断流不重试；不改 prompts。
 - **允许修改**：`tradingagents/llm_clients/openai_client.py`、`tradingagents/agents/utils/trade_setup.py`（只限认中断标注）、`tests/test_upstream_1208_003_llm_resilience.py`、`tests/test_upstream_1215_002_truncated_plan_downgrade.py`、新增一个测试文件、本任务运行档案（含真实流样本）、`docs/TASKS.md`、`docs/DEVLOG.md`、`docs/LLM_API_USAGE.md`。
 - **禁止修改**：`tradingagents/llm_clients/rate_limiter.py` 的重试预算、prompts、强动作门禁、生产数据库、调度配置、`.env*`。
 - **验收方式**：`scripts/isolated_pytest.sh tests/test_upstream_1208_003_llm_resilience.py tests/test_upstream_1215_002_truncated_plan_downgrade.py tests/test_trade_setup.py tests/test_mimo_client.py tests/test_market_analyst.py` 与新增的测试文件全部通过；实现要点第 (5) 条的样本各自有用例；标注文案不触发报告解析关键词；除第 (5) 条的真实流样本回放外全程离线；独立复审 PASS。
 - **代码标注要求**：`[UPSTREAM-1215-003] stream_gap_flags`
-- **登记**：2026-12-15 主会话按孟当天 18:2x 的指示立卡。
+- **登记**：2026-12-15 主会话按孟当天 18:2x 的指示立卡。同日补记：UPSTREAM-1215-002 第 2、3 轮复审员的探针里，`delta` 为 null 的收尾分片，其 `finish_reason` 被库保留、截断标注照常追加，与 002 第 1 轮报告“识别不出”的说法不同；做本卡时顺手核实，属实就把断流二从已知边界里改写。
 
 ### UPSTREAM-1215-004: DeepSeek V4 Pro 恢复可选——不再把 deepseek-v4-pro 改写成 deepseek-flash（P2）
 - **描述**：孟 2026-12-15 18:2x 说“第 2 点，你可以恢复可选啊”。现状：`tradingagents/llm_clients/model_catalog.py` 的 `_DEEPSEEK_LEGACY_MODEL_NAMES` 把 `deepseek-v4-pro` 与 `deepseek-chat`、`deepseek-reasoner`、`deepseek-v4-flash` 一起列为退役别名，`canonicalize_deepseek_model` 在官方端点上把它们一律改写成 `deepseek-flash`；`api/main.py` 读配置与 `openai_client.py` 建客户端时都会走这一步，所以 V4 Pro 实际选不到。两档预置保持 `deepseek-flash`（孟 2026-12-15 定）。
@@ -987,6 +987,24 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **验收方式**：`scripts/isolated_pytest.sh tests/test_c003_short_strategy_filter.py` 整文件通过，单独跑那条也通过，连续 3 次都通过；把修复去掉后用例重新变红；根因、归类与修法写在运行档案；独立复审 PASS。
 - **代码标注要求**：`[UPSTREAM-1215-006] short_filter_test_isolation`
 - **登记**：2026-12-15 主会话按孟当天 18:4x 的指示立卡；从 TEST-HYGIENE-002 拆出。
+
+### UPSTREAM-1215-007: 截断方案的残余出口——Bark 推送要点、持仓看板交易员建议、观察原因码、截断的止损价（P2）
+- **描述**：UPSTREAM-1215-002 把系统动作与报告里的两个等级区块降级为“WAIT/等待人工复核”，但报告正文之外还有几个出口仍从被截断的正文里摘可执行口径。来源是 002 第 1 轮独立复审（2026-12-15）的建议级发现，涉及 `api/`、前端与 `tradingagents/graph/signal_processing.py`，不在 002 的范围：(1) Bark 推送（`api/services/bark_notification_service.py` 的要点构造处）标题与“结论”行已是“等待人工复核 / 动作：WAIT”，但“要点”仍摘交易员正文里的“风控：买入”并带“止损价：9.2”；持仓 + Risk Level 4 + 截断时推送里没有任何风险等级，只看推送的人看不到离场提示。(2) 持仓看板“交易员建议”卡（`api/services/tracking_board_service.py`）用正则从方案正文摘“最终交易建议：”那一行，不带段末的截断标注。(3) 截在数字中间时“止损价：9.”被 `api/services/report_service.py` 解析成 `stop_loss_price=9.0`，进了推送与看板“低位”。(4) 截断降级后 `wait_reason_codes` 没有对应的原因码（`signal_processing.py` 的常量表与 `compute_wait_reason_codes`），决策卡“观察原因”芯片显示的是 CONFLICT、DATA_MISSING、GATE_BLOCKED 或兜底的 NORMAL_NO_DATA，不提“方案被截断”。另：企业微信推送取正文前 900 字，002 之后正文里带着“允许动作：观察”，但正文一长，后面的风险等级会被截掉。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-15 从 UPSTREAM-1215-002 第 1 轮独立复审的建议级发现立卡；做哪几个出口、推送里要不要带风险等级、原因码加一项要不要动接口字段，待孟确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-15 主会话立卡，报孟定范围与优先级；复审员当轮把它评为建议级，是因为它在 002 的范围之外，不是因为后果轻——只看推送的人仍会看到“风控：买入”。
+
+### UPSTREAM-1215-008: 交易员方案为空时不给入场动作——正文为空的截断没有标注（P1）
+- **描述**：UPSTREAM-1208-003 的设计是“空正文不写标注”：模型在思考阶段就把输出额度用完时，交易员一个字没写，`trader_investment_plan` 是空串，没有“【输出被截断】…”标注，于是 UPSTREAM-1215-002 的降级不触发。002 的独立复审用真实交易员节点实证：交易员正文是空串、`finish_reason=length`，研究方案带完整入场条件时，空仓、门禁通过、Buy Level 2、Risk Level 0 下系统动作仍是“ENTER/条件入场”、`process_signal` BUY，002 改动前后相同。当前模型默认带思考，这类截断未必比写出半截的少见；002 的卡名是“一律”，这一条是它的缺口。修法很小：`build_trade_quality_check` 里交易员方案为空（或只有空白）时不给入场动作——把一条“交易员方案为空”加到禁止交易条件最前面，系统动作随之是“等待人工复核”；完整方案与不带标注的非空方案逐项不变。
+- **优先级**：P1
+- **状态**：proposed — 2026-12-15 从 UPSTREAM-1215-002 第 1 至 3 轮独立复审的建议级发现立卡（复审员三次提醒，并建议另立卡）；优先级与范围待孟确认后才能转为 ready。孟 2026-12-15 16:46 对“正文为空的截断怎么显示”说过“暂时先不动，后面有问题再说”；本卡不是显示问题，是决策口径，此前没有定过。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-15 主会话立卡，报孟定优先级与范围。
 
 ### B-002-R1: 调度回调报告字段补修（P2）
 - **描述**：定时分析回调必须携带已持久化的 risk/score/metric 字段，避免 OpenClaw 收到残缺报告。
