@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 prototype patch, round 3 (after the round-2 review).
+
+The round-2 lookahead was too strict: it also dropped a real action word whose
+closing asterisks are followed by a hyphen and an explanation ("**SELL**-退出").
+A hyphen after the asterisks now ends the word only when an ASCII letter or a
+digit follows, so "**Sell**-off" stays UNKNOWN and "**SELL**-退出" reads as SELL
+again. Relative to HEAD the lookahead still only removes matches.
+
+Usage: python patch_proto_r3.py <copy_root>. The old text must occur exactly once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+SP = "tradingagents/graph/signal_processing.py"
+
+OLD = '''        # [UPSTREAM-1208-004] debate_and_rating_parsing: markdown closing asterisks belong inside the lookahead —
+        # "**Sell**-off" must not read as SELL while "**Sell**" still does.
+        # Consuming them first would let the regex backtrack from "**" to "*"
+        # and match again.
+        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?!\\*{{0,2}}[A-Z0-9_-])"
+        )
+'''
+
+NEW = '''        # [UPSTREAM-1208-004] debate_and_rating_parsing: markdown closing asterisks belong inside the lookahead —
+        # "**Sell**-off" must not read as SELL while "**Sell**" still does.
+        # Consuming them first would let the regex backtrack from "**" to "*"
+        # and match again. A hyphen after the asterisks continues the word only
+        # before an ASCII letter or digit, so "**SELL**-退出" still reads as SELL.
+        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}"
+            rf"(?!\\*{{0,2}}(?:[A-Z0-9_]|-[A-Z0-9]))(?!-)"
+        )
+'''
+
+path = ROOT / SP
+text = path.read_text(encoding="utf-8")
+found = text.count(OLD)
+assert found == 1, f"{SP}: expected 1 occurrence, found {found}"
+path.write_text(text.replace(OLD, NEW), encoding="utf-8")
+print("1208-004 r3 prototype patch applied to", ROOT)

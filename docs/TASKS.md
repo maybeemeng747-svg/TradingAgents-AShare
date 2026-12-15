@@ -61,8 +61,8 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 |---|---|---|---|---|
 | 1 | `UPSTREAM-1208-001` 回测提交重复传参必崩 | P1 | done（2026-12-08，第 1 轮复审 FAIL → 修复 → 第 2 轮 PASS，未 push） | 范围因第 1 轮复审扩大：提交入口校验、采样上限 30、线程失败态、接口层 422；鉴权与并发线程上限另立 `UPSTREAM-1208-016` |
 | 2 | `UPSTREAM-1208-002` 兜底数据源的时点诚实（含两处 JSON 写盘缺 UTF-8） | P1 | done（2026-12-09，四轮复审：前三轮 FAIL，用户特批一轮后第 4 轮 PASS，未 push） | 回测与复盘结果可信的前提，与 001 有关联；`005` 的依赖随之解除 |
-| 3 | `UPSTREAM-1208-003` 模型调用韧性：截断检测、重试范围、并发上限可配 | P2 | ready | 全部离线替身验收，不做 live LLM |
-| 4 | `UPSTREAM-1208-004` 辩论历史重复注入与评级解析边界 | P2 | ready | 在代码侧修，不改提示词模板 |
+| 3 | `UPSTREAM-1208-003` 模型调用韧性：截断检测、重试范围、并发上限可配 | P2 | done（2026-12-15） | 两种漏标断流由 `UPSTREAM-1215-003` 接手 |
+| 4 | `UPSTREAM-1208-004` 辩论历史重复注入与评级解析边界 | P2 | blocked-human（2026-12-16，三轮独立复审均 FAIL，两轮修复名额用完，NEEDS_HUMAN） | 候选改动留在工作树未提交；第 1 轮复审后收掉评级解析那一半；待孟定是否授权再修一轮 |
 | 5 | `UPSTREAM-1208-005` 东财请求统一节流 | P3 | ready | 依赖 002（同一个文件） |
 | 6 | `UPSTREAM-1208-006` 记忆反思死代码处置 | P3 | blocked-human | 待用户在“删除”与“由 007 取代”之间选择 |
 | — | `UPSTREAM-1208-007` 至 `015`、`TEST-HYGIENE-003` | P2–P3 | proposed | 设计类；范围经用户确认后才能转为 ready |
@@ -649,18 +649,20 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### UPSTREAM-1208-004: 辩论历史重复注入与评级解析边界（P2）
 - **描述**：(1) `tradingagents/agents/utils/debate_utils.py:252` 把最新发言追加进 `history`，`:266-267` 又把同一段写进 `current_response`；`tradingagents/prompts/zh.py:112-113`（多头）与 `:148-149`（空头）同时注入 `{history}` 和 `{current_response}`，`en.py:30-31`、`52-53` 同理。除第一轮外每次发言被注入两遍（默认 2 轮辩论）。(2) 评级解析两处漏洞：`tradingagents/graph/signal_processing.py:974-981` 的标签列表里没有“评级”，`_has_non_negated_action_keyword`（L278-318）又要求通用动作词前面有语境词，于是 `最终评级：买入`、`最终评级：卖出`、`强烈买入`、`清仓` 都返回 UNKNOWN（失败关闭，不会误交易，但会丢信号）；L225 的英文边界只排除字母数字和连字符，没有跳过 markdown 收尾星号，`建议：**Sell**-off risk remains elevated` 被判成 SELL。参考 simonlin `agents/utils/rating.py` 的 `parse_rating` 与 v0.5.2、v0.5.10–v0.5.14 的边界修复。
 - **优先级**：P2
-- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
-- **human_gate**：false
+- **状态**：blocked-human — NEEDS_HUMAN，2026-12-16 三轮独立复审均 FAIL、两轮修复名额用完；候选改动留在工作树未提交，待孟定
+- **human_gate**：true
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
 - **预计耗时**：30-50 分钟。
-- **实现要点**：重复注入在代码侧修（传给模板前去掉 `history` 里与 `current_response` 重复的那条，或只注入其一），不改提示词模板；评级解析补“评级”标签与 markdown 星号边界，保持“否定句、条件句不触发”的既有约束；解析结果仍经既有强动作门禁，不得因为新识别出的词绕过门禁。
-- **允许修改**：`debate_utils.py`、`signal_processing.py`、对应测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **实现要点**：重复注入在代码侧修（传给模板前去掉 `history` 里与 `current_response` 重复的那条，或只注入其一），不改提示词模板；评级解析补“评级”标签与 markdown 星号边界，保持“否定句、条件句不触发”的既有约束；解析结果仍经既有强动作门禁，不得因为新识别出的词绕过门禁。(2026-12-15 领卡后细化，第 1 轮复审 FAIL 后收窄) 历史去重落在一个小函数 `history_without_current(history, current_response)`（`debate_utils.py`），两个研究员节点传给模板时调用它：`history` 的末尾就是 `current_response` 时从 `history` 里去掉这一条，其余原样返回，不动 `history` 的语义。评级解析只做一处：英文动作词的右边界改成“后面不能是（0 到 2 个收尾星号，再接词字符；或再接连字符和字母数字）”，星号放在前瞻内部而不是先消耗——相对改动前它只会减少匹配，不会新增。（2026-12-16 第 2 轮复审后修正形状）收尾星号后面的连字符只有再接字母数字时才算词的一部分：`**SELL**-退出`、`**BUY**-限价` 这类加粗动作词后面直接接连字符和说明文字的，改动前后读数相同；代价是 `**BUY**-limit` 这种星号、连字符后面是英文字母的写法与 `**Sell**-off` 靠规则分不开，一并读不出动作（表里第 4 行变了的行）。（2026-12-16 第 3 轮复审：这里写的代价不完整——以数字或英文字母开头的说明文字也会让加粗动作词读不出动作，候选改动因此没有入库，见复审记录。）不做（第 1 轮独立复审实证之后收掉）：给 `_has_non_negated_action_keyword` 加语境词“评级”、把“强烈买入”“强烈卖出”当复合动作、只有星号的前缀按句首处理、标签列表加评级。这四处都会把叙述句读成动作（`**卖出**压力较大` 变 SELL，`评级由买入下调至中性` 由 HOLD 变 BUY，`没有强烈买入` 变 BUY），而本机 `delta_log` 里 45 份真实结论（另有一个 stock_code 为空的隐藏文件 `.json`，不计；第 2 轮复审更正，此前写成 46 份）没有一份出现这些写法，也没有一份在英文动作词后面紧挨着星号，提示词也没有要求输出它们。卡上点名的“最终评级：买入”“强烈买入”因此仍读不出动作（单独成行时失败关闭；与别的动作词同篇时有既有的错读，见复审记录里的已知弱点）；要认这类语句，另立卡连同三层语义那条路径一起做，并排除第三方评级的口吻。
+- **允许修改**：`tradingagents/agents/utils/debate_utils.py`、`tradingagents/graph/signal_processing.py`、`tradingagents/agents/researchers/bull_researcher.py` 与 `bear_researcher.py`（各只限传给模板的 `history` 一处与 import）、新增 `tests/test_upstream_1208_004_debate_and_rating_parsing.py`、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
 - **禁止修改**：`tradingagents/prompts/`（需走审批）、强动作门禁与评分逻辑、生产数据库。
-- **验收方式**：表驱动测试覆盖至少 16 条边界字符串（含 `**Sell**-off`、`最终评级：买入/卖出`、`强烈买入`、`清仓`、否定句、全角冒号）；辩论 prompt 渲染测试断言同一发言在渲染文本中只出现一次；既有否定与条件句用例不变；定向回归经 `scripts/isolated_pytest.sh` 通过；独立复审 PASS。
+- **验收方式**：表驱动测试覆盖至少 16 条边界字符串（含 `**Sell**-off`、`最终评级：买入/卖出`、`强烈买入`、`清仓`、否定句、全角冒号）；辩论 prompt 渲染测试断言同一发言在渲染文本中只出现一次；既有否定与条件句用例不变；独立复审 PASS。定向回归：`scripts/isolated_pytest.sh tests/test_upstream_1208_004_debate_and_rating_parsing.py tests/test_decision_semantics.py tests/test_v006_decision_e2e_replay.py tests/test_report_ux002_semantics_audit.py tests/test_p0_p1_acceptance.py tests/test_p11_has_position.py tests/test_price_intent_contract.py tests/test_report_ux003_wait_reason_codes.py tests/test_c001_position_validation_gate.py tests/test_c005_delta_check.py tests/test_c003_short_strategy_filter.py tests/test_trading_graph_multi_horizon.py tests/test_upstream_1208_003_llm_resilience.py tests/test_upstream_1215_002_truncated_plan_downgrade.py`——`test_c003_short_strategy_filter.py::TestRiskManagerStreamNoLeak::test_no_raw_short_token_reaches_tracker`（`UPSTREAM-1215-006`）与 `test_trading_graph_multi_horizon.py::test_graph_setup_wires_market_analyst_without_name_errors`（改动前就失败）两条除外，其余全过。
 - **代码标注要求**：`# [UPSTREAM-1208-004] debate_and_rating_parsing`
 - **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
+- **更正记录**：2026-12-15 领卡后（21:56 至 22:15）：允许修改加上两个研究员节点文件——历史去重只能落在节点把 `history` 传给模板的那一处；实现要点按原型细化；验收方式写成具体命令。同日第 1 轮独立复审 FAIL（P1=1、P2=4、P3=4）之后收窄：评级解析只保留英文边界，四处中文侧识别全部不做（理由见实现要点与复审记录）。这是把卡上写的范围缩小，提交时要孟知情。同日第 2 轮独立复审 FAIL（2026-12-16 凌晨返工）之后修正英文边界的形状：仍在“英文动作词的右边界”之内，范围没有再变。
+- **复审记录**：2026-12-15 第 1 轮 FAIL（22:25 至 22:56；P0=0、P1=1、P2=4、P3=4）。那条 P1：只有星号的前缀按句首处理，让收尾星号绕过了名词短语保护（`**卖出**压力较大` 由 UNKNOWN 变 SELL）。四条 P2：“评级”作语境词把评级下调的叙述句读成动作（`评级由买入下调至中性` 由 HOLD 变 BUY）；“强烈买入”“强烈卖出”按复合动作处理，否定句与新闻口吻都判成动作；新标签取第一处“评级：”，与 `最终建议` 取最后一处的优先级不一致；标签优先级与新词只加在决策路径，三层语义没有同步，同一文本两者矛盾。四条 P3：风险辩论一侧有同样的重复注入（不在本卡范围，另立卡）；任务卡领卡后扩大了允许修改，提交时要孟知情；两条表自检用例只断言表自己的标记，节点用例没有断言返回的 state.history 仍含全部发言；评级解析在本地真实数据上没有可观察的收益（46 份真实结论 0 条变化、0 条含相关写法；按 find 计数含一个隐藏文件，可见的是 45 份，第 2 轮复审更正），卡上“清仓原先返回 UNKNOWN”与事实不符（单独一行本来就是 SELL）。报告在 `docs/reviews/UPSTREAM-1208-004-20261215-r1-independent-review.md`。返工：四处中文侧识别全部收掉，只留英文边界；复审员的反例写进表里锁住；表自检改成只认三条英文行变了；补节点返回完整历史、英文模板、三层语义一致的用例。第 2 轮 FAIL（23:17 至 23:42；P0=0、P1=0、P2=1、P3=3）。P2：英文边界收得过紧——收尾星号后面直接接连字符和说明文字的真实动作词被一并判丢（`建议：**SELL**-退出` 由 SELL 变 UNKNOWN，`**BUY**-限价`、`最终建议：**BUY**-分批` 同理），其中 `建议：**SELL**-退出` 的三层语义仍是偏空/REDUCE/SELL，决策与语义重新矛盾；这个取舍没有用例钉住；复审员在副本上试了把连字符分支收窄的形状，三条英文行仍是 UNKNOWN、这一类回到改动前的结果、枚举新增匹配 0。三条 P3：“节点返回完整历史”的断言只在多头节点上有，空头节点把去重后的历史写回状态时 109 条全绿；边界表里“前期建议买入。”换行后接“最终评级：卖出”的那行期望 BUY 是失败开放，`长期看多，但当前建议减持` 的决策是 SELL 而三层语义是偏多/HOLD/BUY，两条都是既有的错读或矛盾，却与正当期望混在一张表里没有标明；卡与 DEVLOG 写的 46 份真实结论与磁盘上的 45 份对不上（主会话复核：按 find 计数会多算一个 stock_code 为空的隐藏文件 `.json`，2026-05-13 生成，不计）。报告在 `docs/reviews/UPSTREAM-1208-004-20261215-r2-independent-review.md`。返工（第 2 轮修复，规则内的最后一轮）：英文边界换成复审员验证过的形状（收尾星号后的连字符只在再接字母数字时才算词的一部分；相对改动前仍只减少匹配）；加粗动作词接连字符或括号说明的 8 句写进表并断言决策与三层语义一致；加一条相对改动前形状的逐字符对照（不新增匹配，去掉的恰好是一类）；`最终建议：不建议**BUY**-limit` 作为第 4 行变了的行如实入表（由 HOLD 变 UNKNOWN）；空头节点补完整历史与英文模板断言；已知弱点三行标明，并加一条“决策路径与三层语义打架的行必须标明”的用例；份数更正为 45。第 3 轮 FAIL（2026-12-16 00:30 至 01:20；P0=0、P1=0、P2=1、P3=1）。两轮修复名额已用完，按规则停止，标 `NEEDS_HUMAN`；候选改动（四个源文件与新测试文件）留在工作树未暂存未提交，不要清理或 stash。P2：新前瞻把“1 到 2 个收尾星号后面是 ASCII 字母或数字（可直接接，也可隔一个连字符）”一律当成更长的英文词，其中一类其实是真实动作词后面直接跟说明文字——以数字开头的（`最终建议：**SELL**-5%止损`、`**BUY**2成仓`、`**HOLD**-3个月`）和以英文字母开头的中文说明（`最终建议：**SELL**-ATR止损`、`**BUY**-MA20上方`）；相对改动前由读出变成读不出（SELL 变 UNKNOWN，持仓时三层语义由偏空/REDUCE/SELL 变中性/HOLD/HOLD），卡、代码注释和 81 行表都没有写到。复审员指出“靠规则分不开”只对纯英文、纯 ASCII 的注释成立，并在副本上验证过一个修法（数字不算词的一部分；连字符分支只去掉“ASCII 这一段后面不是汉字”的）：16 句里 15 句回到改动前的读数，四行变了的行仍是 UNKNOWN，3214578 个串相对 HEAD 新增 0。P3：`**BUY**-limit` 这一类被接受为取舍，但卡上没写它的后果——这类句子里只要另有词让三层语义读出方向，决策路径与三层语义就在本卡之后互相矛盾（`最终建议：**SELL**-exit，减仓离场`）。其余核实成立：第 2 轮点名的句子已收口；历史去重、两个节点、已知弱点标注、份数更正都成立；卡的门禁 890 passed、2 条既有失败；相关 20 个文件失败集合相同；11 个指定变异全部变红。报告在 `docs/reviews/UPSTREAM-1208-004-20261216-r3-independent-review.md`。待孟定：(A) 授权再修一轮——按复审员验证过的形状改前瞻，补表与逐字符对照的判据；(B) 把英文边界拆出去另立卡，这张卡只留历史去重（三轮都核实成立）；(C) 其它。
 
 ### UPSTREAM-1208-005: 东财请求统一节流（P3）
 - **描述**：`tradingagents/dataflows/providers/cn_astock_provider.py:40` 的 `_RATE_LIMIT_INTERVAL = 0.2` 按端点各算，文件里 13 处 `requests.get(` 没有东财统一节流入口。参考 simonlin v0.2.11 的 `_em_get`（最小间隔 1 秒加 0.1–0.5 秒随机抖动，复用 Keep-Alive 会话）；其引用的社区实测封禁阈值为每秒超过 5 次、并发 10、1 分钟 200 次、5 分钟 300 次。主源是 Tushare，只在 Tushare 不可用、集中走东财时有风险。
@@ -1005,6 +1007,24 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **depends_on**：无
 - **auto_release**：false
 - **登记**：2026-12-15 主会话立卡，报孟定优先级与范围。
+
+### UPSTREAM-1216-001: 风险辩论三个辩手的提示词里，别的辩手的最新发言被注入两遍（P2）
+- **描述**：`UPSTREAM-1208-004` 只处理了多头、空头两个研究员节点；风险辩论一侧有同样的重复注入，不在那张卡的范围里。三个风控辩手（`tradingagents/agents/risk_mgmt/aggressive_debator.py`、`conservative_debator.py`、`neutral_debator.py`，各第 18 至 22 行取状态、第 43 至 45 行传给模板）把共享的完整 `history` 和 `current_aggressive_response`、`current_conservative_response`、`current_neutral_response` 一起传给模板；`debate_utils.update_debate_state_with_payload` 把每位辩手的发言追加进 `history`，各节点又把同一段写成 `"<角色>: <正文>"` 的 `current_*_response`，所以后者就是前者末尾的一两条。004 第 1 至 3 轮独立复审用真实节点实测（中文、英文模板都试了，改动前后相同）：第一轮 conservative 的提示词里激进方的发言出现 2 次，第一轮 neutral 里激进与保守各 2 次，第二轮 aggressive 里保守与中性各 2 次。修法沿用 004：代码侧从传给模板的 `history` 里去掉末尾与各 `current_*_response` 相同的那几条（整条才算），状态里的 `history` 不动；不改提示词模板（改模板要走审批）。验收：三个真实节点（中文与英文模板）渲染出的提示词里每条发言恰好一次，节点返回的状态里历史完整；第一轮、`current_*_response` 为空、历史末尾不是当前发言这几种情形原样返回。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-16 从 UPSTREAM-1208-004 第 1 至 3 轮独立复审的发现立卡（复审员三轮都核实成立）；范围与优先级待孟确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-16 主会话立卡，报孟定范围与优先级。
+
+### UPSTREAM-1216-002: 决策关键词路径的三条已知弱点——连字符后的动作读不出、评级卖出读成买入、减持与看多两条路径相反（P2）
+- **描述**：`tradingagents/graph/signal_processing.py` 的 `_extract_decision_keyword`（界面用的规则解析）与 `_extract_decision_semantics`（三层语义）有三条在 UPSTREAM-1208-004 之前就有的弱点，004 第 2 轮独立复审点名、主会话与复审员对照改动前的树复核属实，锁在 004 候选测试的 `KNOWN_WEAK_TEXTS` 里（锁的是现状，不代表认可；004 的候选改动没有入库，所以这张卡要自带用例）：(1) `建议：SELL-退出`——不加粗、不带空格的“英文动作词 + 连字符 + 说明”读不出动作（UNKNOWN，失败关闭）；加粗的 `**SELL**-退出` 读得出。(2) `前期建议买入。` 换行后接 `最终评级：卖出`——读成 BUY（失败开放）：最后一行是卖出，前面的买入被当成了动作。(3) `长期看多，但当前建议减持`——决策路径读成 SELL（`classify` 的注释写明是有意的：显式动作优先于方向），三层语义读成偏多/HOLD/BUY，两条路径相反。本机 `delta_log` 的 45 份真实结论里没有这些写法。修之前要先定口径：(1) 连字符后面接汉字的说明算不算动作词的一部分；(2) 第三方评级口吻（“评级：卖出”）算不算动作——004 第 1 轮就是因为把评级语句读成动作才收掉的，“最后一行优先”要不要扩展到评级；(3) 减持与看多同篇时以谁为准——两条路径必须一致。验收：三条从已知弱点改成期望值，决策路径与三层语义一致，004 三轮复审员的全部反例读数不变。
+- **优先级**：P2
+- **状态**：proposed — 2026-12-16 从 UPSTREAM-1208-004 第 2 轮独立复审的发现立卡；口径三项与优先级待孟确认后才能转为 ready。
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **登记**：2026-12-16 主会话立卡，报孟定口径与优先级。
 
 ### B-002-R1: 调度回调报告字段补修（P2）
 - **描述**：定时分析回调必须携带已持久化的 risk/score/metric 字段，避免 OpenClaw 收到残缺报告。

@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 prototype patch, round 2 (after the round-1 review): narrowed.
+
+Kept: the debate-history duplicate fix and the English keyword boundary. Dropped
+(round-1 review, P1 and P2): the Chinese-side rating recognition — "评级" as a
+context word, "强烈买入/强烈卖出" as compound actions, the bold-prefix
+normalisation and the rating label. None of them occurs in the real conclusions
+and each one turned narrative sentences into actions.
+
+Usage: python patch_proto_r2.py <copy_root>. Every replacement asserts the old text occurs once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+SP = "tradingagents/graph/signal_processing.py"
+DU = "tradingagents/agents/utils/debate_utils.py"
+BULL = "tradingagents/agents/researchers/bull_researcher.py"
+BEAR = "tradingagents/agents/researchers/bear_researcher.py"
+TAG = "[UPSTREAM-1208-004] debate_and_rating_parsing"
+
+
+def rep(rel: str, old: str, new: str) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{rel}: expected 1 occurrence, found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── signal_processing.py: the English keyword boundary only ──
+
+rep(
+    SP,
+    '''        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?![A-Z0-9_-])"
+        )
+''',
+    f'''        # {TAG}: markdown closing asterisks belong inside the lookahead —
+        # "**Sell**-off" must not read as SELL while "**Sell**" still does.
+        # Consuming them first would let the regex backtrack from "**" to "*"
+        # and match again.
+        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){{re.escape(keyword.upper())}}(?!\\*{{{{0,2}}}}[A-Z0-9_-])"
+        )
+''',
+)
+
+# ── debate_utils.py: the helper ──
+
+rep(
+    DU,
+    '''def _append_history(history: Any, argument: str) -> str:
+''',
+    f'''# {TAG}
+def history_without_current(history: Any, current_response: Any) -> str:
+    """The debate history for a prompt that also renders ``current_response``.
+
+    ``update_debate_state_with_payload`` appends the latest argument to
+    ``history`` and stores that same argument as ``current_response``. A prompt
+    showing both would show the latest argument twice, so drop it from the
+    history when it is the history's tail; anything else is returned as is.
+    """
+    text = str(history or "")
+    stripped = text.rstrip()
+    current = str(current_response or "").strip()
+    # Only a whole trailing argument counts: arguments are joined with a
+    # newline, so a match that begins mid-line is a coincidence, not the
+    # current response.
+    if not current or not stripped.endswith(current):
+        return text
+    head = stripped[: len(stripped) - len(current)]
+    if head and not head.endswith("\\n"):
+        return text
+    return head.rstrip("\\n")
+
+
+def _append_history(history: Any, argument: str) -> str:
+''',
+)
+
+# ── the two researcher nodes ──
+
+for rel in (BULL, BEAR):
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    call = "history=history,\n            current_response=current_response,\n"
+    imp = "    format_claims_for_prompt,\n    update_debate_state_with_payload,\n)\n"
+    assert text.count(call) == 1 and text.count(imp) == 1, rel
+    text = text.replace(call, f"history=history_without_current(history, current_response),  # {TAG}\n            current_response=current_response,\n")
+    text = text.replace(imp, "    format_claims_for_prompt,\n    history_without_current,\n    update_debate_state_with_payload,\n)\n")
+    path.write_text(text, encoding="utf-8")
+
+print("1208-004 r2 prototype patch applied to", ROOT)

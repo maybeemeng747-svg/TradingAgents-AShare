@@ -1,0 +1,350 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 test edits, round 3 (after the round-2 review).
+
+Usage: python edit_test_r3.py <path to tests/test_upstream_1208_004_debate_and_rating_parsing.py>
+Every replacement asserts the old text occurs exactly once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1]).resolve()
+text = path.read_text(encoding="utf-8")
+
+
+def rep(old: str, new: str) -> None:
+    global text
+    found = text.count(old)
+    assert found == 1, f"expected 1 occurrence, found {found}:\n{old}"
+    text = text.replace(old, new)
+
+
+# ── 1. module docstring ──
+
+start = text.index('"""')
+end = text.index('"""', start + 3) + 3
+text = '''"""[UPSTREAM-1208-004] debate_and_rating_parsing — 辩论历史重复注入与评级解析边界。
+
+1. 边界表（表驱动）：本卡只改变英文串的结果——动作词后面是（一到两个 markdown 收尾
+   星号再接词字符）时不再算动作，共四行：三行是把更长的英文单词误读成了动作，一行
+   是这类规则分不开的 “BUY-limit”。其余每一行都锁住改动前的行为——否定句、条件句、
+   名词短语、词内出现的英文动作词，以及第 1 轮独立复审点名的那些叙述句（“评级由
+   买入下调至中性”“没有强烈买入”“**卖出**压力较大”）。卡上点名的中文评级语句
+   （“最终评级：买入”“强烈买入”）不在本卡里认出来：真实结论里没有它们，认出来会
+   把叙述句读成动作。标在 KNOWN_WEAK_TEXTS 里的行锁的是本卡之前就有的错读或两条
+   路径的矛盾，不代表认可。
+2. 变了的四行，三层语义与决策一致，都读不出动作。
+3. 加粗动作词后面直接接连字符和说明文字的（“**SELL**-退出”），改动前后都读作动作，
+   三层语义与决策一致（第 2 轮独立复审）。
+4. 英文动作词的边界：相对改动前的形状逐字符对照，不新增匹配，去掉的恰好是第 1 条
+   那一类。
+5. 评级语句与加粗动作词不绕过系统动作、强动作门禁与持仓层。
+6. 辩论历史：传给模板的 history 不再带 current_response 那一条；真实的多头、空头
+   节点渲染出的提示词里最新一条发言只出现一次（中文与英文模板），两个节点返回的
+   状态都仍带着完整的历史。
+"""''' + text[end:]
+
+# ── 2. imports ──
+
+rep(
+    "import importlib\nfrom unittest.mock import MagicMock, patch\n",
+    "import importlib\nimport itertools\nimport re\nfrom unittest.mock import MagicMock, patch\n",
+)
+
+# ── 3. table rows ──
+
+rep(
+    '    ("BUY-WINDOW", "UNKNOWN", False),\n    ("**Sell**", "SELL", False),\n',
+    '''    ("BUY-WINDOW", "UNKNOWN", False),
+    ("最终建议：不建议**BUY**-limit", "UNKNOWN", True),
+    # a bold action word whose hyphen introduces its explanation (round-2 review): the
+    # hyphen continues the word only before an ASCII letter or digit, so these read
+    # exactly as before this card
+    ("建议：**SELL**-退出", "SELL", False),
+    ("最终建议：**SELL**-减仓离场", "SELL", False),
+    ("**BUY**-限价", "BUY", False),
+    ("最终建议：**BUY**-分批", "BUY", False),
+    ("**最终交易决策：**SELL**-离场（已持仓按减仓处理）**", "SELL", False),
+    ("建议：**SELL** — 退出", "SELL", False),
+    ("建议：**SELL**（退出）", "SELL", False),
+    ("建议：SELL - 退出", "SELL", False),
+    # known weakness, older than this card: without the bold and without a space the
+    # same line is not read at all
+    ("建议：SELL-退出", "UNKNOWN", False),
+    ("**Sell**", "SELL", False),
+''',
+)
+
+rep(
+    r'''    ("最终建议：买入\n正文若干\n最终建议：卖出", "SELL", False),
+    ("前期建议买入。\n最终评级：卖出", "BUY", False),
+''',
+    r'''    ("最终建议：买入\n正文若干\n最终建议：卖出", "SELL", False),
+    # known weakness, older than this card: the final rating is a sell, the earlier
+    # buy is read instead (fail-open)
+    ("前期建议买入。\n最终评级：卖出", "BUY", False),
+''',
+)
+
+rep(
+    '''    ("不建议追高买入，回调后条件建仓", "BUY", False),
+    ("长期看多，但当前建议减持", "SELL", False),
+''',
+    '''    ("不建议追高买入，回调后条件建仓", "BUY", False),
+    # known weakness, older than this card: the decision path reads the sell action,
+    # the 3-layer semantics read the bullish direction (偏多/HOLD/BUY)
+    ("长期看多，但当前建议减持", "SELL", False),
+''',
+)
+
+rep(
+    '''CHANGED_CASES = [case for case in RATING_CASES if case[2]]
+CHANGED_TEXTS = {text for text, _, changed in RATING_CASES if changed}
+''',
+    '''CHANGED_CASES = [case for case in RATING_CASES if case[2]]
+CHANGED_TEXTS = {text for text, _, changed in RATING_CASES if changed}
+# Rows that lock a wrong or self-contradicting reading older than this card. They are
+# in the table so that the card is seen not to touch them; they are not approvals.
+KNOWN_WEAK_TEXTS = {
+    "建议：SELL-退出",  # a real action that is not read (fail-closed)
+    "前期建议买入。\\n最终评级：卖出",  # reads the earlier buy although the final rating is a sell
+    "长期看多，但当前建议减持",  # decision SELL, 3-layer semantics 偏多/HOLD/BUY
+}
+# Action words whose hyphen or bracket introduces the explanation; unchanged by this card
+HYPHEN_EXPLANATION_TEXTS = (
+    "建议：**SELL**-退出",
+    "最终建议：**SELL**-减仓离场",
+    "**BUY**-限价",
+    "最终建议：**BUY**-分批",
+    "**最终交易决策：**SELL**-离场（已持仓按减仓处理）**",
+    "建议：**SELL** — 退出",
+    "建议：**SELL**（退出）",
+    "建议：SELL - 退出",
+)
+''',
+)
+
+# ── 4. the table's self-checks ──
+
+rep(
+    '''    def test_only_the_three_english_rows_change(self):
+        assert CHANGED_TEXTS == {
+            "建议：**Sell**-off risk remains elevated",
+            "**Buy**back announced",
+            "SELL*condition",
+        }
+        assert all("*" in text for text in CHANGED_TEXTS)
+
+    def test_negation_and_condition_rows_are_all_kept(self):
+        for text, _, changed in RATING_CASES:
+            if any(word in text for word in ("不建议", "不宜", "暂不", "若", "回调后", "没有", "无法")):
+                assert not changed, text
+''',
+    '''    def test_only_the_english_rows_behind_closing_asterisks_change(self):
+        assert CHANGED_TEXTS == {
+            "建议：**Sell**-off risk remains elevated",
+            "**Buy**back announced",
+            "SELL*condition",
+            "最终建议：不建议**BUY**-limit",
+        }
+        # every changed row: the keyword, one or two closing asterisks, then a word
+        # character — a longer English word, or an English compound ("BUY-limit")
+        # that no boundary rule can tell from an action word with its explanation
+        assert all(re.search(r"[A-Z]{2,4}\\*{1,2}-?[A-Z0-9]", text.upper()) for text in CHANGED_TEXTS)
+
+    def test_negation_and_condition_rows_keep_their_results(self):
+        for text, expected, changed in RATING_CASES:
+            if not any(word in text for word in ("不建议", "不宜", "暂不", "若", "回调后", "没有", "无法")):
+                continue
+            if changed:
+                # the one exception: the negated word is no longer read at all, so the
+                # line is no longer an explicit instruction to stay out
+                assert expected == "UNKNOWN", text
+
+    def test_known_weak_rows_are_marked_and_untouched(self):
+        # They lock readings older than this card so that it is seen not to touch
+        # them; the expectations are not approvals.
+        by_text = {text: changed for text, _, changed in RATING_CASES}
+        assert KNOWN_WEAK_TEXTS <= by_text.keys()
+        assert not any(by_text[text] for text in KNOWN_WEAK_TEXTS)
+        # every row on which the decision path and the 3-layer semantics disagree
+        # has to be marked
+        for text, _expected, _changed in RATING_CASES:
+            for has_position in (None, True):
+                keyword = _extract_decision_keyword(text, has_position=has_position)
+                semantics = _extract_decision_semantics(text, has_position=has_position).decision
+                # the keyword path answers UNKNOWN when it reads no action
+                if semantics != keyword and not (semantics == "HOLD" and keyword == "UNKNOWN"):
+                    assert text in KNOWN_WEAK_TEXTS, (has_position, text)
+
+    def test_the_known_weak_rows_show_the_weakness(self):
+        # the decision path reads the sell action, the 3-layer semantics the bullish direction
+        assert _extract_decision_keyword("长期看多，但当前建议减持") == "SELL"
+        assert _extract_decision_semantics("长期看多，但当前建议减持").decision == "BUY"
+        # the final rating is a sell; the earlier buy is read instead
+        assert _extract_decision_keyword("前期建议买入。\\n最终评级：卖出") == "BUY"
+        # a real action that is not read at all
+        assert _extract_decision_keyword("建议：SELL-退出") == "UNKNOWN"
+''',
+)
+
+# ── 5. the hyphen rows: decision and the three layers ──
+
+rep(
+    '''
+
+def _final_decision(model_body: str, trader_plan: str = "最终交易决策：BUY") -> str:
+''',
+    '''
+
+class TestActionWordFollowedByAHyphenStillReadsAsAction:
+    """Round-2 review: looking through the closing asterisks must not swallow a real
+    action word whose hyphen introduces its explanation."""
+
+    @pytest.mark.parametrize("text", HYPHEN_EXPLANATION_TEXTS, ids=HYPHEN_EXPLANATION_TEXTS)
+    def test_decision_and_the_three_layers_agree(self, text):
+        expected = {t: e for t, e, _ in RATING_CASES}[text]
+        for has_position in (None, True):
+            semantics = _extract_decision_semantics(text, has_position=has_position)
+            assert _extract_decision_keyword(text, has_position=has_position) == expected
+            assert semantics.decision == expected, (has_position, semantics)
+        # a flat account may not act on it; the direction is still read
+        assert _extract_decision_keyword(text, has_position=False) == "HOLD"
+        assert _extract_decision_semantics(text, has_position=False).decision == expected
+
+
+def _final_decision(model_body: str, trader_plan: str = "最终交易决策：BUY") -> str:
+''',
+)
+
+# ── 6. ASCII boundary cases ──
+
+rep(
+    '''    ("SELL**", "SELL", [0]),
+]
+''',
+    '''    ("SELL**", "SELL", [0]),
+    ("**SELL**-退出", "SELL", [2]),
+    ("SELL*-退出", "SELL", [0]),
+    ("**BUY**-limit", "BUY", []),
+    ("建议：SELL-退出", "SELL", []),
+]
+''',
+)
+
+rep(
+    '''    # Closing asterisks are looked through, not consumed: "**Sell**" is SELL,
+    # "**Sell**-off" is a longer word.
+''',
+    '''    # Closing asterisks are looked through, not consumed: "**Sell**" is SELL,
+    # "**Sell**-off" is a longer word, "**SELL**-退出" is still SELL.
+''',
+)
+
+rep(
+    '''
+
+class TestHistoryWithoutCurrent:
+''',
+    '''
+
+class TestTheLookaheadOnlyRemovesMatchesBehindClosingAsterisks:
+    """Compared with the pattern before this card, character by character: no match is
+    added, and the only matches removed are keyword + one or two asterisks + a word
+    character, or + "-" and an ASCII letter or digit."""
+
+    PREFIXES = ("", " ", "：", "**", "退", "**最终交易决策：**", "A", "-", "_", "0")
+    SUFFIX_CHARS = "*-_A0退，()"
+    REMOVED = re.compile(r"^\\*{1,2}(?:[A-Z0-9_]|-[A-Z0-9])")
+    LONGER_SUFFIXES = ("***-off", "***-退出", "**-OFF", "**-退出", "-off", "-退出", "** -off")
+
+    def _compare(self, keyword, prefix, suffix):
+        text = prefix + keyword + suffix
+        before = re.compile(rf"(?<![A-Z0-9_-]){keyword}(?![A-Z0-9_-])").finditer(text.upper())
+        old = [match.start() for match in before]
+        new = [start for start, _ in _iter_keyword_occurrences(text, keyword)]
+        assert set(new) <= set(old), (keyword, prefix, suffix)
+        removed = bool(old) and not new
+        assert removed == (bool(old) and bool(self.REMOVED.match(suffix))), (keyword, prefix, suffix)
+
+    def test_every_suffix_up_to_three_characters(self):
+        for keyword in ("BUY", "SELL", "HOLD"):
+            for prefix in self.PREFIXES:
+                for length in range(4):
+                    for chars in itertools.product(self.SUFFIX_CHARS, repeat=length):
+                        self._compare(keyword, prefix, "".join(chars))
+
+    @pytest.mark.parametrize("suffix", LONGER_SUFFIXES)
+    def test_longer_suffixes(self, suffix):
+        for keyword in ("BUY", "SELL", "HOLD"):
+            for prefix in ("", "**", "退"):
+                self._compare(keyword, prefix, suffix)
+
+
+class TestHistoryWithoutCurrent:
+''',
+)
+
+# ── 7. both researcher nodes: English template and the returned history ──
+
+rep(
+    '''class TestResearcherPromptShowsEachArgumentOnce:
+    BULL_FIRST = "Bull Analyst: 多头第一条"
+    BEAR_LAST = "Bear Analyst: 空头最新一条"
+''',
+    '''class TestResearcherPromptShowsEachArgumentOnce:
+    BULL_FIRST = "Bull Analyst: 多头第一条"
+    BEAR_LAST = "Bear Analyst: 空头最新一条"
+    # (module, factory, history, current_response, English header of the current response)
+    NODES = [
+        ("bull_researcher", "create_bull_researcher", f"{BULL_FIRST}\\n{BEAR_LAST}", BEAR_LAST, "Last bear response:"),
+        ("bear_researcher", "create_bear_researcher", BULL_FIRST, BULL_FIRST, "Last bull response:"),
+    ]
+''',
+)
+
+rep(
+    '''    def test_english_template_shows_it_once_too(self):
+        prompt, _ = _run_researcher(
+            "bull_researcher", "create_bull_researcher",
+            _debate_state(f"{self.BULL_FIRST}\\n{self.BEAR_LAST}", self.BEAR_LAST),
+            {"account_capability": {"can_short": False}},
+        )
+        assert "Debate history:" in prompt and "Last bear response:" in prompt
+        assert prompt.count("空头最新一条") == 1
+        assert prompt.count("多头第一条") == 1
+''',
+    '''    @pytest.mark.parametrize("module_name, factory_name, history, current, last_header", NODES, ids=[node[0] for node in NODES])
+    def test_english_template_shows_it_once_too(self, module_name, factory_name, history, current, last_header):
+        prompt, _ = _run_researcher(
+            module_name, factory_name, _debate_state(history, current),
+            {"account_capability": {"can_short": False}},
+        )
+        assert "Debate history:" in prompt and last_header in prompt
+        assert prompt.count(current) == 1
+''',
+)
+
+rep(
+    '''    def test_the_node_still_returns_the_full_history(self):
+        # Only the prompt is deduplicated: the state keeps every argument.
+        history = f"{self.BULL_FIRST}\\n{self.BEAR_LAST}"
+        _, returned = _run_researcher(
+            "bull_researcher", "create_bull_researcher",
+            _debate_state(history, self.BEAR_LAST),
+            {"account_capability": {"can_short": False}, "prompt_language": "zh"},
+        )
+''',
+    '''    @pytest.mark.parametrize("module_name, factory_name, history, current, _last_header", NODES, ids=[node[0] for node in NODES])
+    def test_the_node_still_returns_the_full_history(self, module_name, factory_name, history, current, _last_header):
+        # Only the prompt is deduplicated: the state keeps every argument.
+        _, returned = _run_researcher(
+            module_name, factory_name, _debate_state(history, current),
+            {"account_capability": {"can_short": False}, "prompt_language": "zh"},
+        )
+''',
+)
+
+path.write_text(text, encoding="utf-8")
+print("r3 test edits applied to", path)

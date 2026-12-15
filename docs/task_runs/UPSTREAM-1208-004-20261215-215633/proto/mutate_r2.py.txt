@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 round-2 mutation check: break one thing at a time, confirm the tests go red.
+
+Includes "re-add" mutations: putting back each Chinese-side change the round-1 review rejected
+must turn the review's counterexample rows red.
+
+Usage: python mutate_r2.py <copy_root> <out_json>
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+SP = "tradingagents/graph/signal_processing.py"
+DU = "tradingagents/agents/utils/debate_utils.py"
+BULL = "tradingagents/agents/researchers/bull_researcher.py"
+BEAR = "tradingagents/agents/researchers/bear_researcher.py"
+TESTS = ["tests/test_upstream_1208_004_debate_and_rating_parsing.py"]
+
+BOUNDARY = '            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?!\\*{{0,2}}[A-Z0-9_-])"\n'
+CONTEXT = '        r"触发|当前)[^，、。；;！？!?\\n]{0,16}$"'
+PREFIX = "            )[-1].strip()\n            is_ascii_action = keyword.isascii()\n"
+NODE_CALL = "            history=history_without_current(history, current_response),  # [UPSTREAM-1208-004] debate_and_rating_parsing\n"
+LABEL_ANCHOR = '    verdict_decision = parse_verdict_direction(semantic_text)\n    if verdict_decision:\n        return verdict_decision\n\n    explicit_patterns = [\n        r"系统动作[:：]\\s*([^\\n*]+)",\n        r"最终裁决[:：]\\s*([^\\n*]+)",\n        r"风控委员会最终裁决[:：]\\s*([^\\n*]+)",\n        r"最终建议[:：]\\s*([^\\n*]+)",\n        r"方向[:：]\\s*([^\\n*]+)",\n        r"核心定性[:：]\\s*([^\\n*]+)",\n    ]\n    for pattern in explicit_patterns:\n'
+
+MUTATIONS = [
+    ("M01", SP, BOUNDARY, '            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?![A-Z0-9_-])"\n'),
+    ("M02", SP, BOUNDARY, '            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}\\*{{0,2}}(?![A-Z0-9_-])"\n'),
+    ("M03", SP, CONTEXT, CONTEXT.replace("|当前", "|当前|评级")),
+    ('M04', SP, '        buy_action_keywords = [\n            "BUY",\n', '        buy_action_keywords = [\n            "BUY",\n            "强烈买入",\n'),
+    ('M05', SP, '        sell_action_keywords = [\n            "SELL",\n', '        sell_action_keywords = [\n            "SELL",\n            "强烈卖出",\n'),
+    ("M06", SP, PREFIX, PREFIX + '            if not prefix.strip("*"):\n                prefix = ""\n'),
+    ("M07", SP, LABEL_ANCHOR, LABEL_ANCHOR.replace('        r"方向[:：]', '        r"(?:最终评级|投资评级|评级)[:：]\\s*([^\\n*]+)",\n        r"方向[:：]')),
+    ("M08", DU, "    if not current or not stripped.endswith(current):\n        return text\n", "    return text\n    if not current or not stripped.endswith(current):\n        return text\n"),
+    ("M09", BULL, NODE_CALL, "            history=history,\n"),
+    ("M10", BEAR, NODE_CALL, "            history=history,\n"),
+    ("M11", DU, '    if head and not head.endswith("\\n"):\n        return text\n', ""),
+    ("M12", SP, BOUNDARY, BOUNDARY.replace("(?<![A-Z0-9_-])", "")),
+    ("M13", BULL, "        new_investment_debate_state = update_debate_state_with_payload(\n            state=investment_debate_state,\n",
+     '        new_investment_debate_state = update_debate_state_with_payload(\n            state={**investment_debate_state, "history": history_without_current(history, current_response)},\n'),
+]
+
+results = []
+survivors = []
+for mid, rel, old, new in MUTATIONS:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        results.append({"id": mid, "file": rel, "error": f"anchor found {found} times", "killed": None})
+        survivors.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["bash", "scripts/isolated_pytest.sh", *TESTS, "-q"],
+            cwd=ROOT,
+            env={**os.environ, "PYTHON": f"{REPO}/.venv/bin/python"},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        path.write_text(original, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    failed = sorted(set(re.findall(r"^FAILED (tests/\S+)", out, flags=re.M)))
+    errors = sorted(set(re.findall(r"^ERROR (tests/\S+)", out, flags=re.M)))
+    summary = [ln for ln in out.splitlines() if re.search(r"\d+ (passed|failed|error)", ln)]
+    killed = bool(failed or errors) or proc.returncode != 0
+    results.append({"id": mid, "file": rel, "rc": proc.returncode, "failed": failed, "errors": errors,
+                    "summary": summary[-1] if summary else "", "killed": killed})
+    if not killed:
+        survivors.append(mid)
+
+OUT.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+for r in results:
+    print(r["id"], "KILLED" if r.get("killed") else "SURVIVED", r.get("summary") or r.get("error"), len(r.get("failed", [])))
+print("survivors:", survivors)

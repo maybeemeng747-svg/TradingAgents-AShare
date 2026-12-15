@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 prototype patch: debate history duplicate + rating parsing boundaries.
+
+Usage: python patch_proto.py <copy_root>. Every replacement asserts the old text occurs once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+SP = "tradingagents/graph/signal_processing.py"
+DU = "tradingagents/agents/utils/debate_utils.py"
+BULL = "tradingagents/agents/researchers/bull_researcher.py"
+BEAR = "tradingagents/agents/researchers/bear_researcher.py"
+TAG = "[UPSTREAM-1208-004] debate_and_rating_parsing"
+
+
+def rep(rel: str, old: str, new: str) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{rel}: expected 1 occurrence, found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── signal_processing.py ──
+
+rep(
+    SP,
+    '''        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?![A-Z0-9_-])"
+        )
+''',
+    f'''        # {TAG}: markdown closing asterisks belong inside the lookahead —
+        # "**Sell**-off" must not read as SELL while "**Sell**" still does.
+        # Consuming them first would let the regex backtrack from "**" to "*"
+        # and match again.
+        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){{re.escape(keyword.upper())}}(?!\\*{{{{0,2}}}}[A-Z0-9_-])"
+        )
+''',
+)
+
+rep(
+    SP,
+    '''        r"(?:建议|应当|应该|需|需要|可|可以|考虑|立即|择机|分批|执行|"
+        r"继续|维持|转为|改为|"
+        r"触发|当前)[^，、。；;！？!?\\n]{0,16}$"
+''',
+    f'''        r"(?:建议|应当|应该|需|需要|可|可以|考虑|立即|择机|分批|执行|"
+        r"继续|维持|转为|改为|"
+        r"触发|当前|评级)[^，、。；;！？!?\\n]{{0,16}}$"  # {TAG}: 评级 is a label
+''',
+)
+
+rep(
+    SP,
+    '''            prefix = re.split(
+                r"(?:但是|不过|然而|而是|但)|[\\n，、。；;！？!?]",
+                snippet[:index],
+            )[-1].strip()
+''',
+    f'''            prefix = re.split(
+                r"(?:但是|不过|然而|而是|但)|[\\n，、。；;！？!?]",
+                snippet[:index],
+            )[-1].strip()
+            if not prefix.strip("*"):  # {TAG}: "**买入**" starts its clause
+                prefix = ""
+''',
+)
+
+rep(
+    SP,
+    '''        sell_action_keywords = [
+            "SELL",
+            "卖出",
+''',
+    f'''        sell_action_keywords = [
+            "SELL",
+            "强烈卖出",  # {TAG}: a rating phrase, compound like 条件建仓
+            "卖出",
+''',
+)
+rep(
+    SP,
+    '''        buy_action_keywords = [
+            "BUY",
+            "买入",
+''',
+    f'''        buy_action_keywords = [
+            "BUY",
+            "强烈买入",  # {TAG}: a rating phrase, compound like 条件建仓
+            "买入",
+''',
+)
+rep(
+    SP,
+    '''    verdict_decision = parse_verdict_direction(semantic_text)
+    if verdict_decision:
+        return verdict_decision
+
+    explicit_patterns = [
+        r"系统动作[:：]\\s*([^\\n*]+)",
+        r"最终裁决[:：]\\s*([^\\n*]+)",
+        r"风控委员会最终裁决[:：]\\s*([^\\n*]+)",
+        r"最终建议[:：]\\s*([^\\n*]+)",
+        r"方向[:：]\\s*([^\\n*]+)",
+''',
+    f'''    verdict_decision = parse_verdict_direction(semantic_text)
+    if verdict_decision:
+        return verdict_decision
+
+    explicit_patterns = [
+        r"系统动作[:：]\\s*([^\\n*]+)",
+        r"最终裁决[:：]\\s*([^\\n*]+)",
+        r"风控委员会最终裁决[:：]\\s*([^\\n*]+)",
+        r"最终建议[:：]\\s*([^\\n*]+)",
+        r"(?:最终评级|投资评级|评级)[:：]\\s*([^\\n*]+)",  # {TAG}
+        r"方向[:：]\\s*([^\\n*]+)",
+''',
+)
+
+# ── debate_utils.py: the helper ──
+
+rep(
+    DU,
+    '''def _append_history(history: Any, argument: str) -> str:
+''',
+    f'''# {TAG}
+def history_without_current(history: Any, current_response: Any) -> str:
+    """The debate history for a prompt that also renders ``current_response``.
+
+    ``update_debate_state_with_payload`` appends the latest argument to
+    ``history`` and stores that same argument as ``current_response``. A prompt
+    showing both would show the latest argument twice, so drop it from the
+    history when it is the history's tail; anything else is returned as is.
+    """
+    text = str(history or "")
+    stripped = text.rstrip()
+    current = str(current_response or "").strip()
+    # Only a whole trailing argument counts: arguments are joined with a
+    # newline, so a match that begins mid-line is a coincidence, not the
+    # current response.
+    if not current or not stripped.endswith(current):
+        return text
+    head = stripped[: len(stripped) - len(current)]
+    if head and not head.endswith("\\n"):
+        return text
+    return head.rstrip("\\n")
+
+
+def _append_history(history: Any, argument: str) -> str:
+''',
+)
+
+# ── the two researcher nodes ──
+
+for rel, marker in ((BULL, "bull_researcher"), (BEAR, "bear_researcher")):
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    assert text.count("history=history,\n            current_response=current_response,\n") == 1, rel
+    text = text.replace(
+        "history=history,\n            current_response=current_response,\n",
+        f"history=history_without_current(history, current_response),  # {TAG}\n            current_response=current_response,\n",
+    )
+    assert text.count(
+        "    format_claims_for_prompt,\n    update_debate_state_with_payload,\n)\n"
+    ) == 1, rel
+    text = text.replace(
+        "    format_claims_for_prompt,\n    update_debate_state_with_payload,\n)\n",
+        "    format_claims_for_prompt,\n    history_without_current,\n    update_debate_state_with_payload,\n)\n",
+    )
+    path.write_text(text, encoding="utf-8")
+
+print("1208-004 prototype patch applied to", ROOT)

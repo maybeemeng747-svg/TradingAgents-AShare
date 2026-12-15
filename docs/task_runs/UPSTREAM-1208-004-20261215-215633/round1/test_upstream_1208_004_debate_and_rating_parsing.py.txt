@@ -1,0 +1,262 @@
+"""[UPSTREAM-1208-004] debate_and_rating_parsing — 辩论历史重复注入与评级解析边界。
+
+1. 评级解析的边界，表驱动 38 条：本卡新认出来的 17 条，与不能变的 21 条（否定句、
+   条件句、名词短语、词内出现的英文动作词）。
+2. 新认出来的词不绕过系统动作、强动作门禁与持仓层。
+3. 英文动作词的边界：markdown 收尾星号之后不能再接词字符。
+4. 辩论历史：传给模板的 history 不再带 current_response 那一条；真实的多头、空头
+   节点渲染出的提示词里，最新一条发言只出现一次。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from tradingagents.agents.managers.risk_manager import _format_visible_execution_summary
+from tradingagents.agents.utils.debate_utils import history_without_current
+from tradingagents.agents.utils.trade_setup import build_trade_quality_check, format_trade_quality_check
+from tradingagents.graph.signal_processing import (
+    _extract_decision_keyword,
+    _iter_keyword_occurrences,
+)
+from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE
+
+MARKER = "<!-- TA_SYSTEM_DIAGNOSTICS_START -->"
+
+# (text, decision on the keyword path, changed by this card)
+RATING_CASES = [
+    ("最终评级：买入", "BUY", True),
+    ("最终评级：卖出", "SELL", True),
+    ("强烈买入", "BUY", True),
+    ("强烈卖出", "SELL", True),
+    ("清仓", "SELL", False),
+    ("评级：清仓", "SELL", True),
+    ("评级：强烈卖出", "SELL", True),
+    ("评级上调至买入", "BUY", True),
+    ("评级下调至卖出", "SELL", True),
+    ("投资评级：减持", "SELL", True),
+    ("维持评级买入", "BUY", False),
+    ("评级：Buy", "BUY", False),
+    ("最终评级：持有", "HOLD", False),
+    ("评级：中性", "HOLD", False),
+    ("**买入**", "BUY", True),
+    ("**卖出**", "SELL", True),
+    ("**强烈买入**", "BUY", True),
+    ("不建议强烈买入", "HOLD", False),
+    ("强烈买入意愿升温", "UNKNOWN", False),
+    ("前期建议卖出止盈。\n最终评级：买入", "BUY", True),
+    ("可逢低买入。\n最终评级：持有", "HOLD", True),
+    ("建议：**Sell**-off risk remains elevated", "UNKNOWN", True),
+    ("**Buy**back announced", "UNKNOWN", True),
+    ("SELL*condition", "UNKNOWN", True),
+    ("sell-side rating", "UNKNOWN", False),
+    ("buyback", "UNKNOWN", False),
+    ("BUY-WINDOW", "UNKNOWN", False),
+    ("**Sell**", "SELL", False),
+    ("**Buy**", "BUY", False),
+    ("卖出压力较大", "UNKNOWN", False),
+    ("不建议买入", "HOLD", False),
+    ("暂不买入，等待回调", "HOLD", False),
+    ("若放量突破则买入", "BUY", False),
+    ("回调后可考虑买入", "BUY", False),
+    ("最终建议：买入", "BUY", False),
+    ("建议买入；但不追高", "BUY", False),
+    ("不建议追高买入，回调后条件建仓", "BUY", False),
+    ("长期看多，但当前建议减持", "SELL", False),
+]
+CHANGED_CASES = [case for case in RATING_CASES if case[2]]
+KEPT_CASES = [case for case in RATING_CASES if not case[2]]
+
+
+def _ids(cases):
+    return [text for text, _, _ in cases]
+
+
+@pytest.mark.parametrize("text, expected, _changed", RATING_CASES, ids=_ids(RATING_CASES))
+def test_rating_table(text, expected, _changed):
+    # has_position=None and True are the paths that reach the keyword classifier;
+    # a flat account maps a bare keyword to HOLD/WAIT before classification.
+    assert _extract_decision_keyword(text, has_position=None) == expected
+    assert _extract_decision_keyword(text, has_position=True) == expected
+
+
+class TestTheTableItself:
+    def test_covers_the_strings_the_card_named(self):
+        texts = [text for text, _, _ in RATING_CASES]
+        for named in ("**Sell**-off", "最终评级：买入", "最终评级：卖出", "强烈买入", "清仓", "不建议买入", "最终建议：买入"):
+            assert any(named in text for text in texts), named
+        assert len(RATING_CASES) >= 16
+
+    def test_seventeen_rows_are_new_and_the_rest_is_unchanged(self):
+        assert len(CHANGED_CASES) == 17
+        assert len(KEPT_CASES) == 21
+
+    def test_negation_and_condition_rows_are_all_kept(self):
+        for text, _, changed in RATING_CASES:
+            if any(word in text for word in ("不建议", "暂不", "若", "回调后")):
+                assert not changed, text
+
+
+def _final_decision(model_body: str, trader_plan: str = "最终交易决策：BUY") -> str:
+    """Assemble the text the way the risk manager does: body, then the diagnostics block."""
+    check = build_trade_quality_check(
+        user_context={"current_position": 0}, investment_plan="方案", trader_plan=trader_plan, final_decision=model_body
+    )
+    summary = _format_visible_execution_summary(
+        trade_quality_check=check, gate={"passed": True, "failures": []},
+        position_status="no_position", buy_level=0, risk_level=0,
+    )
+    return model_body + "\n\n" + MARKER + "\n" + format_trade_quality_check(check) + "\n\n" + summary
+
+
+class TestNewWordsStillPassTheGates:
+    def test_generated_system_action_wins(self):
+        text = _final_decision("最终评级：买入")
+        assert "- 系统动作：" in text and "WAIT" in text
+        assert _extract_decision_keyword(text, has_position=None) == "HOLD"
+
+    def test_truncated_plan_still_wins_over_the_rating_label(self):
+        text = _final_decision("最终评级：强烈买入", trader_plan="最终交易决策：BUY" + TRUNCATED_NOTICE)
+        assert "- 系统动作：WAIT/等待人工复核" in text
+        assert _extract_decision_keyword(text, has_position=None) == "HOLD"
+
+    def test_gate_failure_holds(self):
+        assert _extract_decision_keyword("Strong Action Gate：未通过\n最终评级：强烈买入", has_position=None) == "HOLD"
+
+    @pytest.mark.parametrize("text", ["最终评级：买入", "强烈买入", "**买入**"])
+    def test_flat_account_waits(self, text):
+        assert _extract_decision_keyword(text, has_position=False) == "HOLD"
+
+    def test_verdict_direction_beats_the_rating_label(self):
+        text = '<!-- VERDICT: {"direction": "中性"} -->\n最终评级：买入'
+        assert _extract_decision_keyword(text, has_position=None) == "HOLD"
+
+
+# (snippet, keyword, start offsets of the real occurrences)
+ASCII_BOUNDARY_CASES = [
+    ("建议：**Sell**-off risk remains elevated", "SELL", []),
+    ("**Buy**back announced", "BUY", []),
+    ("SELL*condition", "SELL", []),
+    ("sell-side rating", "SELL", []),
+    ("buyback", "BUY", []),
+    ("BUY-WINDOW", "BUY", []),
+    ("a-SELL", "SELL", []),
+    ("SELL and SELL", "SELL", [0, 9]),
+    ("**Sell**", "SELL", [2]),
+    ("**Buy**", "BUY", [2]),
+    ("SELL** risk", "SELL", [0]),
+    ("SELL**", "SELL", [0]),
+]
+
+
+@pytest.mark.parametrize("snippet, keyword, starts", ASCII_BOUNDARY_CASES, ids=[c[0] for c in ASCII_BOUNDARY_CASES])
+def test_ascii_keyword_boundaries(snippet, keyword, starts):
+    # Closing asterisks are looked through, not consumed: "**Sell**" is SELL,
+    # "**Sell**-off" is a longer word.
+    assert [start for start, _ in _iter_keyword_occurrences(snippet.upper(), keyword)] == starts
+
+
+class TestHistoryWithoutCurrent:
+    def test_drops_the_last_argument_when_it_is_the_current_response(self):
+        history = "Bull Analyst: 多头第一条\nBear Analyst: 空头最新一条"
+        assert history_without_current(history, "Bear Analyst: 空头最新一条") == "Bull Analyst: 多头第一条"
+
+    def test_first_round_leaves_an_empty_history(self):
+        assert history_without_current("Bull Analyst: 多头第一条", "Bull Analyst: 多头第一条") == ""
+
+    def test_no_current_response_leaves_the_history_alone(self):
+        assert history_without_current("Bull Analyst: 多头第一条", "") == "Bull Analyst: 多头第一条"
+        assert history_without_current(None, None) == ""
+
+    def test_current_response_that_is_not_the_tail_leaves_the_history_alone(self):
+        history = "Bull Analyst: 多头第一条\nBear Analyst: 空头最新一条"
+        assert history_without_current(history, "Bull Analyst: 多头第一条") == history
+
+    def test_a_match_that_begins_mid_line_is_not_the_current_response(self):
+        history = "Bull Analyst: 认同空头最新一条"
+        assert history_without_current(history, "空头最新一条") == history
+
+    def test_trailing_whitespace_is_tolerated(self):
+        assert history_without_current("Bull Analyst: 多头第一条\nBear Analyst: 空头最新一条\n\n", "Bear Analyst: 空头最新一条") == "Bull Analyst: 多头第一条"
+
+
+def _render_researcher_prompt(module_name: str, factory_name: str, debate_state: dict) -> str:
+    """Run the real researcher node with a fake model and return the prompt it rendered."""
+    module = importlib.import_module(f"tradingagents.agents.researchers.{module_name}")
+    captured = []
+
+    class _FakeLLM:
+        async def astream(self, prompt):
+            captured.append(prompt)
+            yield MagicMock(content="本轮发言")
+
+    class _Memory:
+        def get_memories(self, *_args, **_kwargs):
+            return []
+
+    state = {
+        "investment_debate_state": debate_state,
+        "market_report": "", "sentiment_report": "",
+        "news_report": "", "fundamentals_report": "",
+        "volume_price_report": "",
+        "horizon": "medium",
+        "user_intent": {},
+    }
+    # the production prompt language; the fallback without it is the English template
+    config = {"account_capability": {"can_short": False}, "prompt_language": "zh"}
+    with patch(f"tradingagents.agents.researchers.{module_name}.get_config", return_value=config):
+        node = getattr(module, factory_name)(_FakeLLM(), _Memory())
+        asyncio.run(node(state))
+    assert len(captured) == 1
+    return captured[0]
+
+
+def _debate_state(history: str, current_response: str) -> dict:
+    return {
+        "history": history, "current_response": current_response,
+        "claims": [], "focus_claim_ids": [],
+        "unresolved_claim_ids": [], "round_summary": "",
+        "round_goal": "", "count": 2,
+    }
+
+
+class TestResearcherPromptShowsEachArgumentOnce:
+    BULL_FIRST = "Bull Analyst: 多头第一条"
+    BEAR_LAST = "Bear Analyst: 空头最新一条"
+
+    def test_bull_prompt(self):
+        # update_debate_state_with_payload appended the bear's argument to the
+        # history and stored it as current_response; the prompt shows both.
+        prompt = _render_researcher_prompt(
+            "bull_researcher", "create_bull_researcher",
+            _debate_state(f"{self.BULL_FIRST}\n{self.BEAR_LAST}", self.BEAR_LAST),
+        )
+        assert prompt.count("空头最新一条") == 1
+        assert prompt.count("多头第一条") == 1
+
+    def test_bear_prompt(self):
+        prompt = _render_researcher_prompt(
+            "bear_researcher", "create_bear_researcher",
+            _debate_state(self.BULL_FIRST, self.BULL_FIRST),
+        )
+        assert prompt.count("多头第一条") == 1
+
+    def test_first_round_renders_with_an_empty_history(self):
+        prompt = _render_researcher_prompt("bull_researcher", "create_bull_researcher", _debate_state("", ""))
+        assert "辩论历史:" in prompt and "上轮空头观点:" in prompt
+        assert "空头最新一条" not in prompt
+
+    def test_both_placeholders_are_rendered_in_chinese(self):
+        prompt = _render_researcher_prompt(
+            "bull_researcher", "create_bull_researcher",
+            _debate_state(f"{self.BULL_FIRST}\n{self.BEAR_LAST}", self.BEAR_LAST),
+        )
+        history_at = prompt.index("辩论历史:")
+        current_at = prompt.index("上轮空头观点:")
+        assert history_at < current_at
+        assert prompt[history_at:current_at].count(self.BEAR_LAST) == 0
+        assert prompt[current_at:].count(self.BEAR_LAST) == 1

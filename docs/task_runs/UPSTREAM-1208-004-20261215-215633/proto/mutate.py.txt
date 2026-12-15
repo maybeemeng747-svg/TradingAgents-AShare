@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 mutation check: break one thing at a time, confirm the new tests go red.
+
+Usage: python mutate.py <copy_root> <out_json>
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+SP = "tradingagents/graph/signal_processing.py"
+DU = "tradingagents/agents/utils/debate_utils.py"
+BULL = "tradingagents/agents/researchers/bull_researcher.py"
+BEAR = "tradingagents/agents/researchers/bear_researcher.py"
+TESTS = ["tests/test_upstream_1208_004_debate_and_rating_parsing.py"]
+
+BOUNDARY = '            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?!\\*{{0,2}}[A-Z0-9_-])"\n'
+CONTEXT = '        r"触发|当前|评级)[^，、。；;！？!?\\n]{0,16}$"'
+EXPLICIT = '        r"(?:最终评级|投资评级|评级)[:：]\\s*([^\\n*]+)",  # [UPSTREAM-1208-004] debate_and_rating_parsing\n'
+NODE_CALL = "            history=history_without_current(history, current_response),  # [UPSTREAM-1208-004] debate_and_rating_parsing\n"
+
+MUTATIONS = [
+    ("M01", SP, BOUNDARY, '            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?![A-Z0-9_-])"\n'),
+    (
+        "M02",
+        SP,
+        BOUNDARY,
+        # the tempting wrong fix: consume the asterisks first, then look ahead
+        '            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}\\*{{0,2}}(?![A-Z0-9_-])"\n',
+    ),
+    ("M03", SP, CONTEXT, CONTEXT.replace("|评级", "")),
+    ("M04", SP, EXPLICIT, ""),
+    ('M05', SP, '            "强烈买入",  # [UPSTREAM-1208-004] debate_and_rating_parsing: a rating phrase, compound like 条件建仓\n', ""),
+    ('M06', SP, '            "强烈卖出",  # [UPSTREAM-1208-004] debate_and_rating_parsing: a rating phrase, compound like 条件建仓\n', ""),
+    (
+        "M07",
+        SP,
+        '            if not prefix.strip("*"):  # [UPSTREAM-1208-004] debate_and_rating_parsing: "**买入**" starts its clause\n                prefix = ""\n',
+        "",
+    ),
+    ("M08", DU, "    if not current or not stripped.endswith(current):\n        return text\n", "    return text\n    if not current or not stripped.endswith(current):\n        return text\n"),
+    ("M09", BULL, NODE_CALL, "            history=history,\n"),
+    ("M10", BEAR, NODE_CALL, "            history=history,\n"),
+    ("M11", DU, '    if head and not head.endswith("\\n"):\n        return text\n', ""),
+    ("M12", SP, BOUNDARY, BOUNDARY.replace("(?<![A-Z0-9_-])", "")),
+]
+
+results = []
+survivors = []
+for mid, rel, old, new in MUTATIONS:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        results.append({"id": mid, "file": rel, "error": f"anchor found {found} times", "killed": None})
+        survivors.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["bash", "scripts/isolated_pytest.sh", *TESTS, "-q"],
+            cwd=ROOT,
+            env={**os.environ, "PYTHON": f"{REPO}/.venv/bin/python"},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        path.write_text(original, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    failed = sorted(set(re.findall(r"^FAILED (tests/\S+)", out, flags=re.M)))
+    errors = sorted(set(re.findall(r"^ERROR (tests/\S+)", out, flags=re.M)))
+    summary = [ln for ln in out.splitlines() if re.search(r"\d+ (passed|failed|error)", ln)]
+    killed = bool(failed or errors) or proc.returncode != 0
+    results.append({"id": mid, "file": rel, "rc": proc.returncode, "failed": failed, "errors": errors,
+                    "summary": summary[-1] if summary else "", "killed": killed})
+    if not killed:
+        survivors.append(mid)
+
+OUT.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+for r in results:
+    print(r["id"], "KILLED" if r.get("killed") else "SURVIVED", r.get("summary") or r.get("error"), len(r.get("failed", [])))
+print("survivors:", survivors)

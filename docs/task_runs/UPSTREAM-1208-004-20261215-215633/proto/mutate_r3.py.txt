@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 round-3 mutation check: break one thing at a time, confirm the tests go red.
+
+Covers the narrowed English lookahead (too loose, too strict, each branch), both researcher
+nodes (prompt and returned history), and re-adds of the Chinese-side changes the round-1
+review rejected.
+
+Usage: python mutate_r3.py <copy_root> <out_json>
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+SP = "tradingagents/graph/signal_processing.py"
+DU = "tradingagents/agents/utils/debate_utils.py"
+BULL = "tradingagents/agents/researchers/bull_researcher.py"
+BEAR = "tradingagents/agents/researchers/bear_researcher.py"
+TEST = "tests/test_upstream_1208_004_debate_and_rating_parsing.py"
+
+LOOKAHEAD = '            rf"(?!\\*{{0,2}}(?:[A-Z0-9_]|-[A-Z0-9]))(?!-)"\n'
+LEFT = '            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}"\n'
+CONTEXT = '        r"触发|当前)[^，、。；;！？!?\\n]{0,16}$"'
+PREFIX = "            )[-1].strip()\n            is_ascii_action = keyword.isascii()\n"
+NODE_CALL = "            history=history_without_current(history, current_response),  # [UPSTREAM-1208-004] debate_and_rating_parsing\n"
+STATE_PASS = "        new_investment_debate_state = update_debate_state_with_payload(\n            state=investment_debate_state,\n"
+STATE_PASS_DEDUPED = '        new_investment_debate_state = update_debate_state_with_payload(\n            state={**investment_debate_state, "history": history_without_current(history, current_response)},\n'
+LABEL_ANCHOR = '    verdict_decision = parse_verdict_direction(semantic_text)\n    if verdict_decision:\n        return verdict_decision\n\n    explicit_patterns = [\n        r"系统动作[:：]\\s*([^\\n*]+)",\n        r"最终裁决[:：]\\s*([^\\n*]+)",\n        r"风控委员会最终裁决[:：]\\s*([^\\n*]+)",\n        r"最终建议[:：]\\s*([^\\n*]+)",\n        r"方向[:：]\\s*([^\\n*]+)",\n        r"核心定性[:：]\\s*([^\\n*]+)",\n    ]\n    for pattern in explicit_patterns:\n'
+GUARD = '    if head and not head.endswith("\\n"):\n        return text\n'
+
+MUTATIONS = [
+    # the lookahead
+    ("N01", SP, LOOKAHEAD, '            rf"(?![A-Z0-9_-])"\n'),  # back to HEAD
+    ("N02", SP, LOOKAHEAD, '            rf"(?!\\*{{0,2}}[A-Z0-9_-])"\n'),  # the round-2 shape, too strict
+    ("N03", SP, LOOKAHEAD, '            rf"(?!\\*{{0,2}}(?:[A-Z0-9_]|-[A-Z0-9]))"\n'),  # drop (?!-): adds matches
+    ("N04", SP, LOOKAHEAD, '            rf"(?!\\*{{0,2}}[A-Z0-9_])(?!-)"\n'),  # drop the hyphen branch
+    ("N05", SP, LOOKAHEAD, '            rf"(?!\\*{{0,3}}(?:[A-Z0-9_]|-[A-Z0-9]))(?!-)"\n'),  # three asterisks
+    ("N06", SP, LOOKAHEAD, '            rf"(?!\\*{{1,2}}(?:[A-Z0-9_]|-[A-Z0-9]))(?!-)"\n'),  # asterisks required
+    ("N07", SP, LEFT, '            rf"{re.escape(keyword.upper())}"\n'),  # left boundary gone
+    ("N08", SP, LOOKAHEAD, '            rf"(?!\\*{{0,2}}(?:[A-Z0-9_]|-[A-Z]))(?!-)"\n'),  # digit after the hyphen
+    ("N09", SP, LOOKAHEAD, '            rf"(?!\\*{{0,2}}(?:[A-Z0-9_]|-[A-Z0-9]))(?!-)(?!\\*)"\n'),  # also rejects a bare asterisk
+    # the two nodes
+    ("N10", BULL, NODE_CALL, "            history=history,\n"),
+    ("N11", BEAR, NODE_CALL, "            history=history,\n"),
+    ("N12", BULL, STATE_PASS, STATE_PASS_DEDUPED),
+    ("N13", BEAR, STATE_PASS, STATE_PASS_DEDUPED),
+    ("N14", DU, "    if not current or not stripped.endswith(current):\n        return text\n", "    return text\n    if not current or not stripped.endswith(current):\n        return text\n"),
+    ("N15", DU, GUARD, ""),
+    # re-adds the round-1 review rejected
+    ("N16", SP, CONTEXT, CONTEXT.replace("|当前", "|当前|评级")),
+    ("N17", SP, '        buy_action_keywords = [\n            "BUY",\n', '        buy_action_keywords = [\n            "BUY",\n            "强烈买入",\n'),
+    ("N18", SP, '        sell_action_keywords = [\n            "SELL",\n', '        sell_action_keywords = [\n            "SELL",\n            "强烈卖出",\n'),
+    ("N19", SP, PREFIX, PREFIX + '            if not prefix.strip("*"):\n                prefix = ""\n'),
+    ("N20", SP, LABEL_ANCHOR, LABEL_ANCHOR.replace('        r"方向[:：]', '        r"(?:最终评级|投资评级|评级)[:：]\\s*([^\\n*]+)",\n        r"方向[:：]')),
+    # the tests' own oracles
+    ("T01", TEST, '    ("建议：SELL-退出", "UNKNOWN", False),\n', '    ("建议：SELL-退出", "SELL", False),\n'),
+    ("T02", TEST, '    REMOVED = re.compile(r"^\\*{1,2}(?:[A-Z0-9_]|-[A-Z0-9])")\n', '    REMOVED = re.compile(r"^\\*{1,2}(?:[A-Z0-9_]|-[A-Z0-9退])")\n'),
+    ("T03", TEST, '        before = re.compile(rf"(?<![A-Z0-9_-]){keyword}(?![A-Z0-9_-])").finditer(text.upper())\n', '        before = re.compile(rf"(?<![A-Z0-9_-]){keyword}(?!\\*{{0,2}}[A-Z0-9_-])").finditer(text.upper())\n'),
+    ("T04", TEST, '    "建议：SELL-退出",  # a real action that is not read (fail-closed)\n', ""),
+    ("T04b", TEST, '    "长期看多，但当前建议减持",  # decision SELL, 3-layer semantics 偏多/HOLD/BUY\n', ""),
+    ("T05", TEST, '        assert set(new) <= set(old), (keyword, prefix, suffix)\n', ""),
+]
+
+results = []
+survivors = []
+for mid, rel, old, new in MUTATIONS:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        results.append({"id": mid, "file": rel, "error": f"anchor found {found} times", "killed": None})
+        survivors.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["bash", "scripts/isolated_pytest.sh", TEST, "-q"],
+            cwd=ROOT,
+            env={**os.environ, "PYTHON": f"{REPO}/.venv/bin/python"},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        path.write_text(original, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    failed = sorted(set(re.findall(r"^FAILED (tests/\S+)", out, flags=re.M)))
+    errors = sorted(set(re.findall(r"^ERROR (tests/\S+)", out, flags=re.M)))
+    summary = [ln for ln in out.splitlines() if re.search(r"\d+ (passed|failed|error)", ln)]
+    killed = bool(failed or errors) or proc.returncode != 0
+    results.append({"id": mid, "file": rel, "rc": proc.returncode, "failed": failed, "errors": errors,
+                    "summary": summary[-1] if summary else "", "killed": killed})
+    if not killed:
+        survivors.append(mid)
+
+OUT.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+for r in results:
+    print(r["id"], "KILLED" if r.get("killed") else "SURVIVED", r.get("summary") or r.get("error"), len(r.get("failed", [])))
+print("survivors:", survivors)
