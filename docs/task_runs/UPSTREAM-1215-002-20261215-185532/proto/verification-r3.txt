@@ -1,0 +1,57 @@
+UPSTREAM-1215-002 第二轮修复（第 3 轮）主会话原型验证记录（2026-12-15 21:08 至 21:16）
+
+副本
+- 与 verification-r2.txt 是同一个原型副本（/tmp/ta-proto002 开头的临时目录，仓库外，rsync 自工作树，HEAD 146f7f9 加本卡的改动）。本轮只换测试文件，三个源文件的指纹与 round2/target-sha256.txt 相同。
+- 测试文件仍由 proto/compose_tests.py 把 r1 的 56 条与 proto/new_tests_after_r1.py.txt 拼起来，r2 之后新增的部分由 33 条变成 48 条；目标文件与指纹见 round3/。
+
+一、改动后
+- 卡的门禁八个文件 1276 passed（新文件 104 条）。
+- 加跑 tests/test_upstream_1208_003_llm_resilience.py 与十一个相关文件（同 verification-r2.txt 的清单）：20 个文件 1890 passed、2 failed，两条是既有失败。
+- r2 的测试文件与 r3 的测试文件逐行对比：删掉的只有参数化改写的函数头、两处辅助函数的签名、护栏里多余的一行 create_connection；断言 73 处变成 87 处，没有一条既有断言被删或改弱。
+
+二、护栏（第 2 轮复审的第一条 P2）
+- 本机 shell 里设着指向本机端口的代理变量（http_proxy、https_proxy、all_proxy）。httpx 走代理路径时用事件循环的非阻塞 socket.connect 直连代理，不解析域名，也不走 create_connection，第 2 轮时的护栏一次都不触发。
+- 现在的护栏封 getaddrinfo、socket.socket.connect、connect_ex 三处。create_connection 那一行去掉了：变异抽查里去掉它用例不变，因为它总是先走 getaddrinfo。
+- 复审员的场景复现（proto/guard-scenario-r3.txt）：删掉传 http_async_client、http_client 的两行之后，三条真实链路用例变红，原因是护栏抛的 RuntimeError: network blocked by test；把护栏整段去掉再跑同一条链路，变红的原因变成 httpx.ConnectError，也就是一次真实的连接尝试。
+- TestNetworkGuard 三条用例的目标是回环地址的 1 端口：护栏要是失效，后果是一次被拒绝的本机连接。
+
+三、变异抽查（proto/mutate_r3.py.txt，结果在 proto/mutation-results-r3.json.txt）
+- 做法同前：每个变异只改副本里的一个或两个位置，跑新测试文件（104 条），跑完还原；跑完后四个文件的指纹与 round2/、round3/ 的 target-sha256.txt 相同。本轮新加的变异是第 2 轮复审员点名存活的五个，加护栏的三个。
+- M01 _is_truncated_plan 恒为 False：47 failed, 57 passed in 2.06s，变红 47 条
+- M02 只看 trader_plan：2 failed, 102 passed in 1.75s，变红 2 条
+- M03 按关键词“截断”匹配：3 failed, 101 passed in 1.75s，变红 3 条
+- M04 不把 action 置为“等待人工复核”：5 failed, 99 passed in 1.76s，变红 5 条
+- M05 禁止交易条件追加到末尾：1 failed, 103 passed in 1.85s，变红 1 条
+- M06 去掉降级分支：28 failed, 76 passed in 1.84s，变红 28 条
+- M07 降级让位 Risk Level 4 以外的档：4 failed, 100 passed in 1.76s，变红 4 条
+- M08 只在空仓降级：12 failed, 92 passed in 1.79s，变红 12 条
+- M09 风控经理里 plan_truncated 恒为 False：28 failed, 76 passed in 1.93s，变红 28 条
+- M10 标注比对改回带开头空白的严格比对（另写一份全文案）：1 failed, 103 passed in 1.75s，变红 1 条
+- M11 只看 final_decision：46 failed, 58 passed in 1.90s，变红 46 条
+- M12 就绪度区块的降级整体关掉：25 failed, 79 passed in 1.86s，变红 25 条
+- M13 执行等级区块的说明行与 Buy Level 行都不改：7 failed, 97 passed in 1.80s，变红 7 条
+- M14 调用 format_readiness_score 时不传 plan_truncated：2 failed, 102 passed in 1.79s，变红 2 条
+- M15 调用 format_execution_block 时不传 plan_truncated：4 failed, 100 passed in 1.79s，变红 4 条
+- M16 plan_truncated 恒为 False：4 failed, 100 passed in 1.79s，变红 4 条
+- M17 确定空仓的分支允许条件试仓：9 failed, 95 passed in 1.81s，变红 9 条
+- M18 标注比对改回严格比对：1 failed, 103 passed in 1.80s，变红 1 条
+- M19 确定空仓的分支扩到持仓与持仓未知（离场动作被禁）：2 failed, 102 passed in 1.78s，变红 2 条
+- M20 执行等级的 Buy Level 行不改：6 failed, 98 passed in 1.80s，变红 6 条
+- M21 报告等级一行不写“交易方案被截断，待人工复核”：20 failed, 84 passed in 1.86s，变红 20 条
+- M22 已持仓一侧的提示丢了截断说明：16 failed, 88 passed in 1.83s，变红 16 条
+- M23 已持仓一侧只去掉买入、加仓（持仓未知仍允许条件试仓）：3 failed, 101 passed in 1.80s，变红 3 条
+- M24 确定空仓的分支不用（空仓走持仓一侧）：2 failed, 102 passed in 1.78s，变红 2 条
+- M25 执行等级的 Buy Level 行只对空仓改（持仓未知不改）——第 2 轮复审的存活变异：3 failed, 101 passed in 1.83s，变红 3 条
+- M26 执行等级的 Buy Level 行对已持仓也改——第 2 轮复审的存活变异：1 failed, 103 passed in 1.79s，变红 1 条
+- M27 只关掉执行等级的说明行：7 failed, 97 passed in 1.81s，变红 7 条
+- M28 说明行从区块顶部挪到区块末尾——第 2 轮复审的存活变异：4 failed, 100 passed in 1.79s，变红 4 条
+- M29 空仓的禁止动作丢掉持仓动作——第 2 轮复审的存活变异：3 failed, 101 passed in 1.78s，变红 3 条
+- M30 已持仓一侧的提示去掉“交易方案被截断，结论不完整”——第 2 轮复审的存活变异：2 failed, 102 passed in 1.80s，变红 2 条
+- M31 测试文件：护栏去掉 socket.connect 的封堵：2 failed, 102 passed in 1.83s，变红 2 条
+- M32 测试文件：护栏去掉 connect_ex 的封堵：1 failed, 103 passed in 1.79s，变红 1 条
+- M33 测试文件：护栏去掉 getaddrinfo 的封堵：1 failed, 103 passed in 1.81s，变红 1 条
+- 存活：无（33 个全部变红）。
+- 中途存活过一个：去掉 create_connection 的封堵之后 104 条全绿——等价变异，所以把那一行从护栏里删掉，而不是留一条锁不住的代码。
+
+四、没有做的
+- 三个源文件没有改。第 2 轮复审的建议级里“已持仓时折叠的诊断区里对 Risk Level 有三种说法”是风险口径，主会话没有自行改，记在卡的已知边界里，两种收口方式请孟定。

@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-002 返工补丁（第 1 轮复审 FAIL 之后）：等级区块跟着降级。
+
+在 r1 的基础上改三个文件：readiness_score.py 的两个格式化函数、risk_manager.py 的两处调用、
+新测试文件追加用例。每处替换都断言旧文本恰好出现一次。用法：python patch_proto_r2.py <copy_root>
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+
+TS = "tradingagents/agents/utils/trade_setup.py"
+RS = "tradingagents/agents/utils/readiness_score.py"
+RM = "tradingagents/agents/managers/risk_manager.py"
+
+
+def rep(rel: str, old: str, new: str) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{rel}: expected 1 occurrence, found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── trade_setup.py: the notice's leading whitespace is not part of its identity ──
+
+rep(
+    TS,
+    '''    return bool(TRUNCATED_NOTICE) and TRUNCATED_NOTICE in text
+''',
+    '''    # Leading whitespace is not part of the notice: a cleaner that strips a
+    # closed machine-readable block right before it eats those newlines.
+    notice = TRUNCATED_NOTICE.strip()
+    return bool(notice) and notice in text
+''',
+)
+
+# ── readiness_score.py: format_readiness_score ──
+
+rep(
+    RS,
+    '''    entry_gate_blocked: bool = False,
+    buy_level: int | None = None,
+    risk_level: int | None = None,
+) -> str:
+    """格式化 readiness score 为报告文本"""
+''',
+    '''    entry_gate_blocked: bool = False,
+    buy_level: int | None = None,
+    risk_level: int | None = None,
+    plan_truncated: bool = False,
+) -> str:
+    """格式化 readiness score 为报告文本"""
+''',
+)
+
+rep(
+    RS,
+    '''    result = (
+        f"\\n\\n📋 [C-008] 执行就绪度评分\\n"
+''',
+    '''    if plan_truncated:
+        # [UPSTREAM-1215-002] truncated_plan_downgrade: a truncated plan authorizes
+        # no entry, whatever the levels say — human review first. Exit actions of a
+        # position that may exist stay with Risk Level, as in the gate branches above.
+        entry_actions = ["买入", "加仓", "追涨", "条件试仓", "确认建仓", "积极建仓"]
+        if position_status == "no_position":
+            allowed = ["观察"]
+            forbidden = entry_actions + [
+                "HOLD", "REDUCE", "EXIT", "减仓", "清仓", "止损",
+            ]
+            message = "交易方案被截断，结论不完整，需人工复核；不可据以入场。"
+        else:
+            allowed = [item for item in actions["allowed"] if item not in entry_actions]
+            forbidden = list(dict.fromkeys(actions["forbidden"] + entry_actions))
+            message = (
+                "交易方案被截断，结论不完整，需人工复核；禁止新增或加仓，"
+                "离场动作仍按 Risk Level 执行。"
+            )
+        actions = {
+            **actions,
+            "allowed": allowed,
+            "forbidden": forbidden,
+            "label": f"{actions['label']} · 交易方案被截断，待人工复核",
+            "message": message,
+        }
+    result = (
+        f"\\n\\n📋 [C-008] 执行就绪度评分\\n"
+''',
+)
+
+# ── readiness_score.py: format_execution_block ──
+
+rep(
+    RS,
+    '''    fundamental_integrity_valid: bool = True,
+) -> str:
+    """格式化报告末尾的「执行等级与证据门禁」结构化区块。
+''',
+    '''    fundamental_integrity_valid: bool = True,
+    plan_truncated: bool = False,
+) -> str:
+    """格式化报告末尾的「执行等级与证据门禁」结构化区块。
+''',
+)
+
+rep(
+    RS,
+    '''    lines = [
+        "### 执行等级与证据门禁",
+        f"- Source Coverage：{source_coverage}%",
+        f"- Evidence Coverage：{evidence_coverage}%",
+        f"- Confidence：{confidence}",
+    ]
+''',
+    '''    lines = [
+        "### 执行等级与证据门禁",
+        f"- Source Coverage：{source_coverage}%",
+        f"- Evidence Coverage：{evidence_coverage}%",
+        f"- Confidence：{confidence}",
+    ]
+    if plan_truncated:
+        # [UPSTREAM-1215-002] truncated_plan_downgrade: the levels below describe a
+        # plan that was cut off — they are reference material, not a decision.
+        lines.append("- ⚠️ 交易方案被截断：以下等级与门禁结果仅供人工复核，不构成可执行结论")
+''',
+)
+
+rep(
+    RS,
+    '''    if position_status in ("no_position", "unknown"):
+        lines.append(
+            f"- Buy Level：当前动作 WAIT/观察 | 条件候选：Buy Level {buy_level}（{_BUY_LABELS.get(buy_level, '未知')}）"
+            + (f" — {buy_level_note}" if buy_level_note else "")
+        )
+    else:
+''',
+    '''    if position_status in ("no_position", "unknown") and plan_truncated:
+        lines.append(
+            f"- Buy Level：当前动作 WAIT/等待人工复核 | 参考等级：Buy Level {buy_level}（{_BUY_LABELS.get(buy_level, '未知')}）"
+            + (f" — {buy_level_note}" if buy_level_note else "")
+        )
+    elif position_status in ("no_position", "unknown"):
+        lines.append(
+            f"- Buy Level：当前动作 WAIT/观察 | 条件候选：Buy Level {buy_level}（{_BUY_LABELS.get(buy_level, '未知')}）"
+            + (f" — {buy_level_note}" if buy_level_note else "")
+        )
+    else:
+''',
+)
+
+# ── risk_manager.py: thread the flag into both level blocks ──
+
+rep(
+    RM,
+    '''        final_response = (
+            cleaned_response
+            + "\\n\\n"
+            + _SYSTEM_DIAGNOSTICS_START
+''',
+    '''        # [UPSTREAM-1215-002] truncated_plan_downgrade: the level blocks below must
+        # say they are reference-only when the plan they describe was cut off.
+        plan_truncated = TRUNCATED_PLAN_BLOCKER in (trade_quality_check.get("do_not_trade_if") or [])
+        final_response = (
+            cleaned_response
+            + "\\n\\n"
+            + _SYSTEM_DIAGNOSTICS_START
+''',
+)
+
+rep(
+    RM,
+    '''        final_response += format_readiness_score(
+            readiness,
+            position_status=position_status,
+            entry_gate_blocked=not gate.get("passed", False),
+            buy_level=buy_result["level"],
+            risk_level=risk_result["level"],
+        )
+''',
+    '''        final_response += format_readiness_score(
+            readiness,
+            position_status=position_status,
+            entry_gate_blocked=not gate.get("passed", False),
+            buy_level=buy_result["level"],
+            risk_level=risk_result["level"],
+            plan_truncated=plan_truncated,
+        )
+''',
+)
+
+rep(
+    RM,
+    '''                horizon=state.get("horizon", "short"),
+                fundamental_integrity_valid=fundamental_integrity["is_valid"],
+            )
+        )
+''',
+    '''                horizon=state.get("horizon", "short"),
+                fundamental_integrity_valid=fundamental_integrity["is_valid"],
+                plan_truncated=plan_truncated,
+            )
+        )
+''',
+)
+
+print("1215-002 r2 prototype patch applied to", ROOT)

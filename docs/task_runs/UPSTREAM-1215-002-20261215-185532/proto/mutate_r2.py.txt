@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-002 变异抽查：逐个把实现改坏，确认用例变红。
+
+每个变异：改副本里的一个文件 → 跑新测试文件 → 记录变红的用例 → 还原。
+只解析 “FAILED tests/” 行。用法：python mutate.py <copy_root> <out_json>
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+RM = "tradingagents/agents/managers/risk_manager.py"
+TS = "tradingagents/agents/utils/trade_setup.py"
+RS = "tradingagents/agents/utils/readiness_score.py"
+TESTS = ["tests/test_upstream_1215_002_truncated_plan_downgrade.py"]
+# the override block in format_readiness_score starts with these lines; anchoring on its comment
+# keeps the mutations off the look-alike gate branches above it.
+HEAD = (
+    "        # position that may exist stay with Risk Level, as in the gate branches above.\n"
+    '        entry_actions = ["买入", "加仓", "追涨", "条件试仓", "确认建仓", "积极建仓"]\n'
+)
+
+MUTATIONS = [
+    ("M01", TS, "    return bool(notice) and notice in text\n", "    return False\n"),
+    (
+        "M02",
+        TS,
+        "    truncated = _is_truncated_plan(text)\n",
+        '    truncated = _is_truncated_plan(trader_plan or "")\n',
+    ),
+    ("M03", TS, "    return bool(notice) and notice in text\n", '    return "截断" in text\n'),
+    (
+        "M04",
+        TS,
+        "        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)\n        action = \"等待人工复核\"\n",
+        "        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)\n",
+    ),
+    ("M05", TS, "        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)\n", "        do_not_trade_if.append(TRUNCATED_PLAN_BLOCKER)\n"),
+    (
+        "M06",
+        RM,
+        "    if plan_truncated:\n        action = \"WAIT/等待人工复核\"\n",
+        "    if False:\n        action = \"WAIT/等待人工复核\"\n",
+    ),
+    (
+        "M07",
+        RM,
+        "    if plan_truncated:\n        action = \"WAIT/等待人工复核\"\n",
+        "    if plan_truncated and risk_level < 4:\n        action = \"WAIT/等待人工复核\"\n",
+    ),
+    (
+        "M08",
+        RM,
+        "    if plan_truncated:\n        action = \"WAIT/等待人工复核\"\n",
+        "    if plan_truncated and position_status == \"no_position\":\n        action = \"WAIT/等待人工复核\"\n",
+    ),
+    (
+        "M09",
+        RM,
+        "    plan_truncated = TRUNCATED_PLAN_BLOCKER in quality_blockers\n",
+        "    plan_truncated = False\n",
+    ),
+    (
+        "M10",
+        TS,
+        "    return bool(notice) and notice in text\n",
+        '    return "【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。" in text\n',
+    ),
+    (
+        "M11",
+        TS,
+        "    truncated = _is_truncated_plan(text)\n",
+        "    truncated = _is_truncated_plan(final_decision or \"\")\n",
+    ),
+    # ── r2 additions (after the round-1 review) ──
+    (
+        "M12",
+        RS,
+        "    if plan_truncated:\n        # [UPSTREAM-1215-002] truncated_plan_downgrade: a truncated plan authorizes\n",
+        "    if False:\n        # [UPSTREAM-1215-002] truncated_plan_downgrade: a truncated plan authorizes\n",
+    ),
+    (
+        "M13",
+        RS,
+        "    if plan_truncated:\n        # [UPSTREAM-1215-002] truncated_plan_downgrade: the levels below describe a\n",
+        "    if False:\n        # [UPSTREAM-1215-002] truncated_plan_downgrade: the levels below describe a\n",
+    ),
+    ("M14", RM, "            plan_truncated=plan_truncated,\n        )\n", "        )\n"),
+    ("M15", RM, "                plan_truncated=plan_truncated,\n            )\n", "            )\n"),
+    (
+        "M16",
+        RM,
+        '        plan_truncated = TRUNCATED_PLAN_BLOCKER in (trade_quality_check.get("do_not_trade_if") or [])\n',
+        "        plan_truncated = False\n",
+    ),
+    (
+        "M17",
+        RS,
+        HEAD + '        if position_status == "no_position":\n            allowed = ["观察"]\n',
+        HEAD + '        if position_status == "no_position":\n            allowed = ["观察", "条件试仓"]\n',
+    ),
+    (
+        "M18",
+        TS,
+        "    notice = TRUNCATED_NOTICE.strip()\n    return bool(notice) and notice in text\n",
+        "    return bool(TRUNCATED_NOTICE) and TRUNCATED_NOTICE in text\n",
+    ),
+    (
+        "M19",
+        RS,
+        HEAD + '        if position_status == "no_position":\n',
+        HEAD + "        if True:\n",
+    ),
+    (
+        "M20",
+        RS,
+        '    if position_status in ("no_position", "unknown") and plan_truncated:\n',
+        "    if False:\n",
+    ),
+    (
+        "M21",
+        RS,
+        '            "label": f"{actions[\'label\']} · 交易方案被截断，待人工复核",\n',
+        '            "label": actions["label"],\n',
+    ),
+    (
+        "M22",
+        RS,
+        '                "交易方案被截断，结论不完整，需人工复核；禁止新增或加仓，"\n                "离场动作仍按 Risk Level 执行。"\n',
+        '                "入场门禁未通过，禁止新增或加仓；持仓风控动作仍按 Risk Level 执行。"\n',
+    ),
+    (
+        "M23",
+        RS,
+        '            allowed = [item for item in actions["allowed"] if item not in entry_actions]\n'
+        '            forbidden = list(dict.fromkeys(actions["forbidden"] + entry_actions))\n'
+        '            message = (\n                "交易方案被截断',
+        '            allowed = [item for item in actions["allowed"] if item not in ("买入", "加仓")]\n'
+        '            forbidden = list(dict.fromkeys(actions["forbidden"] + entry_actions))\n'
+        '            message = (\n                "交易方案被截断',
+    ),
+    (
+        "M24",
+        RS,
+        HEAD + '        if position_status == "no_position":\n',
+        HEAD + "        if False:\n",
+    ),
+]
+
+results = []
+survivors = []
+for mid, rel, old, new in MUTATIONS:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        results.append({"id": mid, "file": rel, "error": f"anchor found {found} times", "killed": None})
+        survivors.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["bash", "scripts/isolated_pytest.sh", *TESTS, "-q"],
+            cwd=ROOT,
+            env={**os.environ, "PYTHON": f"{REPO}/.venv/bin/python"},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        path.write_text(original, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    failed = sorted(set(re.findall(r"^FAILED (tests/\S+)", out, flags=re.M)))
+    errors = sorted(set(re.findall(r"^ERROR (tests/\S+)", out, flags=re.M)))
+    summary = [ln for ln in out.splitlines() if re.search(r"\d+ (passed|failed)", ln)]
+    killed = bool(failed or errors) or proc.returncode != 0
+    results.append(
+        {
+            "id": mid,
+            "file": rel,
+            "rc": proc.returncode,
+            "failed": failed,
+            "errors": errors,
+            "summary": summary[-1] if summary else "",
+            "killed": killed,
+        }
+    )
+    if not killed:
+        survivors.append(mid)
+
+OUT.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+for r in results:
+    print(r["id"], "KILLED" if r.get("killed") else "SURVIVED", r.get("summary") or r.get("error"), len(r.get("failed", [])))
+print("survivors:", survivors)

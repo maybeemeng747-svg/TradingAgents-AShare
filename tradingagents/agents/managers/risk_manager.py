@@ -17,6 +17,7 @@ from tradingagents.agents.utils.agent_utils import get_realtime_quotes
 from tradingagents.agents.utils.trade_setup import (
     build_trade_quality_check,
     format_trade_quality_check,
+    TRUNCATED_PLAN_BLOCKER,
 )
 from tradingagents.agents.utils.debate_utils import (
     extract_risk_judge_result,
@@ -81,6 +82,9 @@ def _format_visible_execution_summary(
     }
     entry_veto_only = bool(failures) and failures <= buy_only_failures
     quality_blockers = list(trade_quality_check.get("do_not_trade_if") or [])
+    # [UPSTREAM-1215-002] truncated_plan_downgrade: a truncated plan never yields an
+    # actionable action — it outranks entry readiness and Risk Level 4's immediate exit.
+    plan_truncated = TRUNCATED_PLAN_BLOCKER in quality_blockers
     # Risk Level 4 means the exit condition has already fired. Ignore only
     # blockers proven to concern a future entry; generic confirmed execution
     # failures (account frozen, order channel unavailable, lock-up period, etc.)
@@ -130,7 +134,9 @@ def _format_visible_execution_summary(
         if str(blocker).strip().rstrip("。") not in level_four_ignored_blockers
         and not is_entry_only_blocker(blocker)
     ]
-    if position_status == "no_position":
+    if plan_truncated:
+        action = "WAIT/等待人工复核"
+    elif position_status == "no_position":
         entry_ready = (
             gate.get("passed", True)
             and buy_level >= 2
@@ -451,6 +457,9 @@ def create_risk_manager(llm, memory):
             user_context=state.get("user_context", {}),
             position_context=state.get("position_context"),
         )
+        # [UPSTREAM-1215-002] truncated_plan_downgrade: the level blocks below must
+        # say they are reference-only when the plan they describe was cut off.
+        plan_truncated = TRUNCATED_PLAN_BLOCKER in (trade_quality_check.get("do_not_trade_if") or [])
         final_response = (
             cleaned_response
             + "\n\n"
@@ -769,6 +778,7 @@ def create_risk_manager(llm, memory):
             entry_gate_blocked=not gate.get("passed", False),
             buy_level=buy_result["level"],
             risk_level=risk_result["level"],
+            plan_truncated=plan_truncated,
         )
 
         opp_score = calculate_opportunity_score(
@@ -851,6 +861,7 @@ def create_risk_manager(llm, memory):
                 position_context=state.get("position_context", {}),
                 horizon=state.get("horizon", "short"),
                 fundamental_integrity_valid=fundamental_integrity["is_valid"],
+                plan_truncated=plan_truncated,
             )
         )
         final_response = visible_body + "\n\n" + system_diagnostics

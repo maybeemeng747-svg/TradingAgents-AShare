@@ -1,0 +1,206 @@
+# [UPSTREAM-1215-002] truncated_plan_downgrade — tests
+"""孟 2026-12-15：交易方案被截断时不能给出可操作的决策。
+
+Covers:
+1. 执行质检识别截断标注——按常量比对，三段文本任一带标注都算；模型自己写到“截断”不算。
+2. 系统动作一律“WAIT/等待人工复核”：空仓、持仓、持仓未知，Risk Level 0–4，门禁通过与未通过。
+3. 探针的六种截断位置：带标注的都降级；完整方案的结果与改动前逐项相同。
+4. 决策与语义跟着走：关键词决策是 HOLD，三层语义的执行动作是 WAIT。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import tradingagents.llm_clients.openai_client as openai_client
+from tradingagents.agents.managers.risk_manager import _format_visible_execution_summary
+from tradingagents.agents.utils.trade_setup import (
+    TRUNCATED_PLAN_BLOCKER,
+    build_trade_quality_check,
+    format_trade_quality_check,
+)
+from tradingagents.graph.signal_processing import (
+    _extract_decision_keyword,
+    _extract_decision_semantics,
+)
+from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE
+
+MARKER = "<!-- TA_SYSTEM_DIAGNOSTICS_START -->"
+PLAN_LINES = [
+    "最终交易决策：BUY",
+    "入场区间：10.00-10.50",
+    "止损价：9.20",
+    "仓位：不超过 20%",
+    "不交易情形：若放量跌破 9.50 元则放弃",
+]
+RM_BODY = "同意交易员方案：条件入场。"
+GATE_PASSED = {"passed": True, "failures": []}
+GATE_FAILED = {"passed": False, "failures": ["event_risk_block_open"]}
+DOWNGRADED = "- 系统动作：WAIT/等待人工复核"
+
+
+def _plan(keep: int, *, marked: bool) -> str:
+    plan = "\n".join(PLAN_LINES[:keep])
+    return plan + TRUNCATED_NOTICE if marked and plan else plan
+
+
+def _check(**texts):
+    return build_trade_quality_check(user_context={"current_position": 0}, **texts)
+
+
+def _summary(check, *, position_status="no_position", risk_level=0, buy_level=2, gate=GATE_PASSED):
+    return _format_visible_execution_summary(
+        trade_quality_check=check,
+        gate=gate,
+        position_status=position_status,
+        buy_level=buy_level,
+        risk_level=risk_level,
+    )
+
+
+def _action(summary: str) -> str:
+    return [line for line in summary.splitlines() if line.startswith("- 系统动作")][0]
+
+
+def _final_response(check) -> str:
+    """Assemble the text the way the risk manager does."""
+    return (
+        RM_BODY
+        + "\n\n"
+        + MARKER
+        + "\n"
+        + format_trade_quality_check(check)
+        + "\n\n"
+        + _summary(check)
+    )
+
+
+class TestQualityCheckDetectsTruncation:
+    @pytest.mark.parametrize("field", ["investment_plan", "trader_plan", "final_decision"])
+    def test_notice_in_any_report_downgrades_the_check(self, field):
+        texts = {
+            "investment_plan": "看好长期逻辑。",
+            "trader_plan": _plan(5, marked=False),
+            "final_decision": RM_BODY,
+        }
+        texts[field] = texts[field] + TRUNCATED_NOTICE
+        check = _check(**texts)
+        assert check["do_not_trade_if"][0] == TRUNCATED_PLAN_BLOCKER
+        assert check["action"] == "等待人工复核"
+
+    def test_quality_section_lists_the_blocker_first(self):
+        check = _check(trader_plan=_plan(4, marked=True), final_decision=RM_BODY)
+        section = format_trade_quality_check(check)
+        assert "- 禁止交易条件：" + TRUNCATED_PLAN_BLOCKER in section
+        assert "- 系统动作：等待人工复核" in section
+
+    def test_blocker_comes_before_the_reasons_it_causes(self):
+        # 截在止损价之前时，缺止损这类条件是截断的结果；截断要排在最前面。
+        check = _check(trader_plan=_plan(2, marked=True), final_decision=RM_BODY)
+        assert check["do_not_trade_if"] == [
+            TRUNCATED_PLAN_BLOCKER,
+            "无法从报告中解析出明确止损价。",
+            "做多方案缺少明确止损或失效条件。",
+        ]
+
+    @pytest.mark.parametrize(
+        "words",
+        [
+            "该涨势在前期高点处被截断。",
+            "数据不完整，结论仅供参考。",
+            "输出被截断",
+            "以上内容不是完整结论。",
+        ],
+    )
+    def test_model_words_about_truncation_do_not_count(self, words):
+        check = _check(trader_plan=_plan(4, marked=False) + "\n" + words, final_decision=RM_BODY)
+        assert TRUNCATED_PLAN_BLOCKER not in check["do_not_trade_if"]
+        assert check["action"] == "等待触发"
+
+    def test_detection_follows_the_notice_constant(self, monkeypatch):
+        # 标注文案换了，判定跟着常量走；照抄旧文案的实现对这里不成立。
+        monkeypatch.setattr(openai_client, "TRUNCATED_NOTICE", "【测试用标注】not-the-real-notice")
+        plan = _plan(4, marked=False)
+        assert _check(trader_plan=plan + "【测试用标注】not-the-real-notice", final_decision=RM_BODY)["action"] == "等待人工复核"
+        assert _check(trader_plan=plan + TRUNCATED_NOTICE, final_decision=RM_BODY)["action"] == "等待触发"
+
+
+class TestSystemActionIsAlwaysDowngraded:
+    @pytest.mark.parametrize("position_status", ["no_position", "has_position", "unknown"])
+    @pytest.mark.parametrize("risk_level", [0, 1, 2, 3, 4])
+    @pytest.mark.parametrize("gate", [GATE_PASSED, GATE_FAILED], ids=["gate_passed", "gate_failed"])
+    def test_every_combination_waits_for_human_review(self, position_status, risk_level, gate):
+        check = _check(trader_plan=_plan(4, marked=True), final_decision=RM_BODY)
+        summary = _summary(check, position_status=position_status, risk_level=risk_level, gate=gate)
+        assert _action(summary) == DOWNGRADED
+
+    def test_without_the_notice_the_same_inputs_are_actionable(self):
+        check = _check(trader_plan=_plan(4, marked=False), final_decision=RM_BODY)
+        assert _action(_summary(check)) == "- 系统动作：ENTER/条件入场"
+        assert _action(_summary(check, position_status="has_position", risk_level=4)) == "- 系统动作：立即清仓"
+
+    def test_levels_are_still_reported(self):
+        check = _check(trader_plan=_plan(4, marked=True), final_decision=RM_BODY)
+        summary = _summary(check, position_status="has_position", risk_level=4, buy_level=3, gate=GATE_FAILED)
+        assert "- 强动作门禁：未通过" in summary
+        assert "- Buy Level：3" in summary
+        assert "- Risk Level：4" in summary
+
+
+class TestProbeCutPoints:
+    @pytest.mark.parametrize("keep", [1, 2, 3, 4])
+    def test_marked_cut_is_downgraded(self, keep):
+        check = _check(trader_plan=_plan(keep, marked=True), final_decision=RM_BODY)
+        assert _action(_summary(check)) == DOWNGRADED
+
+    @pytest.mark.parametrize(
+        "keep, expected_action",
+        [
+            (0, "- 系统动作：WAIT/观察"),
+            (1, "- 系统动作：WAIT/观察"),
+            (2, "- 系统动作：WAIT/观察"),
+            (3, "- 系统动作：ENTER/条件入场"),
+            (4, "- 系统动作：ENTER/条件入场"),
+            (5, "- 系统动作：WAIT/观察"),
+        ],
+    )
+    def test_unmarked_results_match_the_probe(self, keep, expected_action):
+        # 改动前的结果（主会话 2026-12-15 17:20 的探针）：截在止损价之后反而成了条件入场。
+        check = _check(trader_plan=_plan(keep, marked=False), final_decision=RM_BODY)
+        assert _action(_summary(check)) == expected_action
+
+    def test_complete_plan_check_is_unchanged(self):
+        check = _check(trader_plan=_plan(5, marked=False), final_decision=RM_BODY)
+        assert check == {
+            "setup_type": "持仓风控",
+            "execution_mode": "条件触发",
+            "action": "等待触发",
+            "entry_range": "10.00-10.50",
+            "trigger_price": None,
+            "stop_loss_price": 9.2,
+            "stop_loss_label": "",
+            "entry_intent": False,
+            "exit_intent": False,
+            "conditional_entry_intent": False,
+            "user_constraints": [],
+            "do_not_trade_if": [],
+            "conflicts": [],
+        }
+
+
+class TestDecisionFollowsTheSystemAction:
+    def test_keyword_decision_is_hold(self):
+        check = _check(trader_plan=_plan(4, marked=True), final_decision=RM_BODY)
+        text = _final_response(check)
+        assert _extract_decision_keyword(text, has_position=False) == "HOLD"
+        assert _extract_decision_keyword(text, has_position=True) == "HOLD"
+
+    def test_semantics_wait_for_human_review(self):
+        check = _check(trader_plan=_plan(4, marked=True), final_decision=RM_BODY)
+        semantics = _extract_decision_semantics(_final_response(check), has_position=False)
+        assert semantics.execution_action == "WAIT"
+        assert semantics.decision == "HOLD"
+
+    def test_unmarked_plan_still_reads_as_buy(self):
+        check = _check(trader_plan=_plan(4, marked=False), final_decision=RM_BODY)
+        assert _extract_decision_keyword(_final_response(check), has_position=False) == "BUY"

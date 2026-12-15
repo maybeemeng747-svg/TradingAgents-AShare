@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-002 原型补丁：在仓库外副本上落 trade_setup.py 与 risk_manager.py 的改动。
+
+每处替换都断言旧文本恰好出现一次；对不上就整体退出。用法：python patch_proto.py <copy_root>
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+
+TS = "tradingagents/agents/utils/trade_setup.py"
+RM = "tradingagents/agents/managers/risk_manager.py"
+
+
+def rep(rel: str, old: str, new: str) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{rel}: expected 1 occurrence, found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── trade_setup.py ──
+
+rep(
+    TS,
+    '''def build_trade_quality_check(
+    *,
+    investment_plan: str = "",
+''',
+    '''# [UPSTREAM-1215-002] truncated_plan_downgrade
+TRUNCATED_PLAN_BLOCKER = "交易方案被截断，结论不完整，需人工复核。"
+
+
+def _is_truncated_plan(text: str) -> bool:
+    """Whether an upstream report carries the truncation notice.
+
+    Compared against the constant the LLM client appends, never by keyword:
+    a model may write about truncation itself without being truncated.
+    """
+    # Imported lazily: this module is a light text utility and must not import the LLM stack.
+    from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE
+
+    return bool(TRUNCATED_NOTICE) and TRUNCATED_NOTICE in text
+
+
+def build_trade_quality_check(
+    *,
+    investment_plan: str = "",
+''',
+)
+
+rep(
+    TS,
+    '''    text = _strip_generated_quality_section("\\n".join([investment_plan or "", trader_plan or "", final_decision or ""]))
+    conflicts = _conflicts(text)
+''',
+    '''    text = _strip_generated_quality_section("\\n".join([investment_plan or "", trader_plan or "", final_decision or ""]))
+    # [UPSTREAM-1215-002] truncated_plan_downgrade
+    truncated = _is_truncated_plan(text)
+    conflicts = _conflicts(text)
+''',
+)
+
+rep(
+    TS,
+    '''    do_not_trade_if.extend(conflicts)
+
+    return {
+        "setup_type": setup_type,
+''',
+    '''    do_not_trade_if.extend(conflicts)
+    # [UPSTREAM-1215-002] truncated_plan_downgrade: an incomplete plan is never actionable.
+    if truncated:
+        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)
+        action = "等待人工复核"
+
+    return {
+        "setup_type": setup_type,
+''',
+)
+
+# ── risk_manager.py ──
+
+rep(
+    RM,
+    '''from tradingagents.agents.utils.trade_setup import (
+    build_trade_quality_check,
+    format_trade_quality_check,
+)
+''',
+    '''from tradingagents.agents.utils.trade_setup import (
+    build_trade_quality_check,
+    format_trade_quality_check,
+    TRUNCATED_PLAN_BLOCKER,
+)
+''',
+)
+
+rep(
+    RM,
+    '''    quality_blockers = list(trade_quality_check.get("do_not_trade_if") or [])
+    # Risk Level 4 means the exit condition has already fired. Ignore only
+''',
+    '''    quality_blockers = list(trade_quality_check.get("do_not_trade_if") or [])
+    # [UPSTREAM-1215-002] truncated_plan_downgrade: a truncated plan never yields an
+    # actionable action — it outranks entry readiness and Risk Level 4's immediate exit.
+    plan_truncated = TRUNCATED_PLAN_BLOCKER in quality_blockers
+    # Risk Level 4 means the exit condition has already fired. Ignore only
+''',
+)
+
+rep(
+    RM,
+    '''    if position_status == "no_position":
+        entry_ready = (
+            gate.get("passed", True)
+''',
+    '''    if plan_truncated:
+        action = "WAIT/等待人工复核"
+    elif position_status == "no_position":
+        entry_ready = (
+            gate.get("passed", True)
+''',
+)
+
+print("1215-002 prototype patch applied to", ROOT)

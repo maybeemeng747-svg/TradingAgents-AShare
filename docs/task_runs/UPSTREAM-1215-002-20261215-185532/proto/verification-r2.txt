@@ -1,0 +1,110 @@
+UPSTREAM-1215-002 返工（第 2 轮）主会话原型验证记录（2026-12-15 19:50 至 20:18）
+
+副本
+- /tmp/ta-proto002 开头的临时目录，仓库外；rsync 自工作树（带 r1 的改动，HEAD 146f7f9）；不含 .git、.venv、*.db*、.env*、logs、eval_results；含 frontend 源码（不含 node_modules、dist）。
+- 返工由 proto/patch_proto_r2.py 落在 r1 的三个文件上（每处替换断言旧文本恰好出现一次），新测试文件由 proto/compose_tests.py 把 r1 的 56 条与 proto/new_tests_r2.py.txt 的 33 条拼起来；四个目标文件的指纹见 round2/target-sha256.txt。
+- 返工中途改过一次取舍：最初让就绪度区块在方案被截断时对所有持仓状态都只允许“观察”，读到 get_allowed_actions 的表之后发现这会把持仓用户的“止损触发、减仓触发”从允许动作里拿掉；改成照既有门禁分支的两种结构——确定空仓只允许观察，已持仓或持仓未知只去掉入场类动作。
+
+一、改动后
+- 卡的门禁八个文件：tests/test_trade_setup.py、tests/test_readiness_score.py、tests/test_decision_semantics.py、tests/test_f001_report_execution_fixes.py、tests/test_p0_p1_acceptance.py、tests/test_report_ux003_wait_reason_codes.py、tests/test_c005_delta_check.py、tests/test_upstream_1215_002_truncated_plan_downgrade.py，1261 passed。
+- 加跑 tests/test_upstream_1208_003_llm_resilience.py 与十一个相关文件（test_decision_replay、test_report_recovery、test_report_ux002_semantics_audit、test_upstream_v081_absorption、test_v006_decision_e2e_replay、test_g008_valuation_sanity、test_price_intent_contract、test_p11_has_position、test_e_series_fixes、test_g007_fund_lhb_provenance、test_c003_short_strategy_filter）：20 个文件 1875 passed、2 failed，两条是既有失败（test_decision_replay.py::TestReplay603256::test_semantics、test_c003_short_strategy_filter.py::TestRiskManagerStreamNoLeak::test_no_raw_short_token_reaches_tracker，已立 UPSTREAM-1215-005、UPSTREAM-1215-006）。
+- 新测试文件 89 条单跑全过，1.9 秒（真实节点用例不经网络）。
+
+二、改动前（反向验证，proto/before-check-r2.txt）
+- 新测试文件放到工作树的 r1 代码上（只换测试文件）：29 failed、60 passed。变红的 29 条是 r2 新增的、依赖返工行为的用例；r1 的 56 条全绿。
+- r2 新增的 15 个测试函数里，在 r1 代码上仍为绿的有 4 个，都是“不该变的没变”的锁定：完整流不带截断文案、标注在未闭合注释里仍能到执行质检、ShortSellingStreamFilter 放行标注、完整方案的真实风控经理节点没有截断文案。
+
+三、变异抽查（proto/mutate_r2.py.txt，结果在 proto/mutation-results-r2.json.txt）
+- 每个变异只改副本里的一个文件，跑新测试文件（89 条），跑完还原；只解析 “FAILED tests/” 行。跑完后四个文件的指纹与 round2/target-sha256.txt 相同。
+- M01 _is_truncated_plan 恒为 False：45 failed, 44 passed in 2.34s，变红 45 条
+- M02 只看 trader_plan：2 failed, 87 passed in 1.89s，变红 2 条
+- M03 按关键词“截断”匹配：3 failed, 86 passed in 1.76s，变红 3 条
+- M04 不把 action 置为“等待人工复核”：5 failed, 84 passed in 1.78s，变红 5 条
+- M05 禁止交易条件追加到末尾：1 failed, 88 passed in 1.78s，变红 1 条
+- M06 去掉降级分支：26 failed, 63 passed in 1.85s，变红 26 条
+- M07 降级让位 Risk Level 4 以外的档：4 failed, 85 passed in 1.83s，变红 4 条
+- M08 只在空仓降级：10 failed, 79 passed in 1.83s，变红 10 条
+- M09 风控经理里 plan_truncated 恒为 False：26 failed, 63 passed in 1.88s，变红 26 条
+- M10 标注比对改回带开头空白的严格比对（另写一份全文案）：1 failed, 88 passed in 1.81s，变红 1 条
+- M11 只看 final_decision：44 failed, 45 passed in 1.92s，变红 44 条
+- M12 就绪度区块的降级整体关掉：23 failed, 66 passed in 1.90s，变红 23 条
+- M13 执行等级区块的说明行与 Buy Level 行都不改：2 failed, 87 passed in 1.81s，变红 2 条
+- M14 调用 format_readiness_score 时不传 plan_truncated：2 failed, 87 passed in 1.82s，变红 2 条
+- M15 调用 format_execution_block 时不传 plan_truncated：2 failed, 87 passed in 1.81s，变红 2 条
+- M16 plan_truncated 恒为 False：2 failed, 87 passed in 1.83s，变红 2 条
+- M17 确定空仓的分支允许条件试仓：9 failed, 80 passed in 1.85s，变红 9 条
+- M18 标注比对改回严格比对：1 failed, 88 passed in 1.81s，变红 1 条
+- M19 确定空仓的分支扩到持仓与持仓未知（离场动作被禁）：2 failed, 87 passed in 1.85s，变红 2 条
+- M20 执行等级的 Buy Level 行不改：3 failed, 86 passed in 1.82s，变红 3 条
+- M21 报告等级一行不写“交易方案被截断，待人工复核”：20 failed, 69 passed in 1.89s，变红 20 条
+- M22 已持仓一侧的提示丢了截断说明：14 failed, 75 passed in 1.87s，变红 14 条
+- M23 已持仓一侧只去掉买入、加仓（持仓未知仍允许条件试仓）：3 failed, 86 passed in 1.83s，变红 3 条
+- M24 确定空仓的分支不用（空仓走持仓一侧）：2 failed, 87 passed in 1.82s，变红 2 条
+- 存活：无（24 个全部变红）。
+- 中途存活过一个：第一次跑时“调用 format_readiness_score 时不传 plan_truncated”存活——真实节点用例只断言了“允许动作：观察”，而那份状态算出来的 Buy Level 是 0、门禁未通过，不带降级时允许动作本来就是“观察”。补了就绪度区块自己的两处标记（报告等级一行的后缀、需人工复核的提示）之后变红（2 条）。
+
+四、真实链路
+- TestRealStreamToFinalDecision：真实的 UnifiedChatOpenAI（httpx.MockTransport 挂在 HTTP 层，max_retries=0）→ 真实的交易员节点 → 真实的风控经理节点（假模型）。流以 finish_reason=length 结束时，trader_investment_plan 以标注结尾，最终决策里系统动作“WAIT/等待人工复核”、报告等级一行带“交易方案被截断，待人工复核”、允许动作只有“观察”、Buy Level 行是“当前动作 WAIT/等待人工复核 | 参考等级”，关键词决策 HOLD；流正常结束（finish_reason=stop）时前后都没有截断文案。
+- 整份测试文件有一个拦截网络的 autouse fixture（getaddrinfo、create_connection 抛错，风控经理节点里的行情查询也换成抛错）。
+- 真实节点里两个等级区块的实际样子（proto/readiness_in_node.py.txt 在副本上的输出附在本文件末尾）：截断方案——报告等级带“· 交易方案被截断，待人工复核”，允许动作“观察”，提示“交易方案被截断，结论不完整，需人工复核；不可据以入场。”，执行等级区块第二行是“- ⚠️ 交易方案被截断：以下等级与门禁结果仅供人工复核，不构成可执行结论”，Buy Level 行“当前动作 WAIT/等待人工复核 | 参考等级：Buy Level 0（禁止买入）”；完整方案——报告等级“中等质量报告 · 未持仓 · 入场门禁未通过”，Buy Level 行“当前动作 WAIT/观察 | 条件候选”，没有截断文案。
+
+五、proto/readiness_in_node.py.txt 的输出
+
+```
+
+  0%|          | 0/18 [00:00<?, ?it/s]
+  6%|▌         | 1/18 [00:00<00:04,  3.59it/s]
+ 11%|█         | 2/18 [00:00<00:04,  3.96it/s]
+ 17%|█▋        | 3/18 [00:00<00:03,  4.00it/s]
+ 22%|██▏       | 4/18 [00:00<00:03,  4.07it/s]
+ 28%|██▊       | 5/18 [00:01<00:03,  4.15it/s]
+ 33%|███▎      | 6/18 [00:01<00:02,  4.26it/s]
+ 39%|███▉      | 7/18 [00:01<00:02,  4.36it/s]
+ 44%|████▍     | 8/18 [00:01<00:02,  4.25it/s]
+ 50%|█████     | 9/18 [00:02<00:02,  4.30it/s]
+ 56%|█████▌    | 10/18 [00:02<00:01,  4.30it/s]
+ 61%|██████    | 11/18 [00:02<00:01,  4.21it/s]
+ 67%|██████▋   | 12/18 [00:02<00:01,  4.23it/s]
+ 72%|███████▏  | 13/18 [00:03<00:01,  4.25it/s]
+ 78%|███████▊  | 14/18 [00:03<00:00,  4.22it/s]
+ 83%|████████▎ | 15/18 [00:03<00:00,  4.13it/s]
+ 89%|████████▉ | 16/18 [00:03<00:00,  4.12it/s]
+ 94%|█████████▍| 17/18 [00:04<00:00,  4.22it/s]
+100%|██████████| 18/18 [00:04<00:00,  4.13it/s]
+
+[2026-12-15 20:18:44] WARNING: [G-008] valuation_price_unavailable: ⚠️ [G-008] 当前可执行价格不可用或已过期，无法核验任何估值或交易价位；强动作必须降级。
+[2026-12-15 20:18:44] WARNING: [G-008] valuation_price_unavailable: ⚠️ [G-008] 当前可执行价格不可用或已过期，无法核验任何估值或交易价位；强动作必须降级。
+===== truncated: 报告等级/允许/禁止/Buy Level/Risk Level 行
+   - 报告等级：中等质量报告 · 未持仓 · 入场门禁未通过 · 交易方案被截断，待人工复核
+   - 允许动作：观察
+   - 禁止动作：买入, 加仓, 追涨, 条件试仓, 确认建仓, 积极建仓, HOLD, REDUCE, EXIT, 减仓, 清仓, 止损
+   ⚠️ 交易方案被截断，结论不完整，需人工复核；不可据以入场。
+   ⚠️ [G-008] 当前可执行价格不可用或已过期，无法核验任何估值或交易价位；强动作必须降级。
+   - Buy Level：0
+   - Risk Level：0
+   - ⚠️ 交易方案被截断：以下等级与门禁结果仅供人工复核，不构成可执行结论
+   - ⚠️ 估值口径需人工复核/估值数据错配
+   - Buy Level：当前动作 WAIT/等待人工复核 | 参考等级：Buy Level 0（禁止买入） — 未持仓且入场条件未满足，Buy Level 上限为 1（观察）；可执行价格不可用，Buy Level 上限 1（仅观察）；基本面语义门禁未通过，Buy Level 强制为 0（禁止新增/加仓）
+   - Risk Level：未来持仓后止损条件 | Risk Level 0（风险观察） — 未持仓，Risk Level 上限为 1（禁止开仓）
+   - 未持仓，主输出为 Buy Level（观察/禁止买入），持仓相关动作仅作假设性参考
+   - 禁止动作：HOLD, REDUCE, EXIT, 减仓, 清仓, 止损
+   - ⚠️ 基本面语义门禁未通过，中线判断仅供人工复核
+   - Buy Level: 0（禁止买入）
+   - Risk Level: 0（风险观察）
+===== complete: 报告等级/允许/禁止/Buy Level/Risk Level 行
+   - 报告等级：中等质量报告 · 未持仓 · 入场门禁未通过
+   - 允许动作：观察
+   - 禁止动作：买入, 加仓, 追涨, 条件试仓, 确认建仓, 积极建仓, HOLD, REDUCE, EXIT, 减仓, 清仓, 止损
+   ⚠️ 未持仓且入场门禁未通过，仅允许观察。
+   ⚠️ [G-008] 当前可执行价格不可用或已过期，无法核验任何估值或交易价位；强动作必须降级。
+   - Buy Level：0
+   - Risk Level：0
+   - ⚠️ 估值口径需人工复核/估值数据错配
+   - Buy Level：当前动作 WAIT/观察 | 条件候选：Buy Level 0（禁止买入） — 未持仓且入场条件未满足，Buy Level 上限为 1（观察）；可执行价格不可用，Buy Level 上限 1（仅观察）；基本面语义门禁未通过，Buy Level 强制为 0（禁止新增/加仓）
+   - Risk Level：未来持仓后止损条件 | Risk Level 0（风险观察） — 未持仓，Risk Level 上限为 1（禁止开仓）
+   - 未持仓，主输出为 Buy Level（观察/禁止买入），持仓相关动作仅作假设性参考
+   - 禁止动作：HOLD, REDUCE, EXIT, 减仓, 清仓, 止损
+   - ⚠️ 基本面语义门禁未通过，中线判断仅供人工复核
+   - Buy Level: 0（禁止买入）
+   - Risk Level: 0（风险观察）
+```

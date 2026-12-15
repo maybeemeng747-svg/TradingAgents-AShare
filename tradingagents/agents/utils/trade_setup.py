@@ -916,6 +916,25 @@ def _field_explicitly_invalidated(text: str, labels: tuple[str, ...]) -> bool:
     return max(events, key=lambda item: item[0])[1] if events else False
 
 
+# [UPSTREAM-1215-002] truncated_plan_downgrade
+TRUNCATED_PLAN_BLOCKER = "交易方案被截断，结论不完整，需人工复核。"
+
+
+def _is_truncated_plan(text: str) -> bool:
+    """Whether an upstream report carries the truncation notice.
+
+    Compared against the constant the LLM client appends, never by keyword:
+    a model may write about truncation itself without being truncated.
+    """
+    # Imported lazily: this module is a light text utility and must not import the LLM stack.
+    from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE
+
+    # Leading whitespace is not part of the notice: a cleaner that strips a
+    # closed machine-readable block right before it eats those newlines.
+    notice = TRUNCATED_NOTICE.strip()
+    return bool(notice) and notice in text
+
+
 def build_trade_quality_check(
     *,
     investment_plan: str = "",
@@ -926,6 +945,8 @@ def build_trade_quality_check(
 ) -> dict[str, Any]:
     """Create a deterministic execution checklist from the final reports."""
     text = _strip_generated_quality_section("\n".join([investment_plan or "", trader_plan or "", final_decision or ""]))
+    # [UPSTREAM-1215-002] truncated_plan_downgrade
+    truncated = _is_truncated_plan(text)
     conflicts = _conflicts(text)
     constraints = [str(item) for item in (user_context or {}).get("constraints", [])]
     setup_type = _setup_type(text)
@@ -1086,6 +1107,10 @@ def build_trade_quality_check(
             do_not_trade_if.append("无法从报告中解析出明确止损价。")
         # else: no position, no conditional entry → stop-loss missing is NOT an error
     do_not_trade_if.extend(conflicts)
+    # [UPSTREAM-1215-002] truncated_plan_downgrade: an incomplete plan is never actionable.
+    if truncated:
+        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)
+        action = "等待人工复核"
 
     return {
         "setup_type": setup_type,

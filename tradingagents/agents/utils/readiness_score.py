@@ -1159,6 +1159,7 @@ def format_execution_block(
     short_bullish: bool | None = None,
     medium_bullish: bool | None = None,
     fundamental_integrity_valid: bool = True,
+    plan_truncated: bool = False,
 ) -> str:
     """格式化报告末尾的「执行等级与证据门禁」结构化区块。
 
@@ -1182,6 +1183,10 @@ def format_execution_block(
         f"- Evidence Coverage：{evidence_coverage}%",
         f"- Confidence：{confidence}",
     ]
+    if plan_truncated:
+        # [UPSTREAM-1215-002] truncated_plan_downgrade: the levels below describe a
+        # plan that was cut off — they are reference material, not a decision.
+        lines.append("- ⚠️ 交易方案被截断：以下等级与门禁结果仅供人工复核，不构成可执行结论")
     # [Fix-2] Append valuation warning if mismatch detected
     if valuation_mismatch:
         lines.append("- ⚠️ 估值口径需人工复核/估值数据错配")
@@ -1190,7 +1195,12 @@ def format_execution_block(
     ])
 
     # [F-001-fix] For unknown/no-position: clarify current action vs conditional candidate
-    if position_status in ("no_position", "unknown"):
+    if position_status in ("no_position", "unknown") and plan_truncated:
+        lines.append(
+            f"- Buy Level：当前动作 WAIT/等待人工复核 | 参考等级：Buy Level {buy_level}（{_BUY_LABELS.get(buy_level, '未知')}）"
+            + (f" — {buy_level_note}" if buy_level_note else "")
+        )
+    elif position_status in ("no_position", "unknown"):
         lines.append(
             f"- Buy Level：当前动作 WAIT/观察 | 条件候选：Buy Level {buy_level}（{_BUY_LABELS.get(buy_level, '未知')}）"
             + (f" — {buy_level_note}" if buy_level_note else "")
@@ -1307,6 +1317,7 @@ def format_readiness_score(
     entry_gate_blocked: bool = False,
     buy_level: int | None = None,
     risk_level: int | None = None,
+    plan_truncated: bool = False,
 ) -> str:
     """格式化 readiness score 为报告文本"""
     action_completeness = score["data_completeness"]
@@ -1406,6 +1417,31 @@ def format_readiness_score(
                 if entry_gate_blocked
                 else f"{actions['label']} · 风险等级限制开仓"
             ),
+            "message": message,
+        }
+    if plan_truncated:
+        # [UPSTREAM-1215-002] truncated_plan_downgrade: a truncated plan authorizes
+        # no entry, whatever the levels say — human review first. Exit actions of a
+        # position that may exist stay with Risk Level, as in the gate branches above.
+        entry_actions = ["买入", "加仓", "追涨", "条件试仓", "确认建仓", "积极建仓"]
+        if position_status == "no_position":
+            allowed = ["观察"]
+            forbidden = entry_actions + [
+                "HOLD", "REDUCE", "EXIT", "减仓", "清仓", "止损",
+            ]
+            message = "交易方案被截断，结论不完整，需人工复核；不可据以入场。"
+        else:
+            allowed = [item for item in actions["allowed"] if item not in entry_actions]
+            forbidden = list(dict.fromkeys(actions["forbidden"] + entry_actions))
+            message = (
+                "交易方案被截断，结论不完整，需人工复核；禁止新增或加仓，"
+                "离场动作仍按 Risk Level 执行。"
+            )
+        actions = {
+            **actions,
+            "allowed": allowed,
+            "forbidden": forbidden,
+            "label": f"{actions['label']} · 交易方案被截断，待人工复核",
             "message": message,
         }
     result = (

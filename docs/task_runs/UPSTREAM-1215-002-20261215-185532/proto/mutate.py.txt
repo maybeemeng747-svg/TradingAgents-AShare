@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-002 变异抽查：逐个把实现改坏，确认用例变红。
+
+每个变异：改副本里的一个文件 → 跑新测试文件 → 记录变红的用例 → 还原。
+只解析 “FAILED tests/” 行。用法：python mutate.py <copy_root> <out_json>
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+TS = "tradingagents/agents/utils/trade_setup.py"
+RM = "tradingagents/agents/managers/risk_manager.py"
+TESTS = ["tests/test_upstream_1215_002_truncated_plan_downgrade.py"]
+
+MUTATIONS = [
+    ("M01", TS, "    return bool(TRUNCATED_NOTICE) and TRUNCATED_NOTICE in text\n", "    return False\n"),
+    (
+        "M02",
+        TS,
+        "    truncated = _is_truncated_plan(text)\n",
+        '    truncated = _is_truncated_plan(trader_plan or "")\n',
+    ),
+    ("M03", TS, "    return bool(TRUNCATED_NOTICE) and TRUNCATED_NOTICE in text\n", '    return "截断" in text\n'),
+    (
+        "M04",
+        TS,
+        "        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)\n        action = \"等待人工复核\"\n",
+        "        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)\n",
+    ),
+    ("M05", TS, "        do_not_trade_if.insert(0, TRUNCATED_PLAN_BLOCKER)\n", "        do_not_trade_if.append(TRUNCATED_PLAN_BLOCKER)\n"),
+    (
+        "M06",
+        RM,
+        "    if plan_truncated:\n        action = \"WAIT/等待人工复核\"\n",
+        "    if False:\n        action = \"WAIT/等待人工复核\"\n",
+    ),
+    (
+        "M07",
+        RM,
+        "    if plan_truncated:\n        action = \"WAIT/等待人工复核\"\n",
+        "    if plan_truncated and risk_level < 4:\n        action = \"WAIT/等待人工复核\"\n",
+    ),
+    (
+        "M08",
+        RM,
+        "    if plan_truncated:\n        action = \"WAIT/等待人工复核\"\n",
+        "    if plan_truncated and position_status == \"no_position\":\n        action = \"WAIT/等待人工复核\"\n",
+    ),
+    (
+        "M09",
+        RM,
+        "    plan_truncated = TRUNCATED_PLAN_BLOCKER in quality_blockers\n",
+        "    plan_truncated = False\n",
+    ),
+    (
+        "M10",
+        TS,
+        "    return bool(TRUNCATED_NOTICE) and TRUNCATED_NOTICE in text\n",
+        '    return "【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。" in text\n',
+    ),
+    (
+        "M11",
+        TS,
+        "    truncated = _is_truncated_plan(text)\n",
+        "    truncated = _is_truncated_plan(final_decision or \"\")\n",
+    ),
+]
+
+results = []
+survivors = []
+for mid, rel, old, new in MUTATIONS:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        results.append({"id": mid, "file": rel, "error": f"anchor found {found} times", "killed": None})
+        survivors.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["bash", "scripts/isolated_pytest.sh", *TESTS, "-q"],
+            cwd=ROOT,
+            env={**os.environ, "PYTHON": f"{REPO}/.venv/bin/python"},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        path.write_text(original, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    failed = sorted(set(re.findall(r"^FAILED (tests/\S+)", out, flags=re.M)))
+    errors = sorted(set(re.findall(r"^ERROR (tests/\S+)", out, flags=re.M)))
+    summary = [ln for ln in out.splitlines() if re.search(r"\d+ (passed|failed)", ln)]
+    killed = bool(failed or errors) or proc.returncode != 0
+    results.append(
+        {
+            "id": mid,
+            "file": rel,
+            "rc": proc.returncode,
+            "failed": failed,
+            "errors": errors,
+            "summary": summary[-1] if summary else "",
+            "killed": killed,
+        }
+    )
+    if not killed:
+        survivors.append(mid)
+
+OUT.write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
+for r in results:
+    print(r["id"], "KILLED" if r.get("killed") else "SURVIVED", r.get("summary") or r.get("error"), len(r.get("failed", [])))
+print("survivors:", survivors)

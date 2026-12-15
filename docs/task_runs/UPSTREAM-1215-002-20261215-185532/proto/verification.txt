@@ -1,0 +1,56 @@
+UPSTREAM-1215-002 主会话原型验证记录（2026-12-15 17:36 至 17:46）
+
+副本
+- /tmp/ta-proto013.yl6SRx，仓库外；rsync 自 HEAD 76e9501 的工作树，带有 013 的改动（013 入库后工作树就是这个内容）；不含 .git、.venv、*.db*、.env*、logs、eval_results；含 frontend 源码（不含 node_modules、dist）。
+- 改动由 proto/patch_proto.py 落下去（每处替换断言旧文本恰好出现一次），新测试文件单独复制；三个目标文件的指纹见 round1/target-sha256.txt。
+- 这张卡在 013 的独立复审还没返回时就在副本上做了原型；工作树里的落地要等 013 入库、本卡 claim 之后。
+
+一、改动后
+- 卡的门禁八个文件加新文件：tests/test_trade_setup.py、tests/test_readiness_score.py、tests/test_decision_semantics.py、tests/test_f001_report_execution_fixes.py、tests/test_p0_p1_acceptance.py、tests/test_report_ux003_wait_reason_codes.py、tests/test_c005_delta_check.py、tests/test_upstream_1215_002_truncated_plan_downgrade.py，共 1228 passed。
+  逐文件收集数：test_trade_setup 187、test_readiness_score 764、test_decision_semantics 50、test_f001_report_execution_fixes 72、test_p0_p1_acceptance 12、test_report_ux003_wait_reason_codes 24、test_c005_delta_check 63、新文件 56。
+- 另外加跑 tests/test_upstream_1208_003_llm_resilience.py（107 条）也全过（当时新文件是 55 条，九个文件 1334 passed）。
+- 三个 Python 文件 py_compile 通过。
+
+二、改动前
+- 新测试文件在 HEAD 的 trade_setup.py、risk_manager.py 上无法导入（没有 TRUNCATED_PLAN_BLOCKER），整文件收集失败。所以另做两个对照：
+  - 探针的六种截断位置里，不带标注的结果写成了用例 test_unmarked_results_match_the_probe 与 test_complete_plan_check_is_unchanged（改动前的结果逐项相同）。
+  - 真实交易员节点探针（第四节），改动前后各跑一次。
+
+三、变异抽查（proto/mutate.py，结果在 proto/mutation-results.json.txt）
+- 每个变异只改副本里的一个文件，跑新测试文件（56 条），跑完还原。只解析 “FAILED tests/” 行。
+- M01 _is_truncated_plan 恒为 False：40 条变红
+- M02 只看 trader_plan：2 条变红
+- M03 改成按关键词“截断”匹配：3 条变红
+- M04 不把 action 置为“等待人工复核”：5 条变红
+- M05 禁止交易条件追加到末尾而不是最前面：1 条变红（第一轮这条存活，补了 test_blocker_comes_before_the_reasons_it_causes 之后变红）
+- M06 risk_manager 里去掉降级分支：24 条变红
+- M07 降级分支让位于 Risk Level 4（risk_level < 4 才降级）：4 条变红
+- M08 只在空仓时降级：10 条变红
+- M09 risk_manager 里 plan_truncated 恒为 False：24 条变红
+- M10 把标注文案照抄进实现、不读常量：1 条变红（test_detection_follows_the_notice_constant）
+- M11 只看 final_decision：39 条变红
+- 11 个全部变红，无存活。跑完后三个目标文件的指纹与 round1/target-sha256.txt 一致（副本已还原）。
+
+四、真实交易员节点探针（proto/main_trader_node_downgrade_probe.py，结果在 proto/main-trader-node-downgrade-probe-result.txt）
+- 真实的 create_trader 节点走真实的 UnifiedChatOpenAI，HTTP 传输用 httpx.MockTransport 伪造，替身按 OpenAIClient.get_llm() 的生产参数构造（含 max_retries=0）。流先给“最终交易决策：BUY / 入场区间 / 止损价”，然后在“仓位：不超过 2”处以 finish_reason=length 结束。节点输出的 trader_investment_plan 再按风控经理的用法送进 build_trade_quality_check、_format_visible_execution_summary、_extract_decision_keyword（门禁通过、Buy Level 2、Risk Level 0、空仓）。
+- 改动前：plan 末尾带标注；do_not_trade_if 为空；系统动作“ENTER/条件入场”；决策 BUY。
+- 改动后：do_not_trade_if 为 [“交易方案被截断，结论不完整，需人工复核。”]；系统动作“WAIT/等待人工复核”；决策 HOLD。
+- 完整方案（finish_reason=stop，带“不交易情形”）：改动前后都是 do_not_trade_if 为空、系统动作“WAIT/观察”、决策 HOLD。
+
+五、早先的只读探针（2026-12-15 17:20，立卡的依据；proto/main_truncated_decision_probe.py，结果 proto/main-truncated-decision-probe-result.txt）
+- 手写的条件入场方案逐行截断，不经真实节点：截在止损价之前，系统动作“WAIT/观察”；截在止损价之后，系统动作“ENTER/条件入场”、决策 BUY；完整方案“WAIT/观察”。标注文案本身不改变任何一项检查。这一个是手写样本，不是实证；第四节是实证。
+
+六、已知边界（未改，记在卡上）
+- 下游模型在正文里照抄标注（例如交易员复述一份被截断的投资方案）也会被当成截断处理，偏安全的误判。
+- 两种漏标的断流（服务端在 [DONE] 之前干净断开；带 finish_reason 但 delta 为 null 的收尾分片被库丢弃）识别不出来，本卡不处理。
+- 正文为空的截断不写标注（003 的设计），本卡不处理。
+- 交易员正文里写的那句“最终交易建议：买入”照旧显示，靠段末标注与最终交易决策区块里的系统动作、禁止交易条件说明结论不可用。
+
+七、额外跑过的文件（不在卡的门禁里，为了确认没有波及）
+- tests/test_decision_replay.py、tests/test_report_recovery.py、tests/test_report_ux002_semantics_audit.py、tests/test_upstream_v081_absorption.py、tests/test_v006_decision_e2e_replay.py、tests/test_g008_valuation_sanity.py、tests/test_price_intent_contract.py、tests/test_p11_has_position.py、tests/test_e_series_fixes.py、tests/test_g007_fund_lhb_provenance.py、tests/test_c003_short_strategy_filter.py：509 条里 507 通过、2 条失败。
+- 两条失败在改动前就失败（把 HEAD 的两个模块换回去重跑，同样这两条）：tests/test_decision_replay.py::TestReplay603256::test_semantics（触发价得到 163.61、期望 180.0）与 tests/test_c003_short_strategy_filter.py::TestRiskManagerStreamNoLeak::test_no_raw_short_token_reaches_tracker。与本卡无关，没有修，记在这里报给孟。
+
+八、没有验证到的
+- 真实的风控经理节点没有端到端跑（它要多次调用模型、读行情）；探针覆盖的是真实交易员节点加风控经理里算系统动作的那两个函数。
+- 全量测试套件没有跑；走 build_trade_quality_check 与 _format_visible_execution_summary 的测试文件已用 grep 找全并纳入门禁或第七节。
+- 真实模型、真实浏览器都没有跑。

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Main-session probe for UPSTREAM-1215-002: the real trader node, a cut-off stream, and the decision path.
+
+The real trader node runs through the real UnifiedChatOpenAI with its HTTP transport
+faked: the stream carries a conditional-entry plan and stops at the length limit
+(finish_reason "length"). The node's output is then fed the way the risk manager
+feeds it: build_trade_quality_check -> _format_visible_execution_summary ->
+_extract_decision_keyword. The script prints what each step returns; it does not
+assert, so it can be run on the code before and after the change.
+
+Run it from an out-of-tree copy with the same environment variables as
+scripts/isolated_pytest.sh, e.g.:
+
+    T=$(mktemp -d /tmp/ta-isolated.XXXXXX) && mkdir -p "$T/kb" && \
+    env TMPDIR="$T" DATABASE_URL="sqlite:///$T/fixture.db" TRADEFLOW_DB_PATH="$T/tradeflow-fixture.db" \
+        KNOWLEDGE_ROOT="$T/kb" AUTO_DEV_KNOWLEDGE_ROOT="$T/kb" PYTHONDONTWRITEBYTECODE=1 \
+        TA_API_KEY=fixture OPENAI_API_KEY=fixture \
+        <repo>/.venv/bin/python main_trader_node_downgrade_probe.py [complete]
+"""
+import asyncio
+import json
+import logging
+import sys
+
+import httpx
+
+from tradingagents.agents.trader.trader import create_trader
+from tradingagents.agents.utils.trade_setup import build_trade_quality_check, format_trade_quality_check
+from tradingagents.graph.signal_processing import _extract_decision_keyword
+from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE, UnifiedChatOpenAI
+from tradingagents.agents.managers.risk_manager import _format_visible_execution_summary
+
+logging.basicConfig(level=logging.WARNING, format="    LOG %(levelname)s %(name)s: %(message)s")
+
+MARKER = "<!-- TA_SYSTEM_DIAGNOSTICS_START -->"
+RM_BODY = "同意交易员方案：条件入场。"
+
+
+def sse(*chunks):
+    return "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+
+
+def chunk(delta, finish_reason=None):
+    return {
+        "id": "c1",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "glm-5.4",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+    }
+
+
+PLAN_HEAD = (
+    "最终交易决策：BUY\n"
+    "入场区间：10.00-10.50\n"
+    "止损价：9.20\n"
+)
+PLAN_TAIL = "仓位：不超过 20%\n不交易情形：若放量跌破 9.50 元则放弃"
+
+
+class Provider:
+    """One stream: the plan's head, then either a cut-off (default) or the complete plan."""
+
+    # The kwargs OpenAIClient.get_llm() passes in production (max_retries=0 included).
+    LLM_KWARGS = {
+        "model": "glm-5.4",
+        "temperature": 0,
+        "max_retries": 0,
+        "timeout": 300.0,
+        "base_url": "https://example.invalid/v1",
+        "api_key": "offline-test-key",
+    }
+
+    def __init__(self, complete: bool):
+        self.complete = complete
+        self.requests = 0
+
+    def handler(self, request):
+        self.requests += 1
+        if self.complete:
+            body = sse(
+                chunk({"role": "assistant", "content": PLAN_HEAD}),
+                chunk({"content": PLAN_TAIL}, "stop"),
+            )
+        else:
+            body = sse(
+                chunk({"role": "assistant", "content": PLAN_HEAD}),
+                chunk({"content": "仓位：不超过 2"}, "length"),
+            )
+        return httpx.Response(
+            200, request=request, headers={"content-type": "text/event-stream"}, content=body
+        )
+
+    def llm(self):
+        return UnifiedChatOpenAI(
+            **self.LLM_KWARGS,
+            http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(self.handler)),
+            http_client=httpx.Client(transport=httpx.MockTransport(self.handler)),
+        )
+
+
+class Memory:
+    def get_memories(self, *args, **kwargs):
+        return []
+
+
+BASE = {
+    "trade_date": "2026-03-12",
+    "company_of_interest": "600519",
+    "horizon": "short",
+    "market_report": "市场正文",
+    "sentiment_report": "情绪正文",
+    "news_report": "新闻正文",
+    "fundamentals_report": "基本面正文",
+    "user_intent": {
+        "raw_query": "t",
+        "ticker": "600519",
+        "horizons": ["short"],
+        "focus_areas": [],
+        "specific_questions": [],
+    },
+}
+
+
+def run(label: str, complete: bool) -> None:
+    provider = Provider(complete)
+    state = {
+        **BASE,
+        "investment_plan": "研究结论正文",
+        "risk_debate_state": {},
+        "trader_investment_plan": "",
+        "past_trader_signals": "",
+        "messages": [],
+    }
+    try:
+        output = asyncio.run(create_trader(provider.llm(), Memory())(state))
+    except Exception as exc:  # the probe reports, it does not assert
+        print(f"{label}: EXC {type(exc).__name__}: {exc}")
+        return
+    plan = output["trader_investment_plan"]
+    print(f"== {label}: requests={provider.requests} plan_ends_with_notice={plan.endswith(TRUNCATED_NOTICE)}")
+    print(f"   plan tail: {plan[-60:]!r}")
+    check = build_trade_quality_check(
+        investment_plan="",
+        trader_plan=plan,
+        final_decision=RM_BODY,
+        user_context={"current_position": 0},
+    )
+    print(f"   do_not_trade_if: {check['do_not_trade_if']}")
+    print(f"   check.action: {check['action']}")
+    summary = _format_visible_execution_summary(
+        trade_quality_check=check,
+        gate={"passed": True, "failures": []},
+        position_status="no_position",
+        buy_level=2,
+        risk_level=0,
+    )
+    final_response = RM_BODY + "\n\n" + MARKER + "\n" + format_trade_quality_check(check) + "\n\n" + summary
+    action_line = [line for line in summary.splitlines() if line.startswith("- 系统动作")][0]
+    print(f"   {action_line}")
+    print(f"   decision keyword (no position): {_extract_decision_keyword(final_response, has_position=False)}")
+
+
+if __name__ == "__main__":
+    complete_only = len(sys.argv) > 1 and sys.argv[1] == "complete"
+    if not complete_only:
+        run("截断的方案", complete=False)
+    run("完整的方案", complete=True)
