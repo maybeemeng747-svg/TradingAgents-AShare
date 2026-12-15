@@ -1,0 +1,208 @@
+"""Reviewer probe (UPSTREAM-1208-003 r1): real agent nodes, real library, LLM built by the production get_llm()."""
+import asyncio
+import json
+import socket
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+def _no_net(*a, **k):
+    raise RuntimeError("probe: network access attempted")
+socket.socket.connect = _no_net
+socket.socket.connect_ex = _no_net
+socket.getaddrinfo = _no_net
+
+import tradingagents.llm_clients.openai_client as oc
+import tradingagents.llm_clients.rate_limiter as rl
+from tradingagents.agents.analysts.market_analyst import create_market_analyst
+from tradingagents.agents.managers.research_manager import create_research_manager
+from tradingagents.agents.researchers.bull_researcher import create_bull_researcher
+from tradingagents.agents.risk_mgmt.aggressive_debator import create_aggressive_debator
+from tradingagents.agents.trader.trader import create_trader
+from tradingagents.agents.utils.agent_states import current_tracker_var
+from tradingagents.graph.data_collector import DataCollector
+from tradingagents.llm_clients.openai_client import OpenAIClient
+
+NOTICE = getattr(oc, "TRUNCATED_NOTICE", "\n\n【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。")
+HAS_PATCH = hasattr(rl, "astream_with_retry")
+
+
+def sse(*chunks, done=True):
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + ("data: [DONE]\n\n" if done else "")
+
+
+def ev(delta, finish=None, model="glm-5.4"):
+    return {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
+VERDICT = '<!-- VERDICT: {"direction": "看多", "reason": "趋势向上"} -->\n'
+STREAMS = {
+    "stop": [ev({"role": "assistant", "content": ""}), ev({"content": VERDICT + "报告完整"}), ev({}, "stop")],
+    "length": [ev({"role": "assistant", "reasoning_content": "先想"}), ev({"content": VERDICT + "报告前半"}), ev({"content": "，预计继续上"}), ev({}, "length")],
+    "length_thinking_only": [ev({"role": "assistant", "reasoning_content": "先想"}), ev({"reasoning_content": "再想"}), ev({}, "length")],
+    "length_debate_json": [ev({"role": "assistant", "content": ""}), ev({"content": '多头观点\n<!-- DEBATE_STATE:{"new_claims": [{"claim": "基本面稳健", "evidence": ["a"], "confidence": 0.7'}), ev({}, "length")],
+}
+REQ = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+
+
+class Provider:
+    def __init__(self, script):
+        self.script = script  # list of callables(request) -> Response | raise
+        self.requests = []
+
+    def handler(self, request):
+        self.requests.append(json.loads(request.content))
+        step = self.script[min(len(self.requests), len(self.script)) - 1]
+        return step(request)
+
+
+def stream_resp(events, done=True):
+    def step(request):
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=sse(*events, done=done))
+    return step
+
+
+def r429(request):
+    return httpx.Response(429, request=request, json={"error": {"code": "1302", "message": "rate limited"}})
+
+
+def mid_break(request):
+    async def body():
+        yield f"data: {json.dumps(STREAMS['length'][0])}\n\n".encode()
+        yield f"data: {json.dumps(STREAMS['length'][1])}\n\n".encode()
+        raise httpx.ReadError("Peer closed connection", request=REQ)
+    return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=body())
+
+
+def production_llm(provider):
+    """Exactly what production builds; only the HTTP transport is swapped."""
+    prod = OpenAIClient(model="glm-5.4", base_url="https://example.invalid/v1", provider="openai", api_key="offline-test-key").get_llm()
+    assert prod.max_retries == 0, prod.max_retries
+    # Rebuild the same class from the *production instance's own* fields, adding only the fake transport.
+    kw = dict(model=prod.model_name, temperature=prod.temperature, max_retries=prod.max_retries,
+              timeout=prod.request_timeout, base_url=prod.openai_api_base, api_key="offline-test-key",
+              stream_usage=prod.stream_usage, http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)),
+              http_client=httpx.Client(transport=httpx.MockTransport(provider.handler)))
+    llm = type(prod)(**kw)
+    # the probe itself must be wired to the fake transport
+    t = llm.async_client._client._client._transport  # async_client is chat.completions
+    assert type(t).__name__ == "MockTransport", type(t)
+    assert llm.max_retries == 0 and llm.request_timeout == prod.request_timeout and llm.openai_api_base == prod.openai_api_base
+    return llm
+
+
+class Memory:
+    def __init__(self):
+        self.calls = 0
+    def get_memories(self, *a, **k):
+        self.calls += 1
+        return []
+
+
+class Tracker:
+    def __init__(self):
+        self.tokens, self.debate_tokens, self.messages = [], [], []
+    def _emit_token(self, agent, field, token):
+        self.tokens.append((agent, field, token))
+    def emit_debate_token(self, **kw):
+        self.debate_tokens.append(kw)
+    def emit_debate_message(self, **kw):
+        self.messages.append(kw)
+
+
+REPORTS = {k: f"{k} 正文" for k in ("market_report", "sentiment_report", "news_report", "fundamentals_report")}
+BASE = {"trade_date": "2026-03-12", "company_of_interest": "600519", "horizon": "short", **REPORTS,
+        "user_intent": {"raw_query": "t", "ticker": "600519", "horizons": ["short"], "focus_areas": [], "specific_questions": []}}
+
+
+def collector():
+    c = DataCollector()
+    c._cache["600519_2026-03-12"] = {
+        "stock_data": "close,volume\n100,1000",
+        "indicators": {k: "50" for k in ("close_50_sma", "close_200_sma", "close_10_sma", "rsi", "macd", "boll", "boll_ub", "boll_lb", "atr", "vwma")},
+        "_data_window": "14天", "_horizon": "short"}
+    return c
+
+
+NODES = {
+    "market_analyst": lambda llm: create_market_analyst(llm, collector())(dict(BASE)),
+    "bull_researcher": lambda llm: create_bull_researcher(llm, Memory())({**BASE, "investment_debate_state": {}}),
+    "aggressive_debator": lambda llm: create_aggressive_debator(llm)({**BASE, "risk_debate_state": {}, "trader_investment_plan": "交易计划正文"}),
+    "trader": lambda llm: create_trader(llm, Memory())({**BASE, "investment_plan": "研究结论正文", "risk_debate_state": {}, "trader_investment_plan": "", "past_trader_signals": "", "messages": []}),
+    "research_manager": lambda llm: create_research_manager(llm, Memory())({**BASE, "investment_debate_state": {"count": 2, "history": "多空各一轮", "current_response": ""}}),
+}
+
+
+def strings(obj, path=""):
+    if isinstance(obj, str):
+        yield path, obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from strings(v, f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            yield from strings(v, f"{path}[{i}]")
+    elif hasattr(obj, "content"):
+        yield path + ".content", obj.content
+
+
+def run(node_name, script, use_tracker=True):
+    provider = Provider(script)
+    llm = production_llm(provider)
+    tracker = Tracker() if use_tracker else None
+    tok = current_tracker_var.set(tracker)
+    sleep = AsyncMock()
+    res = {"node": node_name, "case": CASE[0], "patched": HAS_PATCH}
+    try:
+        with patch.object(rl.asyncio, "sleep", sleep):
+            out = asyncio.run(NODES[node_name](llm))
+        res["error"] = None
+        ss = list(strings(out))
+        res["fields"] = len(ss)
+        res["ends_with_notice"] = [p for p, t in ss if t.endswith(NOTICE)]
+        res["contains_notice"] = [p for p, t in ss if NOTICE in t and not t.endswith(NOTICE)]
+        res["tail"] = {p: t[-60:] for p, t in ss if NOTICE in t}
+        if node_name == "market_analyst":
+            tr = out["analyst_traces"][0]
+            res["trace"] = {k: tr.get(k) for k in ("actual_model", "verdict", "confidence", "key_finding")}
+        if node_name == "trader":
+            res["messages_content_same"] = out["messages"][0].content == out["trader_investment_plan"]
+        if node_name in ("bull_researcher", "aggressive_debator"):
+            st = out.get("investment_debate_state") or out.get("risk_debate_state")
+            res["state_keys"] = {k: st.get(k) for k in ("claims", "history", "bull_history", "current_response", "current_aggressive_response", "judge_decision") if k in st}
+        if node_name == "research_manager":
+            res["judge_tail"] = out["investment_debate_state"]["judge_decision"][-80:]
+        if tracker:
+            res["tracker_tokens"] = len(tracker.tokens)
+            res["tracker_last_token"] = (tracker.tokens[-1][2][-40:] if tracker.tokens else None)
+            res["tracker_debate_tokens"] = len(tracker.debate_tokens)
+            res["tracker_debate_last"] = (tracker.debate_tokens[-1]["token"][-40:] if tracker.debate_tokens else None)
+            res["tracker_messages_tail"] = [m["content"][-40:] for m in tracker.messages]
+    except BaseException as e:  # noqa
+        res["error"] = f"{type(e).__module__}.{type(e).__name__}: {str(e)[:120]}"
+    finally:
+        current_tracker_var.reset(tok)
+    res["requests"] = len(provider.requests)
+    res["sleeps"] = [c.args[0] for c in sleep.call_args_list]
+    print("NODE " + json.dumps(res, ensure_ascii=False, default=str), flush=True)
+
+
+CASE = [None]
+SCRIPTS = {
+    "stop": [stream_resp(STREAMS["stop"])],
+    "length": [stream_resp(STREAMS["length"])],
+    "length_thinking_only": [stream_resp(STREAMS["length_thinking_only"])],
+    "429_then_length": [r429, stream_resp(STREAMS["length"])],
+    "429x4": [r429],
+    "mid_break": [mid_break],
+    "length_debate_json": [stream_resp(STREAMS["length_debate_json"])],
+}
+
+
+def test_nodes():
+    for case, script in SCRIPTS.items():
+        CASE[0] = case
+        for node in NODES:
+            run(node, script)

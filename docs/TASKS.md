@@ -629,18 +629,20 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
 
 ### UPSTREAM-1208-003: 模型调用韧性——截断检测、重试范围、并发上限可配（P2）
-- **描述**：三处同类缺口。(1) 输出被截断不检测：`tradingagents`、`api` 里没有任何 `finish_reason` / `stop_reason` 检查，`tradingagents/llm_clients/openai_client.py:99-141` 在 OpenAI 兼容路径上不传 `max_tokens`，报告写到一半结束时看起来像模型没写完；当前运行的 `glm-5.4` 默认带思考，相关性比 DeepSeek 时期高，但没有实测过是否真的发生过截断。参考 simonlin v0.4.1 的 `warn_if_truncated`。(2) 重试范围偏窄：`tradingagents/llm_clients/rate_limiter.py:86-111` 的 `_classify_error` 只认 429、5xx、超时，连接类错误和 408、409 第一次就抛出；参考 simonlin v0.5.19，400/401/404/422 仍第一次就抛。(3) 并发上限写死：`rate_limiter.py:25` 的 `_max_concurrent = 3`，`set_max_concurrent` 没有调用方，也没有环境变量或设置项。
+- **描述**：三处同类缺口。(1) 输出被截断不检测：`tradingagents`、`api` 里没有任何 `finish_reason` / `stop_reason` 检查，`tradingagents/llm_clients/openai_client.py:99-141` 在 OpenAI 兼容路径上不传 `max_tokens`，报告写到一半结束时看起来像模型没写完；当前运行的 `glm-5.4` 默认带思考，相关性比 DeepSeek 时期高，但没有实测过是否真的发生过截断。参考 simonlin v0.4.1 的 `warn_if_truncated`。(2) 重试范围偏窄：`tradingagents/llm_clients/rate_limiter.py:86-111` 的 `_classify_error` 只认 429、5xx、超时，连接类错误和 408、409 第一次就抛出；参考 simonlin v0.5.19，400/401/404/422 仍第一次就抛。(3) 并发上限写死：`rate_limiter.py:25` 的 `_max_concurrent = 3`，`set_max_concurrent` 没有调用方，也没有环境变量或设置项。 (4)【2026-12-15 开工后更正，见“更正记录”】起草时漏看：全部 agent 都是用 `llm.astream(...)` 消费模型，而 `UnifiedChatOpenAI` 只重写了 `invoke`/`ainvoke`，所以主分析路径既不经过 `rate_limiter` 的重试，也不经过并发信号量；构造时又传了 `max_retries=0` 把 SDK 自带的重试关掉。分析过程中一次 429 或连接错误会直接抛给 agent；(1) 的截断检测如果只放在 `invoke` 上，一份报告也盖不到。
 - **优先级**：P2
-- **状态**：ready — 2026-12-08 用户指示布置（上游对照调查交接）。
+- **状态**：done — 2026-12-15 独立复审第 2 轮 PASS（P0=0、P1=0、P2=0、P3=5 建议级未改码）；第 1 轮 FAIL（P1=1）后返工一轮
 - **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：true
-- **预计耗时**：40-60 分钟。
-- **实现要点**：截断（如 `finish_reason == "length"`）必须在日志和报告正文里明确标注“输出被截断”，不静默、不当作完整结论；重试按 OpenAI SDK 的同一套判据，保留指数退避与次数上限，总耗时有界；并发上限支持环境变量（如 `TA_MAX_CONCURRENCY`）在首次获取信号量前生效，缺省值保持 3，非法值回退默认并告警。不改模型默认厂商、配置读取路径与思考参数。
-- **允许修改**：`openai_client.py`、`rate_limiter.py`、截断标注直接相关的报告落盘或日志位置、对应测试、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
+- **预计耗时**：原估 40-60 分钟；2026-12-15 更正后范围变大，按 90 分钟估。
+- **实现要点**（2026-12-15 更正）：1. 截断：`finish_reason` 取 `length`、`max_tokens`、`token_limit`（不区分大小写）时，必须在日志（WARNING）和正文里明确标注“输出被截断”，不静默、不当作完整结论。标注直接写进消息正文——`invoke`/`ainvoke` 改 `content`，`astream` 在流末尾补一个带最后一个分片元数据的分片——agents 拼出来的报告正文就自然带上标注；措辞不得触发报告解析用到的关键词（数据不足、门禁、置信度、买卖方向、VERDICT 注释）。`sensitive`、`content_filter` 等其它结束原因不在本卡范围。正文为空的截断（模型在思考阶段就把输出额度用完）不往正文里写标注：保持为空、只打 WARNING——写进去会被下游当成一份真报告（研究总监会把它算成一张“中性”票）。2. 重试：按 OpenAI SDK 的判据。有整数状态码时只看状态码——408、409、429、5xx 重试，400/401/403/404/422 等一律第一次就抛；没有状态码时先按异常类型（openai 与 httpx 的连接、超时异常，内置 `ConnectionError`、`TimeoutError`），再按错误文案。新增 `connection` 类别（连接类错误与 408/409）重试 1 次、等 2 秒；原有类别次数不变；总耗时有上界（最多 7 次尝试、12 秒）。3. `astream`：首个分片之前的错误走同一套重试（连接失败与 HTTP 状态错误都发生在拿到首个分片之前）；已经产出分片之后的断流不重试，照原样抛；输入、`config` 与关键字参数原样透传；不接入并发信号量（与改动前一致）。4. 并发上限：环境变量 `TA_MAX_CONCURRENCY` 在首次创建信号量时读取；显式调用 `set_max_concurrent`/`configure_semaphore` 优先于环境变量；缺省值保持 3；空白视为未设置；非正整数回退默认并告警（WARNING）。环境变量的说明写在代码注释、本卡与 DEVLOG。不改模型默认厂商、配置读取路径与思考参数。
+- **允许修改**：`tradingagents/llm_clients/openai_client.py`、`tradingagents/llm_clients/rate_limiter.py`、新增测试文件 `tests/test_upstream_1208_003_llm_resilience.py`、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`。
 - **禁止修改**：模型配置与厂商目录、prompts、强动作门禁、生产数据库、调度配置。
-- **验收方式**：单测覆盖截断标注、连接错误与 408 重试、401/400/422 不重试、环境变量解析与非法值回退；`tests/test_llm_rate_limiter.py` 等既有回归经 `scripts/isolated_pytest.sh` 通过；全程离线替身，不做 live LLM；独立复审 PASS。
+- **验收方式**（2026-12-15 更正）：`scripts/isolated_pytest.sh tests/test_upstream_1208_003_llm_resilience.py tests/test_llm_rate_limiter.py tests/test_mimo_client.py tests/test_deepseek_v41_upgrade.py tests/test_market_analyst.py tests/test_b001r1_mimo_config_routing.py tests/test_config_fallback.py` 全部通过。新用例覆盖：截断标注（`invoke`/`ainvoke`/`astream` 三条路径，另有一条用假 HTTP 传输走真实库的离线用例）、标注措辞不触发报告解析关键词、连接错误与 408/409 重试、400/401/403/404/422 不重试、状态码优先于错误文案、`astream` 首个分片前重试且首个分片后不重试、总尝试次数与总等待时间有上界、环境变量解析与非法值回退。全程离线替身，不做 live LLM；独立复审 PASS。
+- **更正记录**：2026-12-15 主会话开工读代码时发现 agents 走 `astream`、绕过重试与并发信号量，原卡的三项盖不到主分析路径。按卡的本意（模型调用韧性）把 `astream` 的重试与截断标注补进范围，并写明状态码优先、标注措辞约束与总耗时上界；并发信号量没有扩大（`astream` 仍不受限，改动前后一致），要不要给 agents 的并发设上限留给孟另定。实现工第一轮之后主会话又收掉一处：本想顺手在 `.env.example` 加一行说明，但守卫脚本 `scripts/subagent_guard.py` 把 `.env.*` 列为任务期间不得变动的红线，已恢复原样，不纳入本卡。
+- **复审记录**：2026-12-15 独立复审第 1 轮 FAIL（P0=0、P1=1、P2=0、P3=7）。P1：正文为空的截断加上标注后变成非空文本，绕过研究总监的“空报告跳过”，被算成一张中性票；修法是正文为空时不写标注，用掉第 1 个修复名额。一并修掉两条由本次改动引入的 P3：异步信号量创建时没有记下解析值（之后线程信号量可能读到另一个上限）、`astream_with_retry` 与 `astream` 缺代码标注；并按另一条 P3 补了走真实库的错误矩阵用例。其余 P3 记为已知边界：服务端在 `[DONE]` 之前干净关闭连接时没有 `finish_reason`，不标注；带 `finish_reason` 但 `delta` 为空的分片被库整片丢弃，不标注；截断的最终决策仍按正文解析成 BUY/SELL/HOLD，标注不参与任何门禁。 第 2 轮（2026-12-15 13:03 返回）PASS：P0=0、P1=0、P2=0、P3=5 建议级，未改码。第 2 轮报告的原始文本里“门禁”一节有一行以 P1 开头（是在叙述上一轮那条已修），解析器把行首的级别计成一条发现、判 FAIL；主会话没有改报告、也没有改判，请复审员按格式原样重发——只把这一行的开头改成“上一轮的那条 P1”，其余一字未改，两份都留在 `docs/reviews/`——重发稿经解析器判 PASS、退出码 0。五条建议级：(1) 端到端用例里的共识断言没有区分力（空报告不投票由另外三条用例锁住）；(2) 异步信号量的锁与写回没有并发用例；(3) 非流式对分块列表的正文不标注也没有用例（生产里正文恒为字符串）；(4) 只有空白、标点或 VERDICT 注释的截断仍被研究总监计票并触发基本面门禁——改动前就如此，列入已知边界；(5) DEVLOG 入库时写。
 - **代码标注要求**：`# [UPSTREAM-1208-003] llm_resilience`
 - **登记**：2026-12-08 主会话根据用户转达的交接材料起草。
 

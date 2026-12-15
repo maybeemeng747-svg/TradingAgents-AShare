@@ -1,0 +1,189 @@
+"""Reviewer probe r2: other ways an answer can be "empty", driven through the real library and the real
+market analyst node, then through the research manager's consensus vote and the FUND-004A gate."""
+import asyncio
+import json
+import logging
+import socket
+
+import httpx
+import pytest
+
+def _no_net(*a, **k):
+    raise RuntimeError("probe: network access attempted")
+socket.socket.connect = _no_net
+socket.socket.connect_ex = _no_net
+socket.getaddrinfo = _no_net
+
+import tradingagents.llm_clients.openai_client as oc
+import tradingagents.agents.managers.research_manager as rm
+from tradingagents.agents.analysts.market_analyst import create_market_analyst
+from tradingagents.graph.data_collector import DataCollector
+from tradingagents.graph.setup import create_fundamentals_integrity_gate
+from tradingagents.llm_clients.openai_client import OpenAIClient
+
+NOTICE = getattr(oc, "TRUNCATED_NOTICE", None)
+HAS_PATCH = hasattr(oc, "_mark_truncated")
+
+
+def ev(delta, finish=None, model="glm-5.4"):
+    return {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
+def sse(*chunks):
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+
+def nonstream(content, finish="length"):
+    return {"id": "c1", "object": "chat.completion", "created": 1, "model": "glm-5.4",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": finish}]}
+
+
+class Provider:
+    def __init__(self, payload):
+        self.payload = payload
+        self.requests = 0
+
+    def handler(self, request):
+        self.requests += 1
+        if isinstance(self.payload, dict) and self.payload.get("object") == "chat.completion":
+            return httpx.Response(200, request=request, json=self.payload)
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=sse(*self.payload))
+
+
+def production_llm(provider):
+    prod = OpenAIClient(model="glm-5.4", base_url="https://example.invalid/v1", provider="openai", api_key="offline-test-key").get_llm()
+    kw = dict(model=prod.model_name, temperature=prod.temperature, max_retries=prod.max_retries,
+              timeout=prod.request_timeout, base_url=prod.openai_api_base, api_key="offline-test-key", stream_usage=prod.stream_usage,
+              http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(provider.handler)),
+              http_client=httpx.Client(transport=httpx.MockTransport(provider.handler)))
+    llm = type(prod)(**kw)
+    assert type(llm.async_client._client._client._transport).__name__ == "MockTransport"
+    return llm
+
+
+def collector():
+    c = DataCollector()
+    c._cache["600519_2026-03-12"] = {
+        "stock_data": "close,volume\n100,1000",
+        "indicators": {k: "50" for k in ("close_50_sma", "close_200_sma", "close_10_sma", "rsi", "macd", "boll", "boll_ub", "boll_lb", "atr", "vwma")},
+        "_data_window": "14天", "_horizon": "short"}
+    return c
+
+
+STATE = {"trade_date": "2026-03-12", "company_of_interest": "600519", "horizon": "short",
+         "user_intent": {"raw_query": "t", "ticker": "600519", "horizons": ["short"], "focus_areas": [], "specific_questions": []}}
+BULL = '<!-- VERDICT: {"direction": "看多", "reason": "u"} -->\n看多'
+BEAR = '<!-- VERDICT: {"direction": "看空", "reason": "d"} -->\n看空'
+KEYS = ["sentiment_report", "news_report", "fundamentals_report", "macro_report", "smart_money_report", "volume_price_report"]
+OTHERS = dict(zip(KEYS, [BULL, BEAR, BULL, BEAR, BULL, BEAR]))
+
+
+class Pool:
+    def get(self, ticker, date):
+        return {"instrument_identity": {"company_name": "贵州茅台", "stock_code": "600519"}, "financial_period_facts": [], "fundamental_explanations": {}}
+
+
+def consensus(report):
+    """Is this exact text handed to extract_verdict as a vote, and what does the block say?"""
+    calls = []
+    orig = rm.extract_verdict
+
+    def spy(text):
+        calls.append(text)
+        return orig(text)
+    rm.extract_verdict = spy
+    try:
+        block = rm._build_consensus_block({"market_report": report, **OTHERS})
+        without = rm._build_consensus_block(dict(OTHERS))
+    finally:
+        rm.extract_verdict = orig
+    line = next((l for l in (block or "").splitlines() if l.startswith("- 多数方向")), None)
+    return {"voted": report in calls, "votes_cast": len(calls), "majority_line": line, "block_differs_from_without": block != without}
+
+
+def gate(text):
+    node = create_fundamentals_integrity_gate(Pool())
+    out = asyncio.run(node({"company_of_interest": "600519", "trade_date": "2026-03-12", "fundamentals_report": text, "metadata": {}}))
+    return {"gate_ran": bool(out), "report_replaced": "fundamentals_report" in out}
+
+
+class Log(logging.Handler):
+    def __init__(self): super().__init__(); self.msgs = []
+    def emit(self, record): self.msgs.append(record.getMessage())
+
+
+def report_for(payload):
+    provider = Provider(payload)
+    llm = production_llm(provider)
+    log = Log(); lg = logging.getLogger("tradingagents.llm_clients.openai_client"); lg.addHandler(log); old = lg.level; lg.setLevel(logging.WARNING)
+    try:
+        out = asyncio.run(create_market_analyst(llm, collector())(dict(STATE)))
+        report = out["market_report"]
+        trace = out["analyst_traces"][0]
+    finally:
+        lg.removeHandler(log); lg.setLevel(old)
+    return report, [m for m in log.msgs if "[LLM Truncation]" in m], trace
+
+
+def nonstream_content(payload):
+    provider = Provider(payload)
+    llm = production_llm(provider)
+    log = Log(); lg = logging.getLogger("tradingagents.llm_clients.openai_client"); lg.addHandler(log); old = lg.level; lg.setLevel(logging.WARNING)
+    try:
+        msg = asyncio.run(llm.ainvoke("x"))
+    finally:
+        lg.removeHandler(log); lg.setLevel(old)
+    return msg.content, [m for m in log.msgs if "[LLM Truncation]" in m]
+
+
+R = ev({"role": "assistant", "content": ""})
+STREAMS = {
+    "stream: thinking only": [ev({"role": "assistant", "reasoning_content": "想"}), ev({"reasoning_content": "再想"}), ev({}, "length")],
+    "stream: role + finish only": [R, ev({}, "length")],
+    "stream: empty content delta + finish": [R, ev({"content": ""}, "length")],
+    "stream: newline only": [R, ev({"content": "\n\n"}), ev({}, "length")],
+    "stream: space only": [R, ev({"content": " "}), ev({}, "length")],
+    "stream: nbsp only": [R, ev({"content": "\u00a0"}), ev({}, "length")],
+    "stream: zero-width space only": [R, ev({"content": "\u200b"}), ev({}, "length")],
+    "stream: tab+newline only": [R, ev({"content": "\t\n"}), ev({}, "length")],
+    "stream: VERDICT comment only": [R, ev({"content": '<!-- VERDICT: {"direction": "看多", "reason": "x"} -->'}), ev({}, "length")],
+    "stream: VERDICT comment cut in half": [R, ev({"content": '<!-- VERDICT: {"direct'}), ev({}, "length")],
+    "stream: punctuation only": [R, ev({"content": "。"}), ev({}, "length")],
+    "stream: markdown heading only": [R, ev({"content": "## "}), ev({}, "length")],
+    "stream: text then length (control)": [R, ev({"content": "正文"}), ev({}, "length")],
+    "stream: thinking only + stop (control)": [ev({"role": "assistant", "reasoning_content": "想"}), ev({}, "stop")],
+}
+NONSTREAM = {
+    "invoke: content null": nonstream(None),
+    "invoke: content empty": nonstream(""),
+    "invoke: content space": nonstream(" "),
+    "invoke: content newline": nonstream("\n"),
+    "invoke: content list, empty text": nonstream([{"type": "text", "text": ""}]),
+    "invoke: content list, with text": nonstream([{"type": "text", "text": "半"}]),
+    "invoke: content punctuation": nonstream("。"),
+}
+
+
+def say(d):
+    print("EMPTY " + json.dumps(d, ensure_ascii=False, default=str), flush=True)
+
+
+def test_variants():
+    for name, payload in STREAMS.items():
+        try:
+            report, logs, trace = report_for(payload)
+            say({"case": name, "patched": HAS_PATCH, "report": report, "has_notice": bool(NOTICE) and NOTICE in report,
+                 "verdict": trace["verdict"], "log_tail": (logs[0].split("输出被截断，")[-1] if logs else None),
+                 "consensus": consensus(report), "gate": gate(report)})
+        except BaseException as e:  # noqa
+            say({"case": name, "patched": HAS_PATCH, "error": f"{type(e).__name__}: {str(e)[:120]}"})
+    for name, payload in NONSTREAM.items():
+        try:
+            content, logs = nonstream_content(payload)
+            say({"case": name, "patched": HAS_PATCH, "content": content, "has_notice": bool(NOTICE) and NOTICE in str(content),
+                 "log_tail": (logs[0].split("输出被截断，")[-1] if logs else None),
+                 "consensus": consensus(content if isinstance(content, str) else "x"), "gate": gate(content if isinstance(content, str) else "x"),
+                 "note": None if isinstance(content, str) else "list content: agents do str += list and would raise (not driven through the node)"})
+        except BaseException as e:  # noqa
+            say({"case": name, "patched": HAS_PATCH, "error": f"{type(e).__name__}: {str(e)[:120]}"})

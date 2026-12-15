@@ -1,0 +1,107 @@
+"""Reviewer probe: does appending the truncation notice change what downstream parsers conclude?"""
+import json, re, sys
+import pytest
+
+import tradingagents.llm_clients.openai_client as oc
+from tradingagents.agents.utils.agent_states import extract_verdict
+from tradingagents.agents.utils.debate_utils import extract_tagged_json, strip_tagged_json, extract_risk_judge_result
+from tradingagents.graph import signal_processing as sp
+from api.services import report_service as rs
+
+NOTICE = oc.TRUNCATED_NOTICE
+V = '<!-- VERDICT: {"direction": "看多", "reason": "趋势向上"} -->'
+TEXTS = {
+    "empty": "",
+    "verdict_half": '<!-- VERDICT: {"direction": "看',
+    "verdict_full_only": V,
+    "verdict_plus_half": V + "\n## 技术面分析\n\nMACD 金叉，均线多头排列，量能",
+    "decision_bull_half": "## 最终交易决策\n\n**研究方向**: 看多\n\n**目标价**: 160\n\n**理由**: 基本面稳健，技术面突破，资金持续流入，预计",
+    "decision_neutral_half": "## 最终交易决策\n\n**研究方向**: 中性\n\n- 系统动作: 等待触发\n\n**触发价**: 11.50\n\n**说明**: 量能不足，需要等待放量确认后再",
+    "decision_data_insufficient": "## 最终交易决策\n\n**研究方向**: 中性\n\n数据不足，无法判断",
+    "ends_with_data": "## 最终交易决策\n\n综合来看，目前获取的",
+    "ends_with_failed_to": "## 最终交易决策\n\n由于接口异常，目前",
+    "ends_with_evidence": "## 最终交易决策\n\n证据",
+    "ends_with_system_action": "## 最终交易决策\n\n**研究方向**: 中性\n\n- 系统动作",
+    "ends_with_research_direction": "## 最终交易决策\n\n**研究方向**",
+    "ends_with_buy": "## 最终交易决策\n\n当前建议耐心等待回调，不急于追高，若放量突破前高则考虑分批",
+    "ends_with_not_buy": "## 最终交易决策\n\n当前不建议",
+    "ends_with_no_position": "## 最终交易决策\n\n未持仓，",
+    "ends_with_target_price": "## 最终交易决策\n\n**目标价**:",
+    "ends_with_confidence": "## 最终交易决策\n\n**置信度**: 7",
+    "intent_json_half": '{"stock_name": "贵州茅台", "date": null, "horizons": ["sho',
+    "intent_json_inner_brace": '{"stock_name": "贵州茅台", "user_context": {"objective": "建仓"} , "cash_availab',
+    "debate_json_half": '多头观点\n<!-- DEBATE_STATE:{"new_claims": [{"claim": "基本面稳健", "evidence": ["a"], "confidence": 0.7',
+    "risk_judge_half": '裁决正文\n<!-- RISK_JUDGE: {"verdict": "pass", "hard_constraints": ["a"',
+    "risk_judge_pass_complete": '裁决正文\n<!-- RISK_JUDGE: {"verdict": "pass"} -->',
+    "strong_gate": "Strong Action Gate：通过\n系统动作：持有",
+    "c001": "[C-001] 观望",
+}
+
+
+class NoModel:
+    def invoke(self, *a, **k):
+        raise RuntimeError("parser called the model")
+
+
+def safe(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except Exception as e:
+        return f"EXC {type(e).__name__}: {e}"
+
+
+FUNCS = {
+    "sp._is_data_insufficient": sp._is_data_insufficient,
+    "sp._has_gate_failure": sp._has_gate_failure,
+    "sp._execution_layer_overrides_hold": sp._execution_layer_overrides_hold,
+    "sp._infer_research_direction": sp._infer_research_direction,
+    "sp._latest_explicit_recommendation": sp._latest_explicit_recommendation,
+    "sp._text_has_conflict": sp._text_has_conflict,
+    "sp._extract_generated_execution_action": sp._extract_generated_execution_action,
+    "sp._extract_generated_gate_state": sp._extract_generated_gate_state,
+    "sp._extract_decision_keyword": sp._extract_decision_keyword,
+    "sp._extract_decision_semantics": lambda t: safe(sp._extract_decision_semantics, t).to_dict() if not isinstance(safe(sp._extract_decision_semantics, t), str) else safe(sp._extract_decision_semantics, t),
+    "sp.process_signal(has_position=None)": lambda t: safe(sp.SignalProcessor(NoModel()).process_signal, t),
+    "sp.process_signal(has_position=False)": lambda t: safe(sp.SignalProcessor(NoModel()).process_signal, t, has_position=False),
+    "sp.process_signal(has_position=True)": lambda t: safe(sp.SignalProcessor(NoModel()).process_signal, t, has_position=True),
+    "agent_states.extract_verdict": extract_verdict,
+    "rs._extract_verdict": rs._extract_verdict,
+    "rs._extract_confidence_regex": rs._extract_confidence_regex,
+    "rs._extract_price_regex(target)": lambda t: safe(rs._extract_price_regex, t, "target"),
+    "rs._extract_price_regex(stop)": lambda t: safe(rs._extract_price_regex, t, "stop"),
+    "debate.extract_tagged_json(DEBATE_STATE)": lambda t: extract_tagged_json(t, "DEBATE_STATE"),
+    "debate.strip_tagged_json(DEBATE_STATE)": lambda t: strip_tagged_json(t, "DEBATE_STATE"),
+    "debate.extract_risk_judge_result.verdict": lambda t: extract_risk_judge_result(t)["verdict"],
+    "debate.extract_risk_judge_result.cleaned": lambda t: extract_risk_judge_result(t)["cleaned_response"],
+    "intent.regex_json_loads": lambda t: safe(lambda x: json.loads(re.search(r"\{.*\}", x, re.DOTALL).group(0)) if re.search(r"\{.*\}", x, re.DOTALL) else "NOMATCH", t),
+}
+
+
+def test_parser_differential(capsys):
+    diffs, total = [], 0
+    for name, text in TEXTS.items():
+        for fname, fn in FUNCS.items():
+            total += 1
+            a = safe(fn, text)
+            b = safe(fn, text + NOTICE)
+            if isinstance(a, tuple): a = list(a)
+            if isinstance(b, tuple): b = list(b)
+            if a != b:
+                diffs.append((name, fname, a, b))
+    out = {"pairs": total, "diffs": len(diffs)}
+    print("DIFFSUMMARY " + json.dumps(out, ensure_ascii=False, default=str))
+    for d in diffs:
+        print("DIFF " + json.dumps({"text": d[0], "func": d[1], "before": d[2], "after": d[3]}, ensure_ascii=False, default=str))
+    # the notice on its own, and what the parsers say about an empty text, side by side
+    for fname, fn in FUNCS.items():
+        print("ALONE " + json.dumps({"func": fname, "empty": safe(fn, ""), "notice_only": safe(fn, NOTICE)}, ensure_ascii=False, default=str))
+    print("NOTICE_UPPER " + NOTICE.upper())
+    print("NOTICE_KEYWORDS " + json.dumps({
+        "has_buy_kw": [k for k in ["BUY", "买入", "增持", "做多", "建仓"] if k.upper() in NOTICE.upper()],
+        "has_sell_kw": [k for k in ["SELL", "卖出", "减持", "减仓", "清仓", "空仓"] if k.upper() in NOTICE.upper()],
+        "has_hold_kw": [k for k in ["HOLD", "观望", "持有", "中性"] if k.upper() in NOTICE.upper()],
+        "has_dir_kw": [k for k in ["看多", "偏多", "看空", "偏空", "回避"] if k in NOTICE],
+        "has_data_kw": [k for k in ["数据不足", "缺失", "不全", "有限", "无法", "未能", "判断", "确认", "给出", "证据"] if k in NOTICE],
+        "has_gate_kw": [k for k in ["未通过", "等待人工复核", "人工复核", "等待触发", "未持仓", "系统动作", "强动作门禁", "Strong Action Gate"] if k in NOTICE],
+        "has_conf_kw": [k for k in ["置信度", "confidence"] if k.lower() in NOTICE.lower()],
+    }, ensure_ascii=False))

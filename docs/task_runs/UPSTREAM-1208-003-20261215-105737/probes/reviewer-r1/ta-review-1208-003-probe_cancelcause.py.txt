@@ -1,0 +1,136 @@
+"""What exception does a cancelled first-chunk wait surface as, and is it retried?"""
+import asyncio
+import json
+import socket
+import time
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+def _no_net(*a, **k):
+    raise RuntimeError("probe: network access attempted")
+socket.socket.connect = _no_net
+socket.socket.connect_ex = _no_net
+socket.getaddrinfo = _no_net
+
+import tradingagents.llm_clients.openai_client as oc
+import tradingagents.llm_clients.rate_limiter as rl
+from tradingagents.llm_clients.openai_client import UnifiedChatOpenAI
+
+REAL_SLEEP = asyncio.sleep
+HAS_PATCH = hasattr(rl, "astream_with_retry")
+PROD = {"model": "glm-5.4", "temperature": 0, "max_retries": 0, "timeout": 300.0,
+        "base_url": "https://example.invalid/v1", "api_key": "offline-test-key"}
+S = {"requests": 0}
+
+
+def handler(request):
+    S["requests"] += 1
+    async def body():  # a real async generator that hangs before its first yield: headers sent, first byte never comes
+        try:
+            await asyncio.Event().wait()
+            yield b""
+        finally:
+            S["body_closed"] = True
+    return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=body())
+
+
+def llm():
+    return UnifiedChatOpenAI(**PROD, http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                             http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def chain(e):
+    out = []
+    seen = 0
+    while e is not None and seen < 6:
+        out.append(f"{type(e).__module__}.{type(e).__name__}" + (f"({str(e)[:70]})" if seen else ""))
+        e = e.__cause__ or e.__context__
+        seen += 1
+    return " <- ".join(out)
+
+
+def scenario(name, transport_kind, cancel_after, second_request_returns):
+    S.clear(); S.update({"requests": 0})
+
+    def h2(request):
+        S["requests"] += 1
+        if S["requests"] >= 2 and second_request_returns == "instant_200":
+            async def body2():
+                yield b'data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"glm-5.4","choices":[{"index":0,"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\n'
+                yield b"data: [DONE]\n\n"
+            return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=body2())
+        async def body():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                S["body_closed"] = True
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=body())
+
+    # Transport kinds: (a) stream body hangs; (b) the transport itself hangs before any response (DNS/connect-like)
+    async def hanging_transport(request):
+        S["requests"] += 1
+        if S["requests"] >= 2 and second_request_returns == "instant_200":
+            return h2(request)
+        try:
+            await asyncio.Event().wait()
+        finally:
+            S["transport_closed"] = True
+        raise AssertionError("unreachable")
+
+    if transport_kind == "body_hangs":
+        tr = httpx.MockTransport(handler)
+    else:
+        class HangTransport(httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request):
+                return await hanging_transport(request)
+        tr = HangTransport()
+    tr2 = httpx.MockTransport(h2)
+    inst = UnifiedChatOpenAI(**PROD, http_async_client=httpx.AsyncClient(transport=tr),
+                             http_client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500, request=r))))
+    if S.get("requests", 0) >= 1 and second_request_returns == "instant_200":
+        pass
+
+    async def consume():
+        async for _ in inst.astream("x"):
+            S["got_chunk"] = True
+
+    sleeps = []
+    async def fake_sleep(d, *a, **k):
+        sleeps.append(d)
+        if isinstance(d, float) and d >= 1.0:
+            S["in_backoff_at"] = round(time.monotonic() - t0, 3)
+            await REAL_SLEEP(0)  # stand-in for the backoff
+            return None
+        return await REAL_SLEEP(d, *a, **k)
+
+    t0 = time.monotonic()
+
+    async def drive():
+        with patch.object(rl.asyncio, "sleep", fake_sleep):
+            t = asyncio.create_task(consume())
+            await REAL_SLEEP(cancel_after)
+            S["requests_at_cancel"] = S["requests"]
+            S["cancelissued_at"] = round(time.monotonic() - t0, 3)
+            t.cancel()
+            try:
+                await t
+                return "task returned normally"
+            except asyncio.CancelledError:
+                return "task ended CancelledError"
+            except BaseException as e:  # noqa
+                return f"task ended {chain(e)}"
+    outcome = asyncio.run(drive())
+    S["outcome"] = outcome
+    S["case"] = name
+    S["patched"] = HAS_PATCH
+    S["finished_after_s"] = round(time.monotonic() - t0, 3)
+    S["retry_sleeps"] = [d for d in sleeps if isinstance(d, float) and d >= 1.0]
+    print("CAUSE " + json.dumps(S, ensure_ascii=False, default=str), flush=True)
+
+
+def test_cancel_cause():
+    scenario("cancel while body hangs before first chunk; retry hangs too", "body_hangs", 0.2, "hang")
+    scenario("cancel while body hangs before first chunk; retry answers at once", "body_hangs", 0.2, "instant_200")
+    scenario("cancel while transport hangs (connect-like); retry hangs too", "transport_hangs", 0.2, "hang")

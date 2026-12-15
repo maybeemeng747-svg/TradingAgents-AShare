@@ -1,0 +1,141 @@
+"""Reviewer probe r2: (a) _get_async_semaphore under thread+loop contention, (b) list-content streaming, (c) the consensus assertion of the new end-to-end test."""
+import asyncio
+import json
+import socket
+import threading
+import time
+
+import httpx
+import pytest
+
+def _no_net(*a, **k):
+    raise RuntimeError("probe: network access attempted")
+socket.socket.connect = _no_net
+socket.socket.connect_ex = _no_net
+socket.getaddrinfo = _no_net
+
+import tradingagents.llm_clients.openai_client as oc
+import tradingagents.llm_clients.rate_limiter as rl
+import tradingagents.agents.managers.research_manager as rm
+from tradingagents.llm_clients.openai_client import UnifiedChatOpenAI
+
+NOTICE = getattr(oc, "TRUNCATED_NOTICE", None)
+HAS_PATCH = hasattr(rl, "astream_with_retry")
+REAL_SLEEP = asyncio.sleep
+
+
+def say(d):
+    print("EXTRA " + json.dumps(d, ensure_ascii=False, default=str), flush=True)
+
+
+def test_semaphore_contention():
+    """Threads call get_semaphore() while a loop calls _get_async_semaphore(); nothing may block or deadlock."""
+    for name, env in (("env unset", None), ("env=5", "5")):
+        for k in ("_thread_semaphore", "_async_semaphore", "_max_concurrent"):
+            setattr(rl, k, None)
+        import os
+        old = os.environ.get("TA_MAX_CONCURRENCY")
+        if env is None:
+            os.environ.pop("TA_MAX_CONCURRENCY", None)
+        else:
+            os.environ["TA_MAX_CONCURRENCY"] = env
+        got = {"thread": [], "async": []}
+        barrier = threading.Barrier(9)
+
+        async def loop_side():
+            for _ in range(50):
+                got["async"].append(id(rl._get_async_semaphore()))
+                await REAL_SLEEP(0)
+
+        def worker():
+            barrier.wait()
+            for _ in range(200):
+                got["thread"].append(id(rl.get_semaphore()))
+
+        t0 = time.monotonic()
+        ths = [threading.Thread(target=worker) for _ in range(8)]
+        ths.append(threading.Thread(target=lambda: asyncio.run(loop_side())))
+        for t in ths:
+            t.start()
+        barrier.wait()
+        for t in ths:
+            t.join(timeout=10)
+        alive = [t for t in ths if t.is_alive()]
+        if old is None:
+            os.environ.pop("TA_MAX_CONCURRENCY", None)
+        else:
+            os.environ["TA_MAX_CONCURRENCY"] = old
+        say({"case": f"contention ({name})", "deadlocked_threads": len(alive), "elapsed_s": round(time.monotonic() - t0, 2),
+             "distinct_thread_objs": len(set(got["thread"])), "distinct_async_objs": len(set(got["async"])),
+             "thread_value": rl._thread_semaphore._value if rl._thread_semaphore else None, "async_value": rl._async_semaphore._value if rl._async_semaphore else None,
+             "max_concurrent": rl._max_concurrent})
+    # async created first under env, then an explicit set_max_concurrent: documented as "only effective before first use"
+    import os
+    os.environ["TA_MAX_CONCURRENCY"] = "5"
+    for k in ("_thread_semaphore", "_async_semaphore", "_max_concurrent"):
+        setattr(rl, k, None)
+    a = asyncio.run(_async_val())
+    rl.set_max_concurrent(4)
+    t_ = rl.get_semaphore()._value
+    say({"case": "async created under env=5, then explicit set_max_concurrent(4), then thread", "async": a, "thread": t_, "max_concurrent": rl._max_concurrent})
+    os.environ.pop("TA_MAX_CONCURRENCY", None)
+    for k in ("_thread_semaphore", "_async_semaphore", "_max_concurrent"):
+        setattr(rl, k, None)
+
+
+async def _async_val():
+    return rl._get_async_semaphore()._value
+
+
+def ev(delta, finish=None):
+    return {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
+def test_list_content_stream():
+    """output_version='v1' makes chunk.content a list: what does astream do, and does the agent node survive (before vs after)?"""
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in (ev({"role": "assistant", "content": "半"}), ev({"content": "段"}, "length"))) + "data: [DONE]\n\n"
+    for label, kw in (("output_version v0 (production)", {}), ("output_version v1", {"output_version": "v1"})):
+        llm = UnifiedChatOpenAI(model="glm-5.4", temperature=0, max_retries=0, timeout=300.0, base_url="https://example.invalid/v1", api_key="k",
+                                http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, request=r, headers={"content-type": "text/event-stream"}, content=body))),
+                                http_client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, request=r))), **kw)
+        try:
+            chunks = asyncio.run(_collect(llm.astream("x")))
+            say({"case": f"stream, {label}", "patched": HAS_PATCH, "content_types": [type(c.content).__name__ for c in chunks],
+                 "contents": [c.content if isinstance(c.content, str) else c.content for c in chunks if c.content][:4]})
+        except BaseException as e:  # noqa
+            say({"case": f"stream, {label}", "patched": HAS_PATCH, "error": f"{type(e).__name__}: {str(e)[:100]}"})
+        try:
+            msg = llm.invoke("x")
+            say({"case": f"invoke, {label}", "patched": HAS_PATCH, "content_type": type(msg.content).__name__, "content": msg.content})
+        except BaseException as e:  # noqa
+            say({"case": f"invoke, {label}", "patched": HAS_PATCH, "error": f"{type(e).__name__}: {str(e)[:100]}"})
+    # the real market analyst node with v1: does it survive? (agents do full_content += chunk.content)
+    from tradingagents.agents.analysts.market_analyst import create_market_analyst
+    from tradingagents.graph.data_collector import DataCollector
+    c = DataCollector()
+    c._cache["600519_2026-03-12"] = {"stock_data": "x", "indicators": {k: "1" for k in ("close_50_sma", "close_200_sma", "close_10_sma", "rsi", "macd", "boll", "boll_ub", "boll_lb", "atr", "vwma")}, "_data_window": "14天", "_horizon": "short"}
+    llm = UnifiedChatOpenAI(model="glm-5.4", temperature=0, max_retries=0, timeout=300.0, base_url="https://example.invalid/v1", api_key="k", output_version="v1",
+                            http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, request=r, headers={"content-type": "text/event-stream"}, content=body))),
+                            http_client=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, request=r))))
+    try:
+        out = asyncio.run(create_market_analyst(llm, c)({"trade_date": "2026-03-12", "company_of_interest": "600519", "horizon": "short", "user_intent": {}}))
+        say({"case": "market_analyst node, output_version v1", "patched": HAS_PATCH, "report": out["market_report"]})
+    except BaseException as e:  # noqa
+        say({"case": "market_analyst node, output_version v1", "patched": HAS_PATCH, "error": f"{type(e).__name__}: {str(e)[:100]}"})
+
+
+async def _collect(agen):
+    return [c async for c in agen]
+
+
+def test_consensus_assertion_is_vacuous():
+    """The new end-to-end test asserts _build_consensus_block({market: report, **others}) == _build_consensus_block(others).
+    Does that hold for ANY report, i.e. also for a notice-only body (the round 1 defect)?"""
+    others = {name: "正文" for name in ("sentiment_report", "news_report", "fundamentals_report", "macro_report", "smart_money_report", "volume_price_report")}
+    empty = rm._build_consensus_block({"market_report": "", **others})
+    notice_only = rm._build_consensus_block({"market_report": NOTICE, **others})
+    bullish = rm._build_consensus_block({"market_report": '<!-- VERDICT: {"direction": "看多"} -->', **others})
+    without = rm._build_consensus_block(dict(others))
+    say({"case": "vacuity of the consensus assertion", "empty==without": empty == without, "notice_only==without": notice_only == without,
+         "bullish_verdict==without": bullish == without, "values": [empty, notice_only, bullish, without]})

@@ -1,0 +1,159 @@
+"""Reviewer probe: regression side checks (sync stream, MiMo path, semaphore env parsing, threads, logs)."""
+import asyncio
+import json
+import logging
+import os
+import socket
+import threading
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+def _no_net(*a, **k):
+    raise RuntimeError("probe: network access attempted")
+socket.socket.connect = _no_net
+socket.socket.connect_ex = _no_net
+socket.getaddrinfo = _no_net
+
+import tradingagents.llm_clients.openai_client as oc
+import tradingagents.llm_clients.rate_limiter as rl
+from tradingagents.llm_clients.mimo_client import MiMoClient
+from tradingagents.llm_clients.openai_client import OpenAIClient, UnifiedChatOpenAI
+
+NOTICE = getattr(oc, "TRUNCATED_NOTICE", None)
+HAS_PATCH = hasattr(rl, "astream_with_retry")
+
+
+def sse(*chunks):
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+
+def ev(delta, finish=None, model="glm-5.4"):
+    return {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+
+def say(d):
+    print("REG " + json.dumps(d, ensure_ascii=False, default=str), flush=True)
+
+
+def test_sync_stream_untouched():
+    reqs = []
+
+    def handler(request):
+        reqs.append(1)
+        if reqs[-1] and len(reqs) == 1:
+            return httpx.Response(429, request=request, json={"error": {"message": "x"}})
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"},
+                              content=sse(ev({"role": "assistant", "content": "a"}), ev({"content": "b"}, "length")))
+    llm = UnifiedChatOpenAI(model="glm-5.4", temperature=0, max_retries=0, timeout=300.0, base_url="https://example.invalid/v1", api_key="k",
+                            http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    try:
+        text = "".join(c.content for c in llm.stream("x"))
+        say({"case": "sync stream(): 429 then length", "patched": HAS_PATCH, "text": text, "requests": len(reqs), "has_notice": bool(NOTICE) and NOTICE in text})
+    except Exception as e:
+        say({"case": "sync stream(): 429 then length", "patched": HAS_PATCH, "error": f"{type(e).__name__}: {str(e)[:80]}", "requests": len(reqs)})
+    # non-streamed sync invoke
+    reqs.clear()
+
+    def handler2(request):
+        reqs.append(1)
+        if len(reqs) == 1:
+            return httpx.Response(429, request=request, json={"error": {"message": "x"}})
+        return httpx.Response(200, request=request, json={"id": "c", "object": "chat.completion", "created": 1, "model": "m",
+                                                         "choices": [{"index": 0, "message": {"role": "assistant", "content": "半"}, "finish_reason": "length"}]})
+    llm2 = UnifiedChatOpenAI(model="glm-5.4", temperature=0, max_retries=0, timeout=300.0, base_url="https://example.invalid/v1", api_key="k",
+                             http_client=httpx.Client(transport=httpx.MockTransport(handler2)))
+    with patch.object(rl.time, "sleep", lambda d: None) as sl:
+        rec = logging.getLogger("tradingagents.llm_clients.openai_client")
+        h = logging.Handler(); h.emit = lambda r: None
+        msgs = []
+        class Cap(logging.Handler):
+            def emit(self, r): msgs.append(r.getMessage())
+        rec.addHandler(Cap()); old = rec.level; rec.setLevel(logging.DEBUG)
+        out = llm2.invoke("x")
+        rec.removeHandler(Cap()); rec.setLevel(old)
+    say({"case": "sync invoke(): 429 then length (DEBUG log)", "patched": HAS_PATCH, "content": out.content, "requests": len(reqs),
+         "debug_log_has_notice": any(NOTICE and NOTICE.strip() in m for m in msgs), "truncation_warn": any("[LLM Truncation]" in m for m in msgs)})
+
+
+def test_mimo_path():
+    reqs = []
+
+    def handler(request):
+        reqs.append(1)
+        if len(reqs) == 1:
+            return httpx.Response(429, request=request, json={"error": {"message": "x"}})
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"},
+                              content=sse(ev({"role": "assistant", "content": "a"}), ev({"content": "b"}, "length")))
+    os.environ["TA_API_KEY"] = "offline-test-key"
+    llm = MiMoClient(model="mimo-v2.5", base_url="https://example.invalid/v1").get_llm()
+    inst = type(llm)(**{**{k: getattr(llm, k) for k in ("model_name", "temperature", "max_retries", "request_timeout", "openai_api_base")},
+                      "api_key": "offline-test-key", "http_async_client": httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                      "http_client": httpx.Client(transport=httpx.MockTransport(handler))}) if llm.temperature is not None else None
+    sleep = AsyncMock()
+    with patch.object(rl.asyncio, "sleep", sleep):
+        chunks = asyncio.run(anext(_collect(inst.astream("x"))))
+    say({"case": "MiMo get_llm astream: 429 then length", "patched": HAS_PATCH, "class": type(llm).__name__, "prod_max_retries": llm.max_retries,
+         "text": "".join(c.content for c in chunks), "requests": len(reqs), "sleeps": [c.args[0] for c in sleep.call_args_list]})
+
+
+async def _collect(agen):
+    return [c async for c in agen]
+
+
+def test_env_and_threads(monkeypatch):
+    for raw in (None, "", "  ", "5", " 5 ", "+5", "05", "3.5", "three", "0", "-2", "1e3", "５", "5_0", "9" * 5000, "\t7\n", "0x10"):
+        rl._thread_semaphore = None; rl._async_semaphore = None; rl._max_concurrent = None
+        if raw is None:
+            monkeypatch.delenv("TA_MAX_CONCURRENCY", raising=False)
+        else:
+            monkeypatch.setenv("TA_MAX_CONCURRENCY", raw)
+        got = []
+        class Cap(logging.Handler):
+            def emit(self, r): got.append(r.getMessage()[:60])
+        lg = logging.getLogger("tradingagents.llm_clients.rate_limiter"); lg.addHandler(Cap())
+        try:
+            v = rl.get_semaphore()._value
+        except Exception as e:
+            v = f"EXC {type(e).__name__}"
+        lg.removeHandler(Cap())
+        say({"case": f"env={raw!r:14}", "value": v, "warned": any("TA_MAX_CONCURRENCY" in g for g in got)})
+    # threads racing on first creation
+    monkeypatch.setenv("TA_MAX_CONCURRENCY", "6")
+    rl._thread_semaphore = None; rl._async_semaphore = None; rl._max_concurrent = None
+    out = []; barrier = threading.Barrier(16)
+
+    def worker():
+        barrier.wait()
+        out.append(rl.get_semaphore())
+    ts = [threading.Thread(target=worker) for _ in range(16)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    say({"case": "16 threads first get_semaphore()", "distinct_objects": len({id(o) for o in out}), "value": out[0]._value, "max_concurrent": rl._max_concurrent})
+    # async-first then env changes then thread semaphore
+    rl._thread_semaphore = None; rl._async_semaphore = None; rl._max_concurrent = None
+    monkeypatch.setenv("TA_MAX_CONCURRENCY", "5")
+    a = rl._get_async_semaphore()._value
+    monkeypatch.setenv("TA_MAX_CONCURRENCY", "7")
+    t_ = rl.get_semaphore()._value
+    say({"case": "async created under env=5, env changed to 7, thread created", "async": a, "thread": t_, "max_concurrent": rl._max_concurrent})
+    # module default of _max_concurrent
+    say({"case": "module-level _max_concurrent before any use", "value": "see previous line", "note": "reset to None by probe"})
+    rl._thread_semaphore = None; rl._async_semaphore = None; rl._max_concurrent = None
+
+
+def test_mark_truncated_shapes():
+    from langchain_core.messages import AIMessage
+    m = AIMessage(content=[{"type": "text", "text": "半"}], response_metadata={"finish_reason": "length"})
+    oc._mark_truncated(m, "m")
+    say({"case": "_mark_truncated on list content", "content": m.content, "notice_appended": NOTICE in str(m.content)})
+    m2 = AIMessage(content="半", response_metadata={"finish_reason": "length"})
+    oc._mark_truncated(m2, "m"); oc._mark_truncated(m2, "m")
+    say({"case": "_mark_truncated twice on same message", "notice_count": m2.content.count("【输出被截断】")})
+    m3 = AIMessage(content="半", response_metadata={"finish_reason": ["length"]})
+    oc._mark_truncated(m3, "m")
+    say({"case": "finish_reason is a list", "content": m3.content})
+    m4 = AIMessage(content="半", response_metadata={"finish_reason": "Length "})
+    oc._mark_truncated(m4, "m")
+    say({"case": "finish_reason 'Length '", "flagged": "【输出被截断】" in m4.content})

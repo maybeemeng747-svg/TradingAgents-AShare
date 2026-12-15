@@ -1,5 +1,19 @@
 # 修改日志
 
+## 2026-12-15 | UPSTREAM-1208-003 模型调用韧性——截断标注、按 SDK 判据重试并盖到流式路径、并发上限环境变量（第 1 轮独立复审 FAIL 后返工，第 2 轮 PASS，提交见本条末尾的入库记录）
+
+- 起因与发现：孟上午指示“继续下一张卡”。开工读代码发现全部 agent 都用 `llm.astream(...)` 消费模型（`tradingagents/agents/` 下 14 处，另加 `api/main.py:5682`），而 `UnifiedChatOpenAI` 只重写了 `invoke`/`ainvoke`，构造时又传了 `max_retries=0`——主分析路径此前既没有重试也不经并发信号量，分析进行中一次 429 或连接错误会直接抛给 agent。卡是 2026-12-08 起草的，按卡原样做，截断检测一份报告也盖不到。
+- 任务卡更正（只改文档）：把 `astream` 的重试与截断标注补进范围；写明状态码优先于错误文案、标注措辞不得触发报告解析关键词、总耗时有上界；并发信号量没有扩大（`astream` 仍不受限）。复审员认定这个更正站得住：是让原卡生效，不是扩大范围。
+- 改动：
+  - `tradingagents/llm_clients/rate_limiter.py`：`_classify_error` 有整数状态码时只看状态码（408、409、429、5xx 重试，400/401/403/404/422 等第一次就抛），没有状态码时先按异常类型（openai 与 httpx 的连接、超时异常，内置 `ConnectionError`、`TimeoutError`）再按错误文案；新增 `connection` 类别（重试 1 次、等 2 秒），各类别预算不变，最多 7 次尝试、累计等待 12 秒；重试判断抽成 `_plan_retry`，同步、异步、流式三个循环共用；新增 `astream_with_retry`——只在首个分片之前重试，之后的断流照原样抛，不接入并发信号量；并发上限在首次创建信号量时读 `TA_MAX_CONCURRENCY`，显式调用 `set_max_concurrent`/`configure_semaphore` 优先，缺省 3，空白视为未设置，非正整数回退缺省并打 WARNING，异步信号量创建时把上限记回 `_max_concurrent`。
+  - `tradingagents/llm_clients/openai_client.py`：`invoke`/`ainvoke` 拿到 `finish_reason` 为 `length`/`max_tokens`/`token_limit` 的结果时，在正文末尾追加“【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。”并打 WARNING `[LLM Truncation]`；新增 `astream` 重写，转发给 `astream_with_retry`，流被截断时在末尾补一个带合并元数据的标注分片（agents 把分片正文拼成报告，标注就进了报告正文）。**正文为空的截断不写标注**（模型在思考阶段就把输出额度用完的情形）：保持为空、只打 WARNING——写进去会被下游当成一份真报告，研究总监会把它算成一张“中性”票。
+  - 新增 `tests/test_upstream_1208_003_llm_resilience.py` 107 条，全程离线；其中走真实库的用例经 `httpx.MockTransport`，替身按 `OpenAIClient.get_llm()` 的生产参数构造（含 `max_retries=0`）。
+- 验证：七个测试文件 234 条；新用例放到改动前的两个模块上 77 失败、30 通过（通过的 30 条都是“行为不变”的守卫）；主会话 30 个变异全部变红；五个真实 agent 节点（市场分析师、多头研究员、激进风控、交易员、研究总监）走真实库的前后对照——改动前全部在第一个 429 处抛 `RateLimitError`，改动后每个节点重试一次成功、截断的输出末尾带标注；标注追加在半截决策文本后，`SignalProcessor.process_signal` 的解析结果不变。经过见 `docs/task_runs/UPSTREAM-1208-003-20261215-105737/`。
+- 过程：实现工五轮；独立复审两轮。第 1 轮 FAIL（P1=1、P3=7）——P1 是正文为空的截断加上标注后被研究总监算成一张中性票（上面“正文为空的截断不写标注”就是它的修法），另有两条由本次改动引入的 P3（两个信号量的上限可能不一致、缺代码标注）与一条建议级（真实库用例覆盖面）。此外主会话还叫停过一次复审派发（12:00 派、12:06 停，没有报告、没有判定）：两条走真实库的用例构造模型实例时没带 `max_retries=0`，openai SDK 缺省自己重试 2 次，改动前后的对照是假的；改成按 `OpenAIClient.get_llm()` 的生产参数构造后重派。第 2 轮 PASS（建议级 5 条，未改码）：端到端用例里的共识断言没有区分力、异步信号量的锁与写回没有并发用例、非流式对分块列表正文不标注也没有用例、只有空白或标点或 VERDICT 注释的截断仍被计票（既有行为）、DEVLOG 要写环境变量说明。第 2 轮报告的原始文本有一行以 P1 开头（叙述上一轮那条已修），解析器把它计成一条发现、判 FAIL；主会话没有改报告也没有改判，请复审员按格式原样重发，重发稿只差这一行，经解析器判 PASS；两份报告都在 `docs/reviews/`。
+- 生效条件：运行中的后端不带 `--reload`，**要重启后端才生效**。`TA_MAX_CONCURRENCY` 只管非流式调用（`invoke`/`ainvoke`：信号处理、预热、配置探测等），写进 `.env` 即可；agents 的流式调用不受它限制。`.env.example` 没有加说明——守卫脚本 `scripts/subagent_guard.py` 把 `.env.*` 列为任务期间不得变动的红线。
+- 已知边界（未改，记在卡上）：服务端在 `[DONE]` 之前干净关闭连接时没有 `finish_reason`，不标注；带 `finish_reason` 但 `delta` 为空的分片被库整片丢弃，不标注；截断的最终决策仍按正文解析成 BUY/SELL/HOLD，标注不参与任何门禁；正文为空的截断只在日志里有 WARNING，报告里看不出来。
+- 没验证到的：真实提供方（智谱、MiMo、DeepSeek）的真实流格式与错误形态；真实浏览器、SSE 与通知渲染；重启后的后端。
+
 ## 2026-12-14 | UPSTREAM-081-002-R1 面板卡在“分析中”的修复——第 1 轮复审 FAIL 后返工，第 2 轮 PASS，提交 `a8918ca`（未 push）
 
 - 现象与成因：孟报 TA 网页不能分析。浏览器残留着一次分析的“分析中”状态时，`ChatCopilotPanel` 挂载后回查旧任务；页面走开发版（`React.StrictMode`），挂载副作用被“执行、清理、再执行”一遍，卸载清理中止了刚发起的回查，再执行被 `mountRecoveryRanRef` 挡住，`isAnalyzing` 一直是 true，面板一直“分析中”、发送按钮禁用、刷新无效。后端没有收到过分析请求，模型配置正常。临时办法是点面板里的“停止”。

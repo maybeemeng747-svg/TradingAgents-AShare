@@ -4,14 +4,54 @@ import time
 from json import JSONDecodeError
 from typing import Any, Optional
 
+from langchain_core.messages import AIMessageChunk
 from langchain_openai import ChatOpenAI
 
 _logger = logging.getLogger(__name__)
 
 from .base_client import BaseLLMClient
 from .model_catalog import canonicalize_deepseek_model
-from .rate_limiter import invoke_with_retry, ainvoke_with_retry
+from .rate_limiter import invoke_with_retry, ainvoke_with_retry, astream_with_retry
 from .validators import validate_model
+
+# [UPSTREAM-1208-003] llm_resilience 输出被截断的检测与标注。
+# finish_reason 取到这几个值都表示撞到了长度上限：OpenAI/DeepSeek/智谱的 length、
+# Anthropic 风格的 max_tokens、智谱旧接口的 token_limit。
+_TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "token_limit"})
+# 直接写进正文：下游拿到的都是正文文本，写在这里标注才会进报告。
+# 措辞避开报告解析用到的关键词（数据不足、门禁、置信度、买卖方向等）。
+TRUNCATED_NOTICE = "\n\n【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。"
+
+
+def _is_truncated(finish_reason: Any) -> bool:
+    if not isinstance(finish_reason, str):
+        return False
+    return finish_reason.strip().lower() in _TRUNCATED_FINISH_REASONS
+
+
+def _log_truncation(model: Any, finish_reason: Any, marked: bool) -> None:
+    tail = "已在正文末尾标注" if marked else "未在正文标注（正文为空或不是纯文本）"
+    _logger.warning(
+        f"[LLM Truncation] model={model} finish_reason={finish_reason}: 输出被截断，{tail}"
+    )
+
+
+def _mark_truncated(message: Any, model: Any) -> None:
+    """Flag a truncated answer in the message text so it is never taken for a complete one.
+
+    An answer with no text at all (the model spent its whole output budget on
+    reasoning) is left empty on purpose: a notice-only body would be read
+    downstream as a real report, e.g. as a neutral vote in the research consensus.
+    """
+    metadata = getattr(message, "response_metadata", None)
+    finish_reason = metadata.get("finish_reason") if isinstance(metadata, dict) else None
+    if not _is_truncated(finish_reason):
+        return
+    content = getattr(message, "content", None)
+    marked = isinstance(content, str) and bool(content)
+    _log_truncation(model, finish_reason, marked)
+    if marked:
+        message.content = content + TRUNCATED_NOTICE
 
 
 class UnifiedChatOpenAI(ChatOpenAI):
@@ -43,6 +83,7 @@ class UnifiedChatOpenAI(ChatOpenAI):
     def invoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
         """Invoke with retry + concurrency control via rate_limiter."""
         result = invoke_with_retry(self, input, config=config, **kwargs)
+        _mark_truncated(result, self.model_name)
         if _logger.isEnabledFor(logging.DEBUG):
             content = result.content if hasattr(result, "content") else str(result)
             _logger.debug(f"[LLM Response] model={self.model_name} length={len(content)}\n{content}")
@@ -51,10 +92,39 @@ class UnifiedChatOpenAI(ChatOpenAI):
     async def ainvoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
         """Async invoke with retry + concurrency control via rate_limiter."""
         result = await ainvoke_with_retry(self, input, config=config, **kwargs)
+        _mark_truncated(result, self.model_name)
         if _logger.isEnabledFor(logging.DEBUG):
             content = result.content if hasattr(result, "content") else str(result)
             _logger.debug(f"[LLM Response] model={self.model_name} length={len(content)}\n{content}")
         return result
+
+    # [UPSTREAM-1208-003] llm_resilience
+    async def astream(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
+        """Stream with the same retry policy for errors raised before the first chunk.
+
+        Every agent consumes the model through astream, so this is where retry
+        and truncation flagging have to live as well. A truncated answer that
+        wrote some text gets one extra chunk carrying TRUNCATED_NOTICE, which
+        the agents append to their report text like any other chunk. One that
+        wrote nothing stays empty (see _mark_truncated).
+        """
+        finish_reason = None
+        last_metadata: dict = {}
+        has_text = False
+        async for chunk in astream_with_retry(self, input, config=config, **kwargs):
+            metadata = getattr(chunk, "response_metadata", None)
+            if isinstance(metadata, dict):
+                if metadata.get("finish_reason"):
+                    finish_reason = metadata["finish_reason"]
+                last_metadata.update(metadata)
+            if getattr(chunk, "content", None):
+                has_text = True
+            yield chunk
+        if _is_truncated(finish_reason):
+            _log_truncation(self.model_name, finish_reason, has_text)
+            if has_text:
+                # Keep the last chunk's metadata: agents read the actual model name off the last chunk.
+                yield AIMessageChunk(content=TRUNCATED_NOTICE, response_metadata=dict(last_metadata))
 
     @staticmethod
     def _is_reasoning_model(model: str) -> bool:

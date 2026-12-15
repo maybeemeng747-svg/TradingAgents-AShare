@@ -1,0 +1,267 @@
+"""Reviewer probe (UPSTREAM-1208-003 r1): real langchain-openai + openai SDK over httpx.MockTransport.
+
+Prints one JSON line per scenario. Runs unchanged on the patched copy and on the HEAD baseline copy.
+"""
+import asyncio
+import json
+import socket
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+from langchain_core.callbacks import AsyncCallbackHandler
+
+import tradingagents.llm_clients.openai_client as oc
+import tradingagents.llm_clients.rate_limiter as rl
+from tradingagents.llm_clients.openai_client import OpenAIClient, UnifiedChatOpenAI
+
+NOTICE = getattr(oc, "TRUNCATED_NOTICE", None)
+HAS_PATCH = hasattr(rl, "astream_with_retry")
+
+# No network from this probe, ever.
+def _no_net(*a, **k):
+    raise RuntimeError("probe: network access attempted")
+socket.socket.connect = _no_net
+socket.socket.connect_ex = _no_net
+socket.getaddrinfo = _no_net
+
+PROD = {
+    "model": "glm-5.4", "temperature": 0, "max_retries": 0, "timeout": 300.0,
+    "base_url": "https://example.invalid/v1", "api_key": "offline-test-key",
+}
+
+
+def sse(*chunks):
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+
+
+def ev(delta, finish=None, model="glm-5.4"):
+    c = {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": model,
+         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+    return c
+
+
+def err_response(status, msg="boom", code=None):
+    def step(request):
+        body = {"error": {"message": msg, "type": "invalid_request_error", "code": code or str(status)}}
+        return httpx.Response(status, request=request, json=body)
+    return step
+
+
+def raise_(exc):
+    def step(request):
+        raise exc
+    return step
+
+
+def ok_stream(*events, done=True, headers=None):
+    def step(request):
+        text = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + ("data: [DONE]\n\n" if done else "")
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=text)
+    return step
+
+
+def ok_nonstream(content, finish, has_usage=True):
+    def step(request):
+        body = {"id": "c1", "object": "chat.completion", "created": 1, "model": "glm-5.4",
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": finish}]}
+        if has_usage:
+            body["usage"] = {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+        return httpx.Response(200, request=request, json=body)
+    return step
+
+
+class Provider:
+    def __init__(self, steps):
+        self.steps = steps
+        self.requests = []
+
+    def handler(self, request):
+        self.requests.append(json.loads(request.content))
+        step = self.steps[min(len(self.requests), len(self.steps)) - 1]
+        return step(request)
+
+    def llm(self, **over):
+        kw = {**PROD, **over}
+        if kw.pop("__unset__", 0):
+            kw.pop("max_retries", None)
+        if kw.pop("__kw_stream_options__", 0):
+            kw["model_kwargs"] = {"stream_options": {"include_usage": True}}
+        return UnifiedChatOpenAI(
+            **kw,
+            http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(self.handler)),
+            http_client=httpx.Client(transport=httpx.MockTransport(self.handler)),
+        )
+
+
+class Counting(AsyncCallbackHandler):
+    def __init__(self):
+        self.start = self.end = self.err = self.new_token = 0
+
+    async def on_chat_model_start(self, *a, **k):
+        self.start += 1
+
+    async def on_llm_end(self, *a, **k):
+        self.end += 1
+
+    async def on_llm_error(self, *a, **k):
+        self.err += 1
+
+    async def on_llm_new_token(self, *a, **k):
+        self.new_token += 1
+
+
+def run(coro_fn):
+    sleep = AsyncMock()
+    with patch.object(rl.asyncio, "sleep", sleep):
+        out = asyncio.run(coro_fn())
+    return out, [c.args[0] for c in sleep.call_args_list]
+
+
+async def astream(llm, handler):
+    chunks = []
+    config = {"callbacks": [handler]} if handler else None
+    async for c in llm.astream("x", config=config):
+        chunks.append(c)
+    return chunks
+
+
+def describe(chunks):
+    return {
+        "content": [c.content for c in chunks],
+        "ends_with_notice": bool(NOTICE) and "".join(c.content for c in chunks).endswith(NOTICE),
+        "meta": [dict(c.response_metadata) if isinstance(getattr(c, "response_metadata", None), dict) else str(type(getattr(c, "response_metadata", None))) for c in chunks[-2:]],
+        "last_model": (chunks[-1].response_metadata or {}).get("model_name") if chunks and isinstance(getattr(chunks[-1], "response_metadata", None), dict) else None,
+        "n_chunks": len(chunks),
+    }
+
+
+def scenario(name, steps, mode="stream", handler_cb=False, **llm_over):
+    p = Provider(steps)
+    llm = p.llm(**llm_over)
+    h = Counting() if handler_cb else None
+    res = {"scenario": name, "patched": HAS_PATCH, "mode": mode}
+    try:
+        if mode == "stream":
+            chunks, sleeps = run(lambda: astream(llm, h))
+            res.update(describe(chunks))
+        else:
+            out, sleeps = run(lambda: llm.ainvoke("x", config={"callbacks": [h]} if h else None))
+            res.update({"content": out.content, "finish": out.response_metadata.get("finish_reason"),
+                        "ends_with_notice": bool(NOTICE) and out.content.endswith(NOTICE)})
+        res["error"] = None
+    except BaseException as e:  # noqa
+        sleeps = None
+        res["error"] = f"{type(e).__module__}.{type(e).__name__}: {str(e)[:140]}"
+        res["error_status"] = getattr(e, "status_code", None)
+    res["requests"] = len(p.requests)
+    res["sleeps"] = sleeps
+    if h:
+        res["cb"] = {"start": h.start, "end": h.end, "err": h.err, "new_token": h.new_token}
+    print("PROBE " + json.dumps(res, ensure_ascii=False, default=str))
+
+
+TRUNC_STD = [ev({"role": "assistant", "content": ""}), ev({"content": "前半段"}), ev({"content": "后半段"}, "length"), ev({})]
+STOP_STD = [ev({"role": "assistant", "content": ""}), ev({"content": "完整"}), ev({}, "stop")]
+
+
+def test_pre_first_chunk_errors():
+    for st in (429, 500, 502, 503, 504, 408, 409, 400, 401, 403, 404, 405, 410, 413, 422, 301, 307):
+        scenario(f"pre:first:always_{st}", [err_response(st)], handler_cb=(st in (429, 403)))
+    scenario("pre:first:404_msg_looks_transient", [err_response(404, "rate limit 429 Request timed out connection error")])
+    scenario("pre:first:429_msg_looks_fatal", [err_response(429, "Incorrect API key provided unauthorized")])
+    scenario("pre:first:ReadTimeout_always", [raise_(httpx.ReadTimeout("Read timed out", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions")))])
+    scenario("pre:first:ConnectError_always", [raise_(httpx.ConnectError("All connection attempts failed", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions")))])
+    scenario("pre:first:ConnectError_then_ok", [raise_(httpx.ConnectError("All connection attempts failed", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"))), ok_stream(*STOP_STD)], handler_cb=True)
+    scenario("pre:first:ReadTimeout_then_ok", [raise_(httpx.ReadTimeout("Read timed out", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"))), ok_stream(*STOP_STD)])
+    scenario("pre:first:WriteTimeout", [raise_(httpx.WriteTimeout("Write timed out", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions")))])
+    scenario("pre:first:PoolTimeout", [raise_(httpx.PoolTimeout("Pool timed out", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions")))])
+    scenario("pre:first:ConnectError_then_429_then_5xx_then_ok", [
+        raise_(httpx.ConnectError("All connection attempts failed", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"))),
+        err_response(429), err_response(503), ok_stream(*STOP_STD)], handler_cb=True)
+    scenario("pre:first:408_then_409_then_ConnectError_then_ok", [err_response(408), err_response(409),
+        raise_(httpx.ConnectError("x", request=httpx.Request("POST", "https://example.invalid/v1/chat/completions"))), ok_stream(*STOP_STD)])
+    scenario("pre:first:429x3_then_429", [err_response(429)])
+
+
+def test_sdk_default_retries_masking():
+    # SDK default max_retries=2: what does our retry layer see?
+    scenario("sdk_default:429_once_then_ok(max_retries=2)", [err_response(429), ok_stream(*STOP_STD)], max_retries=2, handler_cb=True)
+    scenario("sdk_default:429_always(max_retries=2)", [err_response(429)], max_retries=2)
+    scenario("sdk_default:429_once_then_ok(max_retries unset)", [err_response(429), ok_stream(*STOP_STD)], __unset__=1)
+
+
+def test_mid_stream_break():
+    req = httpx.Request("POST", "https://example.invalid/v1/chat/completions")
+
+    async def body_then_raise():
+        yield f"data: {json.dumps(ev({'role': 'assistant', 'content': ''}))}\n\n".encode()
+        yield f"data: {json.dumps(ev({'content': '前半段'}))}\n\n".encode()
+        await asyncio.sleep(0)
+        raise httpx.ReadError("Peer closed connection", request=req)
+
+    def step(request):
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=body_then_raise())
+    scenario("mid:ReadError_after_chunks", [step], handler_cb=True)
+
+    def step_eof(request):
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"},
+                              content="".join(f"data: {json.dumps(e)}\n\n" for e in TRUNC_STD[:3]))
+    scenario("mid:clean_EOF_before_DONE_after_length_chunk", [step_eof])
+    def step_eof2(request):
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"},
+                              content="".join(f"data: {json.dumps(e)}\n\n" for e in TRUNC_STD[:2]))
+    scenario("mid:clean_EOF_before_DONE_no_finish_chunk", [step_eof2])
+
+    err_event = {"error": {"code": "1211", "message": "模型推理超时"}}
+    scenario("mid:sse_error_event_after_chunks", [ok_stream(ev({"role": "assistant", "content": ""}), ev({"content": "前半段"}), err_event)], handler_cb=True)
+    scenario("pre:first:sse_error_event_first", [ok_stream(err_event)], handler_cb=True)
+    err_rate = {"error": {"code": "1302", "message": "您的API调用频率过高"}}
+    scenario("pre:first:sse_error_event_first_rate_limit_zhipu", [ok_stream(err_rate)])
+    scenario("pre:first:sse_error_event_first_rate_limit_en", [ok_stream({"error": {"code": "rate_limit", "message": "rate limit exceeded, please retry"}})], handler_cb=True)
+    scenario("pre:first:empty_body_200", [lambda r: httpx.Response(200, request=r, content=b"")])
+    scenario("pre:first:garbage_body_200", [lambda r: httpx.Response(200, request=r, content=b"not sse at all\n")])
+
+
+def test_finish_reason_metadata():
+    scenario("fr:std:length", [ok_stream(*TRUNC_STD)])
+    scenario("fr:std:stop", [ok_stream(*STOP_STD)])
+    zhipu = [
+        {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]},
+        {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "先看均线…"}, "finish_reason": None}]},
+        {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "content": "前半段"}, "finish_reason": None}]},
+        {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4",
+         "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": "length"}]},
+    ]
+    scenario("fr:zhipu:length", [ok_stream(*zhipu)])
+    scenario("fr:zhipu:stop", [ok_stream(*zhipu[:3], {**zhipu[3], "choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": "stop"}]})])
+    thinking_only = [zhipu[0], zhipu[1], zhipu[3]]
+    scenario("fr:zhipu:length_thinking_only_empty_content", [ok_stream(*thinking_only)])
+    scenario("fr:finish_delta_null", [ok_stream(ev({"role": "assistant", "content": ""}), ev({"content": "x"}), {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4", "choices": [{"index": 0, "delta": None, "finish_reason": "length"}]})])
+    scenario("fr:finish_delta_key_missing", [ok_stream(ev({"role": "assistant", "content": ""}), ev({"content": "x"}), {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4", "choices": [{"index": 0, "finish_reason": "length"}]})])
+    scenario("fr:finish_chunk_no_model_field", [ok_stream(ev({"role": "assistant", "content": ""}), {"id": "c1", "object": "chat.completion.chunk", "created": 1, "choices": [{"index": 0, "delta": {"content": "x"}, "finish_reason": "length"}]})])
+    scenario("fr:finish_MAX_TOKENS_upper", [ok_stream(ev({"role": "assistant", "content": ""}), ev({"content": "x"}, "MAX_TOKENS", model="other-model"))])
+    scenario("fr:finish_token_limit", [ok_stream(ev({"role": "assistant", "content": ""}), ev({"content": "x"}, "token_limit"))])
+    scenario("fr:finish_sensitive", [ok_stream(ev({"role": "assistant", "content": "x"}, "sensitive"))])
+    scenario("fr:finish_content_filter", [ok_stream(ev({"role": "assistant", "content": "x"}, "content_filter"))])
+    scenario("fr:finish_tool_calls", [ok_stream(ev({"role": "assistant", "content": ""}), ev({"content": "x"}), {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4", "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": "f", "arguments": "{"}}]}, "finish_reason": None}]}, {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})])
+    scenario("fr:finish_length_then_tool_calls?(last wins)", [ok_stream(ev({"role": "assistant", "content": "x"}, "length"), ev({}, "tool_calls"))])
+    scenario("fr:finish_tool_calls_then_length(last wins)", [ok_stream(ev({"role": "assistant", "content": "x"}, "tool_calls"), ev({}, "length"))])
+    usage = {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": "glm-5.4", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 6, "total_tokens": 11}}
+    scenario("fr:zhipu:length+usage_chunk(stream_usage=True)", [ok_stream(*zhipu, usage)], stream_usage=True)
+    scenario("fr:zhipu:length+usage_chunk(stream_options kwarg)", [ok_stream(*zhipu, usage)], __kw_stream_options__=1)
+    scenario("fr:usage_chunk_then_no_more(length on earlier chunk)", [ok_stream(zhipu[0], zhipu[2], zhipu[3], usage)], stream_usage=True)
+
+
+def test_nonstream():
+    scenario("ns:length", [ok_nonstream("前半段", "length")], mode="nonstream")
+    scenario("ns:stop", [ok_nonstream("完整", "stop")], mode="nonstream")
+    scenario("ns:max_tokens", [ok_nonstream("前半段", "max_tokens")], mode="nonstream")
+    scenario("ns:token_limit", [ok_nonstream("前半段", "token_limit")], mode="nonstream")
+    scenario("ns:length_content_none(thinking truncated)", [ok_nonstream(None, "length")], mode="nonstream")
+    scenario("ns:tool_calls", [ok_nonstream("", "tool_calls")], mode="nonstream")
+    scenario("ns:429_then_length", [err_response(429), ok_nonstream("前半段", "length")], mode="nonstream")
+    scenario("ns:403_msg_looks_transient", [err_response(403, "rate limit 429 timeout")], mode="nonstream")

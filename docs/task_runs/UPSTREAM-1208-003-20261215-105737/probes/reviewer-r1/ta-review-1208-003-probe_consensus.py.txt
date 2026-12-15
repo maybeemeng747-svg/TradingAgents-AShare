@@ -1,0 +1,44 @@
+"""Reviewer probe: a report whose body is empty (truncated during thinking) before vs after the notice."""
+import json
+import pytest
+
+import tradingagents.llm_clients.openai_client as oc
+from tradingagents.agents.managers.research_manager import _build_consensus_block
+from tradingagents.agents.utils.fundamental_integrity import evaluate_fundamental_integrity
+
+NOTICE = oc.TRUNCATED_NOTICE
+BULL = '<!-- VERDICT: {"direction": "看多", "reason": "up"} -->\n看多正文'
+BEAR = '<!-- VERDICT: {"direction": "看空", "reason": "down"} -->\n看空正文'
+KEYS = ["market_report", "sentiment_report", "news_report", "fundamentals_report", "smart_money_report", "volume_price_report", "game_theory_report"]
+
+
+def state(spec):
+    """spec: list per analyst: 'bull' | 'bear' | 'empty'"""
+    s = {}
+    for key, tag in zip(KEYS, spec):
+        s[key] = {"bull": BULL, "bear": BEAR, "empty": ""}[tag]
+    return s
+
+
+CASES = {
+    "6 bull + 1 empty": ["bull"] * 6 + ["empty"],
+    "4 bull + 2 bear + 1 empty": ["bull"] * 4 + ["bear"] * 2 + ["empty"],
+    "3 bull + 1 bear + 3 empty": ["bull"] * 3 + ["bear"] + ["empty"] * 3,
+    "2 bull + 5 empty": ["bull"] * 2 + ["empty"] * 5,
+    "2 bull + 1 bear + 4 empty": ["bull"] * 2 + ["bear"] + ["empty"] * 4,
+    "3 bear + 4 empty": ["bear"] * 3 + ["empty"] * 4,
+    "1 bull + 1 bear + 5 empty": ["bull"] + ["bear"] + ["empty"] * 5,
+}
+
+
+def test_consensus_before_after():
+    for name, spec in CASES.items():
+        before = _build_consensus_block(state(spec))
+        after = _build_consensus_block({k: (v + NOTICE if k in state(spec) and state(spec)[k] == "" else v) for k, v in state(spec).items()})
+        print("CONSENSUS " + json.dumps({"case": name, "before": before, "after": after, "changed": before != after}, ensure_ascii=False))
+
+
+def test_fundamentals_integrity_empty_vs_notice():
+    for label, text in (("empty", ""), ("notice_only", NOTICE)):
+        r = evaluate_fundamental_integrity(identity={}, period_facts=[], explanation_context={}, report_text=text)
+        print("FUNDINT " + json.dumps({"text": label, "is_valid": r.get("is_valid"), "n_blockers": len(r.get("blockers") or []), "weight_allowed": r.get("weight_allowed")}, ensure_ascii=False, default=str))

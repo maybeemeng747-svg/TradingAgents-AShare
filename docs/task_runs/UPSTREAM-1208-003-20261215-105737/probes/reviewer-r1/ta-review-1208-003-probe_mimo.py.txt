@@ -1,0 +1,35 @@
+import asyncio, json, os, socket
+from unittest.mock import AsyncMock, patch
+import httpx, pytest
+def _no_net(*a, **k): raise RuntimeError("probe: network access attempted")
+socket.socket.connect = _no_net; socket.socket.connect_ex = _no_net; socket.getaddrinfo = _no_net
+import tradingagents.llm_clients.openai_client as oc
+import tradingagents.llm_clients.rate_limiter as rl
+from tradingagents.llm_clients.mimo_client import MiMoClient
+
+def sse(*chunks): return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+def ev(delta, finish=None, model="mimo-v2.5"):
+    return {"id": "c1", "object": "chat.completion.chunk", "created": 1, "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+
+@pytest.mark.parametrize("model", ["mimo-v2.5", "mimo-v2.5-pro"])
+def test_mimo(model):
+    reqs = []
+    def handler(request):
+        reqs.append(1)
+        if len(reqs) == 1:
+            return httpx.Response(429, request=request, json={"error": {"message": "x"}})
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"},
+                              content=sse(ev({"role": "assistant", "content": "a"}), ev({"content": "b"}, "length")))
+    os.environ["TA_API_KEY"] = "offline-test-key"
+    prod = MiMoClient(model=model, base_url="https://example.invalid/v1").get_llm()
+    inst = type(prod)(model=prod.model_name, temperature=prod.temperature, max_retries=prod.max_retries, timeout=prod.request_timeout,
+                      base_url=prod.openai_api_base, api_key="offline-test-key",
+                      http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                      http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    sleep = AsyncMock()
+    async def run():
+        return [c.content async for c in inst.astream("x")]
+    with patch.object(rl.asyncio, "sleep", sleep):
+        chunks = asyncio.run(run())
+    print("MIMO " + json.dumps({"model": model, "class": type(prod).__name__, "prod_max_retries": prod.max_retries, "temperature": inst.temperature,
+                                "requests": len(reqs), "sleeps": [c.args[0] for c in sleep.call_args_list], "text": "".join(chunks)}, ensure_ascii=False), flush=True)

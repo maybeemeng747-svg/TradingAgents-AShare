@@ -1,0 +1,93 @@
+"""Reviewer mutation runner r2: one mutation at a time on a scratch copy, run the new test file, record which tests fail."""
+import json, os, re, subprocess, sys, time
+MUT = sys.argv[1]
+RL = os.path.join(MUT, "tradingagents/llm_clients/rate_limiter.py")
+OC = os.path.join(MUT, "tradingagents/llm_clients/openai_client.py")
+TS = os.path.join(MUT, "tests/test_upstream_1208_003_llm_resilience.py")
+ORIG = {p: open(p, encoding="utf-8").read() for p in (RL, OC, TS)}
+
+A_IF = '            if getattr(chunk, "content", None):\n                has_text = True\n'
+MARKED = '    marked = isinstance(content, str) and bool(content)\n    _log_truncation(model, finish_reason, marked)\n'
+MUTS = [
+ # ---- round 1 set (re-run on the final code) ----
+ ("M01 408/409 no longer retry", RL, '        if status_code in (408, 409):\n            return "connection"', '        if status_code in (408, 409):\n            return None'),
+ ("M02 retry also after first chunk", RL, '        yield first_chunk\n        async for chunk in stream:\n            yield chunk\n        return', '        yield first_chunk\n        try:\n            async for chunk in stream:\n                yield chunk\n        except Exception as e:\n            delay = _plan_retry(e, retries_done)\n            if delay is None:\n                raise\n            async for chunk in stream:\n                yield chunk\n        return'),
+ ("M03 never retry before first chunk", RL, '            delay = _plan_retry(e, retries_done)\n            if delay is None:\n                raise\n            await asyncio.sleep(delay)\n            continue', '            raise'),
+ ("M04 429 max_retries 3 -> 10", RL, '"429": {"max_retries": 3,', '"429": {"max_retries": 10,'),
+ ("M05 non-positive env value accepted", RL, '    if value >= 1:\n        return value\n', '    return value\n'),
+ ("M06 blank env not treated as unset", RL, '    if raw is None or not raw.strip():\n        return DEFAULT_MAX_CONCURRENT', '    if raw is None:\n        return DEFAULT_MAX_CONCURRENT'),
+ ("M07 env wins over explicit setting", RL, '    if _max_concurrent is not None:\n        return _max_concurrent\n    return _parse_max_concurrency(os.environ.get(ENV_MAX_CONCURRENCY))', '    return _parse_max_concurrency(os.environ.get(ENV_MAX_CONCURRENCY))'),
+ ("M08 message outranks status code", RL, '    status_code = getattr(error, "status_code", None)\n    if isinstance(status_code, int):', '    error_str0 = str(error).lower()\n    if "429" in error_str0 or "rate limit" in error_str0 or "timeout" in error_str0 or "connection" in error_str0:\n        status_code = None\n    else:\n        status_code = getattr(error, "status_code", None)\n    if isinstance(status_code, int):'),
+ ("M09 other 4xx classified 5xx", RL, '        if 500 <= status_code < 600:\n            return "5xx"\n        return None', '        return "5xx"'),
+ ("M10 408/409 classified timeout", RL, '            return "connection"\n        if 500 <= status_code < 600:', '            return "timeout"\n        if 500 <= status_code < 600:'),
+ ("M11 connection max_retries 1 -> 3", RL, '"connection": {"max_retries": 1,', '"connection": {"max_retries": 3,'),
+ ("M12 connection type checked before timeout type", RL, '    if isinstance(error, _TIMEOUT_ERROR_TYPES):\n        return "timeout"\n    if isinstance(error, _CONNECTION_ERROR_TYPES):\n        return "connection"', '    if isinstance(error, _CONNECTION_ERROR_TYPES):\n        return "connection"\n    if isinstance(error, _TIMEOUT_ERROR_TYPES):\n        return "timeout"'),
+ ("M13 config dropped on astream", RL, '        stream = ChatOpenAI.astream(llm_instance, input, config=config, **kwargs)', '        stream = ChatOpenAI.astream(llm_instance, input, **kwargs)'),
+ ("M14 empty stream raises", RL, '        except StopAsyncIteration:\n            return', '        except StopAsyncIteration:\n            raise RuntimeError("empty")'),
+ ("M15 no backoff sleep in astream", RL, '            await asyncio.sleep(delay)\n            continue', '            continue'),
+ ("M16 astream ignores finish_reason", OC, '                if metadata.get("finish_reason"):\n                    finish_reason = metadata["finish_reason"]', '                pass'),
+ ("M17 notice chunk without metadata", OC, '                yield AIMessageChunk(content=TRUNCATED_NOTICE, response_metadata=dict(last_metadata))', '                yield AIMessageChunk(content=TRUNCATED_NOTICE)'),
+ ("M18 truncation match is case sensitive", OC, '    return finish_reason.strip().lower() in _TRUNCATED_FINISH_REASONS', '    return finish_reason.strip() in _TRUNCATED_FINISH_REASONS'),
+ ("M19 stop counts as truncation", OC, '_TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "token_limit"})', '_TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "token_limit", "stop"})'),
+ ("M20 only last chunk finish_reason", OC, '                if metadata.get("finish_reason"):\n                    finish_reason = metadata["finish_reason"]', '                finish_reason = metadata.get("finish_reason")'),
+ ("M21 truncation not logged (invoke path)", OC, MARKED, '    marked = isinstance(content, str) and bool(content)\n'),
+ ("M22 ainvoke does not flag", OC, '        result = await ainvoke_with_retry(self, input, config=config, **kwargs)\n        _mark_truncated(result, self.model_name)', '        result = await ainvoke_with_retry(self, input, config=config, **kwargs)'),
+ ("M23 test double uses SDK default retries", TS, '        "max_retries": 0,', '        "max_retries": 2,'),
+ ("M24 production get_llm max_retries=0 -> 2", OC, '        llm_kwargs["max_retries"] = 0', '        llm_kwargs["max_retries"] = 2'),
+ ("M25 notice mentions a gate keyword", OC, 'TRUNCATED_NOTICE = "\\n\\n【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。"', 'TRUNCATED_NOTICE = "\\n\\n【输出被截断】数据不足，输出被截断。"'),
+ ("M26 astream does not flag at all", OC, '        if _is_truncated(finish_reason):\n            _log_truncation(self.model_name, finish_reason, has_text)', '        if False:\n            _log_truncation(self.model_name, finish_reason, has_text)'),
+ ("M27 no connection message patterns", RL, '    if any(pattern in error_str for pattern in _CONNECTION_MESSAGE_PATTERNS):\n        return "connection"', '    pass'),
+ ("M28 async semaphore ignores env", RL, '                _max_concurrent = _resolve_max_concurrent()\n', '                _max_concurrent = DEFAULT_MAX_CONCURRENT\n'),
+ ("M29 invalid env value not warned", RL, '    _logger.warning(\n        f"[RateLimiter] Invalid {ENV_MAX_CONCURRENCY}={raw.strip()[:40]!r}, "', '    _logger.debug(\n        f"[RateLimiter] Invalid {ENV_MAX_CONCURRENCY}={raw.strip()[:40]!r}, "'),
+ ("M30 sync invoke does not flag", OC, '        result = invoke_with_retry(self, input, config=config, **kwargs)\n        _mark_truncated(result, self.model_name)', '        result = invoke_with_retry(self, input, config=config, **kwargs)'),
+ ("M21b truncation not logged (astream path)", OC, '            _log_truncation(self.model_name, finish_reason, has_text)\n', ''),
+ # ---- round 2 additions: the rework itself ----
+ ("N01 has_text always True", OC, A_IF, '            has_text = True\n'),
+ ("N02 marked = isinstance(content, str) (empty str flagged)", OC, MARKED, '    marked = isinstance(content, str)\n    _log_truncation(model, finish_reason, marked)\n'),
+ ("N03 drop write-back of _max_concurrent", RL, '                _max_concurrent = _resolve_max_concurrent()\n                _async_semaphore = asyncio.Semaphore(_max_concurrent)', '                _async_semaphore = asyncio.Semaphore(_resolve_max_concurrent())'),
+ ("N04 invoke log always says marked", OC, '    _log_truncation(model, finish_reason, marked)\n', '    _log_truncation(model, finish_reason, True)\n'),
+ ("N05 astream log always says marked", OC, '            _log_truncation(self.model_name, finish_reason, has_text)\n', '            _log_truncation(self.model_name, finish_reason, True)\n'),
+ ("N06 has_text always False", OC, A_IF, '            pass\n'),
+ ("N07 empty string counts as text", OC, '            if getattr(chunk, "content", None):\n', '            if getattr(chunk, "content", None) is not None:\n'),
+ ("N08 async semaphore created without the lock", RL, '        with _semaphore_lock:\n            if _async_semaphore is None:\n', '        if True:\n            if _async_semaphore is None:\n'),
+ ("N09 write-back stores the default", RL, '                _max_concurrent = _resolve_max_concurrent()\n', '                _max_concurrent = DEFAULT_MAX_CONCURRENT\n'),
+ ("N10 marked = bool(content) (list content flagged too)", OC, MARKED, '    marked = bool(content)\n    _log_truncation(model, finish_reason, marked)\n'),
+ ("N11 log tail swapped", OC, '    tail = "已在正文末尾标注" if marked else "未在正文标注（正文为空或不是纯文本）"', '    tail = "未在正文标注（正文为空或不是纯文本）" if marked else "已在正文末尾标注"'),
+ ("N12 notice appended even when body is whitespace-only is NOT guarded (mutation: strip check added)", OC, MARKED, '    marked = isinstance(content, str) and bool(content.strip())\n    _log_truncation(model, finish_reason, marked)\n'),
+ # ---- round 2 additions: discriminating power of the real-library error tests ----
+ ("N14 5xx not retried", RL, '        if 500 <= status_code < 600:\n            return "5xx"', '        if 500 <= status_code < 600:\n            return None'),
+ ("N16 connection error types not retried", RL, '    if isinstance(error, _CONNECTION_ERROR_TYPES):\n        return "connection"\n', ''),
+ ("N18 connection retry uses the 429 budget", RL, '"connection": {"max_retries": 1, "base_delay": 2.0,', '"connection": {"max_retries": 1, "base_delay": 1.0,'),
+ ("N20 real-lib double built with max_retries unset", TS, '        "max_retries": 0,\n', ''),
+ ("N21 thinking_only double actually writes text", TS, 'deltas = ({"role": "assistant", "reasoning_content": "想了很久，还没开始写"},)', 'deltas = ({"role": "assistant", "content": "想了很久，还没开始写"},)'),
+ ("N22 real-lib retry test does not look at requests", TS, '        assert len(provider.requests) == 2\n        assert "".join(chunk.content for chunk in chunks).endswith("前半段后半段" + oc.TRUNCATED_NOTICE)\n        sleep.assert_called_once()', '        assert "".join(chunk.content for chunk in chunks).endswith("前半段后半段" + oc.TRUNCATED_NOTICE)\n        sleep.assert_called_once()'),
+ ("N23 consensus assertion removed from the empty-report test", TS, '        assert _build_consensus_block({"market_report": report, **others}) == _build_consensus_block(dict(others))\n', ''),
+ ("N24 report==\"\" assertion removed from the empty-report test", TS, '        assert report == ""\n', ''),
+]
+
+def restore():
+    for p, s in ORIG.items():
+        open(p, "w", encoding="utf-8").write(s)
+
+FAILED_RE = re.compile(r"^FAILED (\S+)", re.M)
+results = []
+for name, path, old, new in MUTS:
+    restore()
+    src = ORIG[path]
+    if old not in src:
+        results.append({"mut": name, "status": "NOT_APPLIED"}); continue
+    if src.count(old) != 1:
+        results.append({"mut": name, "status": f"AMBIGUOUS x{src.count(old)}"}); continue
+    open(path, "w", encoding="utf-8").write(src.replace(old, new))
+    t0 = time.time()
+    r = subprocess.run(["bash", "scripts/isolated_pytest.sh", "tests/test_upstream_1208_003_llm_resilience.py", "-q", "--no-header", "-W", "ignore", "--tb=no"],
+                       cwd=MUT, env={**os.environ, "PYTHON": "/Users/maybee/TradingAgents-AShare/.venv/bin/python"}, capture_output=True, text=True)
+    out = r.stdout + r.stderr
+    failed = sorted(set(m.group(1).replace("tests/test_upstream_1208_003_llm_resilience.py::", "") for m in FAILED_RE.finditer(out)))
+    last = [l for l in out.strip().splitlines() if l.strip()][-1] if out.strip() else ""
+    results.append({"mut": name, "status": "KILLED" if r.returncode != 0 else "SURVIVED", "failed": failed[:8], "n_failed": len(failed), "last": last[:80], "secs": round(time.time() - t0, 1)})
+restore()
+print("MUTSUMMARY " + json.dumps({"total": len(results), "killed": sum(1 for x in results if x["status"] == "KILLED"),
+                                  "not_killed": [x["mut"] for x in results if x["status"] != "KILLED"]}, ensure_ascii=False))
+for x in results:
+    print("MUT " + json.dumps(x, ensure_ascii=False))
