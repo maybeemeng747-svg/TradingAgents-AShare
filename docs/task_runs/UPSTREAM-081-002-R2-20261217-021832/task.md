@@ -78,4 +78,4 @@
 - 未覆盖：热更新没有实测（React 18.3.1 下用 Suspense 隐藏再现模拟不出副作用重跑，只有按代码的推理）；任务已失效与已完成两种状态下“恢复提示恰好一条”没有用例断言，只有复审员的探针数到 1 条；没有真实浏览器，没有跑 `npm run build`。
 - 复审员自己报告的过程偏差：探针里有一条断言起初写错（把 `clearSession()` 留下的欢迎消息也数了进去），改正后通过；变异脚本有两次匹配串没对上，断言在写文件之前触发，组件文件没有被写坏（每步之后都核对了指纹）。
 - 入库：`write-status` 记为 done；`round1/`、`round2/` 的整文件副本去掉，只留指纹与说明。
-- 入库记录：__LANDING__
+- 入库记录：提交 `decc180`（本地，未 push；HEAD 比 `myfork/local/tradingagents-custom` 多 10 个提交）。暂存的两个前端文件与第 2 轮复审前的范围指纹逐字节相同（`subagent_guard.py index` 对照 `scope-before-review-r2.txt`，DIGEST `32c89436…`；其余 48 个暂存路径都是文档与运行档案，其中 `proto/` 下两份原始输出在入库前去掉了末尾的空行，内容没有别的改动）；`release` 无下游、未写入 TASKS.md。入库后只读核对：HEAD `decc180`，`git show HEAD:` 的两个文件指纹与复审时相同（`5dd6e7d1…`、`a6da4361…`），工作树里只剩两个别人留下的未跟踪文件（`status-after-landing.txt`）。前端：开发版在下一次热更新或刷新后生效，后端与调度器不受影响。
