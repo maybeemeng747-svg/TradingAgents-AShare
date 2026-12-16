@@ -33,6 +33,7 @@
 - 范围外的产品观察，主会话 03:46 只读核实后立了 proposed 卡 `UPSTREAM-1217-001`（拟 P2，待孟定）：`_text_has_conflict` 的第一个模式 `(?:冲突|矛盾|不一致)` 命中执行质检块里系统自己写的“- 冲突检查：未发现明显执行时点冲突。”（`trade_setup.py` 第 1158 行）。只读探针：`_text_has_conflict` 对这一句返回 True；`compute_wait_reason_codes` 在中性、未持仓、WAIT 的情形下带这个标记返回 `['CONFLICT']`、不带返回 `['NORMAL_NO_DATA']`。调用方两处（`_extract_decision_semantics`、`api/services/report_service.py` 补算原因码的那一段）；`readiness_score.py` 的 `_CONFLICT_PATTERNS` 第一条是同一个写法，那段文字里有没有质检块没有核实。
 - 复审员另报告的：`/tmp` 下有 11 个 2026-12-15 的 `ta-isolated.*` 目录（都是 96 字节以下的空壳，不是本次产生的，主会话没有动）；`tests/__pycache__/` 下有实现工落地后留下的 pyc（git 忽略的路径）；`round1/` 里的整文件副本若保留，600584.SH 的测试文本会在版本库里出现两份。
 - 入库：`write-status` 记为 done；`round1/` 的整文件副本去掉，只留指纹与说明（五份样本已在 `tests/fixtures/decision_replay/`，测试文件本身已入库）。
+- 入库记录：提交 `1980633`（本地，未 push；HEAD 比 `myfork/local/tradingagents-custom` 多 12 个提交）。暂存的六个文件与派复审前的范围指纹逐字节相同（`subagent_guard.py index` 对照 `scope-before-review-r1.txt`，DIGEST `8452d0ea…`，输出在 `index-guard.txt`；其余 24 个暂存路径都是文档与运行档案，其中 `proto/fixture-mutations-r1.txt` 是原始输出，入库前去掉了三行末尾的空白，内容没有别的改动）；`release` 无下游、未写入 TASKS.md；`task_dependency_resolver.py dry-run`（在临时副本上跑）无阻断问题，两张新卡没有被列为元数据无效。入库后只读核对（03:49）：HEAD `1980633`，`git show HEAD:` 的六个文件指纹与复审时相同，工作树里只剩两个别人留下的未跟踪文件（`status-after-landing.txt`）。只改测试与测试样本，线上行为不变，后端与调度器不用重启。
 
 ## 4. 实现工落地与守卫（2026-12-17 03:20 至 03:23）
 
