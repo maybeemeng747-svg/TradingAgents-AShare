@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 prototype patch, round 4 (third fix round, approved by 孟 2026-12-16).
+
+Round-3 review P2: the round-2 lookahead dropped real action words whose explanation
+begins with a digit or an ASCII letter ("**SELL**-5%止损", "**SELL**-ATR止损").
+Shape verified by the reviewer in a throwaway copy: digits no longer continue the
+word; the hyphen branch removes only an ASCII run that is not followed by a
+non-ASCII character. Relative to HEAD the lookahead still only removes matches.
+
+Usage: python patch_proto_r4.py <copy_root>. The old text must occur exactly once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+SP = "tradingagents/graph/signal_processing.py"
+
+OLD = '''        # [UPSTREAM-1208-004] debate_and_rating_parsing: markdown closing asterisks belong inside the lookahead —
+        # "**Sell**-off" must not read as SELL while "**Sell**" still does.
+        # Consuming them first would let the regex backtrack from "**" to "*"
+        # and match again. A hyphen after the asterisks continues the word only
+        # before an ASCII letter or digit, so "**SELL**-退出" still reads as SELL.
+        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}"
+            rf"(?!\\*{{0,2}}(?:[A-Z0-9_]|-[A-Z0-9]))(?!-)"
+        )
+'''
+
+NEW = '''        # [UPSTREAM-1208-004] debate_and_rating_parsing: markdown closing asterisks belong inside the lookahead —
+        # "**Sell**-off" must not read as SELL while "**Sell**" still does.
+        # Consuming them first would let the regex backtrack from "**" to "*"
+        # and match again. What follows the asterisks ends the word only when it
+        # is a letter or underscore, or a hyphen and an ASCII run that is not
+        # followed by a non-ASCII character: "**SELL**-ATR止损", "**BUY**2成仓"
+        # and "**SELL**-退出" still read as actions, "**Buy**-limit" does not.
+        pattern = re.compile(
+            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}"
+            rf"(?![A-Z0-9_])(?!\\*{{0,2}}(?:[A-Z_]|(?=-[A-Z])(?!-[A-Z0-9]*[^\\x00-\\x7F])))(?!-)"
+        )
+'''
+
+path = ROOT / SP
+text = path.read_text(encoding="utf-8")
+found = text.count(OLD)
+assert found == 1, f"{SP}: expected 1 occurrence, found {found}"
+path.write_text(text.replace(OLD, NEW), encoding="utf-8")
+print("1208-004 r4 prototype patch applied to", ROOT)

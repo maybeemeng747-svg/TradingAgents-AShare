@@ -269,6 +269,29 @@ def update_debate_state_with_payload(
     return new_state
 
 
+# [UPSTREAM-1208-004] debate_and_rating_parsing
+def history_without_current(history: Any, current_response: Any) -> str:
+    """The debate history for a prompt that also renders ``current_response``.
+
+    ``update_debate_state_with_payload`` appends the latest argument to
+    ``history`` and stores that same argument as ``current_response``. A prompt
+    showing both would show the latest argument twice, so drop it from the
+    history when it is the history's tail; anything else is returned as is.
+    """
+    text = str(history or "")
+    stripped = text.rstrip()
+    current = str(current_response or "").strip()
+    # Only a whole trailing argument counts: arguments are joined with a
+    # newline, so a match that begins mid-line is a coincidence, not the
+    # current response.
+    if not current or not stripped.endswith(current):
+        return text
+    head = stripped[: len(stripped) - len(current)]
+    if head and not head.endswith("\n"):
+        return text
+    return head.rstrip("\n")
+
+
 def _append_history(history: Any, argument: str) -> str:
     existing = str(history or "").strip()
     if not existing:

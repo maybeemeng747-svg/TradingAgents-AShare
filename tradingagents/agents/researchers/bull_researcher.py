@@ -9,6 +9,7 @@ from tradingagents.agents.utils.context_utils import build_prompt_context_block
 from tradingagents.agents.utils.debate_utils import (
     format_claim_subset_for_prompt,
     format_claims_for_prompt,
+    history_without_current,
     update_debate_state_with_payload,
 )
 
@@ -49,7 +50,7 @@ def create_bull_researcher(llm, memory):
             news_report=news_report,
             fundamentals_report=fundamentals_report,
             volume_price_report=volume_price_report,
-            history=history,
+            history=history_without_current(history, current_response),  # [UPSTREAM-1208-004] debate_and_rating_parsing
             current_response=current_response,
             past_memory_str=past_memory_str,
             focus_claims_text=format_claim_subset_for_prompt(claims, focus_claim_ids),

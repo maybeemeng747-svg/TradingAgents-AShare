@@ -221,8 +221,16 @@ def _iter_keyword_occurrences(snippet: str, keyword: str):
         # BUY/SELL are action tokens only when they stand alone. Without the
         # bounded match, prose such as "buyback" or "sell-side rating" can
         # override a structured VERDICT.
+        # [UPSTREAM-1208-004] debate_and_rating_parsing: markdown closing asterisks belong inside the lookahead —
+        # "**Sell**-off" must not read as SELL while "**Sell**" still does.
+        # Consuming them first would let the regex backtrack from "**" to "*"
+        # and match again. What follows the asterisks ends the word only when it
+        # is a letter or underscore, or a hyphen and an ASCII run that is not
+        # followed by a non-ASCII character: "**SELL**-ATR止损", "**BUY**2成仓"
+        # and "**SELL**-退出" still read as actions, "**Buy**-limit" does not.
         pattern = re.compile(
-            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}(?![A-Z0-9_-])"
+            rf"(?<![A-Z0-9_-]){re.escape(keyword.upper())}"
+            rf"(?![A-Z0-9_])(?!\*{{0,2}}(?:[A-Z_]|(?=-[A-Z])(?!-[A-Z0-9]*[^\x00-\x7F])))(?!-)"
         )
         for match in pattern.finditer(snippet.upper()):
             yield match.start(), match.end()

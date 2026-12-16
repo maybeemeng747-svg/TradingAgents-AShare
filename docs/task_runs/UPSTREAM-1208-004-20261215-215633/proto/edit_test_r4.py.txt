@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1208-004 test edits, round 4 (third fix round, approved by 孟 2026-12-16).
+
+Usage: python edit_test_r4.py <path to tests/test_upstream_1208_004_debate_and_rating_parsing.py>
+Every replacement asserts the old text occurs exactly once. Input is the round-3 test file.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1]).resolve()
+text = path.read_text(encoding="utf-8")
+
+
+def rep(old: str, new: str) -> None:
+    global text
+    found = text.count(old)
+    assert found == 1, f"expected 1 occurrence, found {found}:\n{old}"
+    text = text.replace(old, new)
+
+
+# ── 1. module docstring ──
+
+start = text.index('"""')
+end = text.index('"""', start + 3) + 3
+text = '''"""[UPSTREAM-1208-004] debate_and_rating_parsing — 辩论历史重复注入与评级解析边界。
+
+1. 边界表（表驱动）：本卡只改变英文串的结果——动作词后面是（一到两个 markdown 收尾
+   星号，再接字母或下划线；或再接连字符、字母和一串 ASCII 字母数字，且这一串后面不
+   是汉字）时不再算动作。表里八行变了：三行是把更长的英文单词误读成了动作（“Sell-
+   off”“Buyback”“SELL*condition”），五行是动作词后面跟纯英文、纯 ASCII 的注释
+   （“BUY-limit”“SELL-exit”“BUY-to-cover”“BUY-T+1”“SELL-exit(减仓离场)”），这类
+   注释与更长的英文单词靠规则分不开。最后一行写明了代价（标在 TRADEOFF_TEXTS 里）：
+   注释后面紧跟 ASCII 字符、句子后面另有让三层语义读出方向的词时，决策路径答
+   UNKNOWN、三层语义仍读出方向。星号或连字符后面是数字、或 ASCII 这一串后面是汉字
+   的说明文字（“**SELL**-5%止损”“**SELL**-ATR止损”“**BUY**2成仓”），以及连字符后面
+   是空格或括号的，读数与改动前相同（第 2、3 轮独立复审）。其余每一行都锁住改动前的
+   行为——否定句、条件句、名词短语、词内出现的英文动作词，以及第 1 轮独立复审点名
+   的那些叙述句（“评级由买入下调至中性”“没有强烈买入”“**卖出**压力较大”）。卡上
+   点名的中文评级语句（“最终评级：买入”“强烈买入”）不在本卡里认出来：真实结论里
+   没有它们，认出来会把叙述句读成动作。标在 KNOWN_WEAK_TEXTS 里的行锁的是本卡之前
+   就有的错读或两条路径的矛盾，不代表认可。
+2. 变了的行里，取舍那一行之外三层语义与决策一致，都读不出动作；取舍那一行钉住的是
+   两条路径不一致这件事本身。
+3. 加粗动作词后面直接跟说明文字的 20 句（连字符后接汉字；连字符后接数字，或接英文
+   字母再接汉字；星号后直接接数字），改动前后读数相同，三层语义与决策一致（第 2、3
+   轮独立复审）。
+4. 英文动作词的边界：相对改动前形状的逐字符对照（不新增匹配，去掉的恰好是一类）。
+5. 评级语句与加粗动作词不绕过系统动作、强动作门禁与持仓层。
+6. 辩论历史：传给模板的 history 不再带 current_response 那一条；真实的多头、空头
+   节点渲染出的提示词里最新一条发言只出现一次（中文与英文模板），两个节点返回的
+   状态都仍带着完整的历史。
+"""''' + text[end:]
+
+# ── 2. table rows: changed ──
+
+rep(
+    '''    ("BUY-WINDOW", "UNKNOWN", False),
+    ("最终建议：不建议**BUY**-limit", "UNKNOWN", True),
+    # a bold action word whose hyphen introduces its explanation (round-2 review): the
+    # hyphen continues the word only before an ASCII letter or digit, so these read
+    # exactly as before this card
+''',
+    '''    ("BUY-WINDOW", "UNKNOWN", False),
+    # changed: a note in pure English or pure ASCII after a bold action word. No rule
+    # without a word list can tell it from a longer English word ("**Sell**-off").
+    ("最终建议：不建议**BUY**-limit", "UNKNOWN", True),
+    ("最终建议：**SELL**-exit", "UNKNOWN", True),
+    ("**BUY**-to-cover", "UNKNOWN", True),
+    ("**BUY**-T+1", "UNKNOWN", True),
+    # changed, and the price of it (TRADEOFF_TEXTS): a pure-ASCII note, an ASCII
+    # character, then words that give the 3-layer semantics a direction — the decision
+    # path answers UNKNOWN while the semantics still read SELL. Before this card both
+    # read SELL.
+    ("最终建议：**SELL**-exit(减仓离场)", "UNKNOWN", True),
+    # a bold action word whose hyphen introduces its explanation (round-2 review): the
+    # hyphen continues the word only before an ASCII letter, and only when the ASCII run
+    # is not followed by a Chinese character; these read exactly as before this card
+''',
+)
+
+# ── 3. table rows: unchanged explanations (round-3 review) and one more known weakness ──
+
+rep(
+    '''    ("建议：SELL - 退出", "SELL", False),
+    # known weakness, older than this card: without the bold and without a space the
+    # same line is not read at all
+    ("建议：SELL-退出", "UNKNOWN", False),
+''',
+    '''    ("建议：SELL - 退出", "SELL", False),
+    # round-3 review: the explanation begins with a digit, or with an ASCII letter and
+    # goes on in Chinese — read exactly as before this card
+    ("最终建议：**SELL**-5%止损", "SELL", False),
+    ("**BUY**2成仓", "BUY", False),
+    ("建议：**SELL**5%止损", "SELL", False),
+    ("最终建议：**BUY**-20日线上方分批", "BUY", False),
+    ("**HOLD**-3个月", "HOLD", False),
+    ("最终建议：**SELL**-ATR止损", "SELL", False),
+    ("**BUY**-MA20上方", "BUY", False),
+    ("动作：**BUY**-A股", "BUY", False),
+    ("**HOLD**-Q3财报后", "HOLD", False),
+    ("最终建议：**SELL**-5%止损，减仓离场", "SELL", False),
+    ("## 风控结论\\n**最终交易决策：**SELL**-ATR止损（已持仓按减仓处理）**", "SELL", False),
+    ("最终建议：**SELL**-exit，减仓离场", "SELL", False),
+    ("最终建议：不建议**BUY**-MA20追入", "HOLD", False),
+    ("最终建议：不建议**BUY**-2成仓追高", "HOLD", False),
+    # known weakness, older than this card: without the bold and without a space the
+    # same line is not read at all
+    ("建议：SELL-退出", "UNKNOWN", False),
+    ("建议：SELL-5%止损", "UNKNOWN", False),
+''',
+)
+
+# ── 4. the module-level sets ──
+
+rep(
+    r'''KNOWN_WEAK_TEXTS = {
+    "建议：SELL-退出",  # a real action that is not read (fail-closed)
+''',
+    r'''KNOWN_WEAK_TEXTS = {
+    "建议：SELL-退出",  # a real action that is not read (fail-closed)
+    "建议：SELL-5%止损",  # the same line without the bold is not read either
+''',
+)
+
+rep(
+    r'''    "长期看多，但当前建议减持",  # decision SELL, 3-layer semantics 偏多/HOLD/BUY
+}
+''',
+    r'''    "长期看多，但当前建议减持",  # decision SELL, 3-layer semantics 偏多/HOLD/BUY
+}
+# This card's accepted trade-off, pinned: rows where the decision path and the 3-layer
+# semantics disagree because of it. Telling the note from a longer English word would
+# take a word list; the real conclusions contain neither.
+TRADEOFF_TEXTS = {"最终建议：**SELL**-exit(减仓离场)"}
+''',
+)
+
+rep(
+    r'''# Action words whose hyphen or bracket introduces the explanation; unchanged by this card
+HYPHEN_EXPLANATION_TEXTS = (
+''',
+    r'''# The class the lookahead removes after a keyword: one or two closing asterisks, then a
+# letter or underscore, or "-" and an ASCII letter run that is not followed by a non-ASCII
+# character. Shared by the table's self-check and the character-by-character comparison.
+REMOVED_AFTER_KEYWORD = re.compile(r"^\*{1,2}(?:[A-Z_]|-[A-Z][A-Z0-9]*(?![A-Z0-9])(?![^\x00-\x7F]))")
+
+
+def _after_keyword(text: str) -> str:
+    """The text after the first standalone English action word, upper-cased."""
+    match = re.search(r"(?<![A-Za-z0-9_-])(?:BUY|SELL|HOLD)", text, re.IGNORECASE)
+    assert match, text
+    return text[match.end():].upper()
+
+
+# Action words whose hyphen or bracket introduces the explanation; unchanged by this card
+HYPHEN_EXPLANATION_TEXTS = (
+''',
+)
+
+rep(
+    r'''    "建议：**SELL**（退出）",
+    "建议：SELL - 退出",
+)
+''',
+    r'''    "建议：**SELL**（退出）",
+    "建议：SELL - 退出",
+)
+# Round-3 review: the explanation begins with a digit, or with an ASCII letter and goes on
+# in Chinese; unchanged by this card
+ASCII_EXPLANATION_TEXTS = (
+    "最终建议：**SELL**-5%止损",
+    "**BUY**2成仓",
+    "建议：**SELL**5%止损",
+    "最终建议：**BUY**-20日线上方分批",
+    "**HOLD**-3个月",
+    "最终建议：**SELL**-ATR止损",
+    "**BUY**-MA20上方",
+    "动作：**BUY**-A股",
+    "**HOLD**-Q3财报后",
+    "最终建议：**SELL**-5%止损，减仓离场",
+    "## 风控结论\n**最终交易决策：**SELL**-ATR止损（已持仓按减仓处理）**",
+    "最终建议：**SELL**-exit，减仓离场",
+    "最终建议：不建议**BUY**-MA20追入",
+    "最终建议：不建议**BUY**-2成仓追高",
+)
+EXPLANATION_TEXTS = HYPHEN_EXPLANATION_TEXTS + ASCII_EXPLANATION_TEXTS
+''',
+)
+
+# ── 5. the table's self-checks ──
+
+rep(
+    '''    def test_only_the_english_rows_behind_closing_asterisks_change(self):
+        assert CHANGED_TEXTS == {
+            "建议：**Sell**-off risk remains elevated",
+            "**Buy**back announced",
+            "SELL*condition",
+            "最终建议：不建议**BUY**-limit",
+        }
+        # every changed row: the keyword, one or two closing asterisks, then a word
+        # character — a longer English word, or an English compound ("BUY-limit")
+        # that no boundary rule can tell from an action word with its explanation
+        assert all(re.search(r"[A-Z]{2,4}\\*{1,2}-?[A-Z0-9]", text.upper()) for text in CHANGED_TEXTS)
+''',
+    '''    def test_only_the_english_rows_behind_closing_asterisks_change(self):
+        assert CHANGED_TEXTS == {
+            "建议：**Sell**-off risk remains elevated",
+            "**Buy**back announced",
+            "SELL*condition",
+            "最终建议：不建议**BUY**-limit",
+            "最终建议：**SELL**-exit",
+            "**BUY**-to-cover",
+            "**BUY**-T+1",
+            "最终建议：**SELL**-exit(减仓离场)",
+        }
+        # every changed row sits in the class the lookahead removes: a longer English
+        # word, or a note in pure ASCII that no rule without a word list can tell from it
+        assert all(REMOVED_AFTER_KEYWORD.match(_after_keyword(text)) for text in CHANGED_TEXTS)
+        # an action word followed by its explanation never sits in that class
+        for text in EXPLANATION_TEXTS:
+            assert not REMOVED_AFTER_KEYWORD.match(_after_keyword(text)), text
+        # the trade-off rows are changed rows
+        assert TRADEOFF_TEXTS <= CHANGED_TEXTS
+''',
+)
+
+rep(
+    '''                    assert text in KNOWN_WEAK_TEXTS, (has_position, text)
+''',
+    '''                    assert text in KNOWN_WEAK_TEXTS or text in TRADEOFF_TEXTS, (has_position, text)
+''',
+)
+
+rep(
+    '''class TestTheChangedRowsReadNoActionAnywhere:
+    @pytest.mark.parametrize("text", sorted(CHANGED_TEXTS), ids=sorted(CHANGED_TEXTS))
+    def test_semantics_agree_with_the_decision(self, text):
+        for has_position in (None, True, False):
+            semantics = _extract_decision_semantics(text, has_position=has_position)
+            assert semantics.execution_action in {"HOLD", "WAIT"}, (has_position, semantics.execution_action)
+            # the keyword path answers UNKNOWN when it reads no action; a flat account maps that to HOLD
+            assert _extract_decision_keyword(text, has_position=has_position) == ("HOLD" if has_position is False else "UNKNOWN")
+''',
+    '''class TestTheChangedRowsReadNoActionAnywhere:
+    @pytest.mark.parametrize("text", sorted(CHANGED_TEXTS - TRADEOFF_TEXTS), ids=sorted(CHANGED_TEXTS - TRADEOFF_TEXTS))
+    def test_semantics_agree_with_the_decision(self, text):
+        for has_position in (None, True, False):
+            semantics = _extract_decision_semantics(text, has_position=has_position)
+            assert semantics.execution_action in {"HOLD", "WAIT"}, (has_position, semantics.execution_action)
+            # the keyword path answers UNKNOWN when it reads no action; a flat account maps that to HOLD
+            assert _extract_decision_keyword(text, has_position=has_position) == ("HOLD" if has_position is False else "UNKNOWN")
+
+    @pytest.mark.parametrize("text", sorted(TRADEOFF_TEXTS), ids=sorted(TRADEOFF_TEXTS))
+    def test_the_trade_off_row_disagrees_with_the_semantics(self, text):
+        # the documented price: no action on the decision path, SELL on the semantics path
+        for has_position in (None, True):
+            assert _extract_decision_keyword(text, has_position=has_position) == "UNKNOWN"
+            assert _extract_decision_semantics(text, has_position=has_position).decision == "SELL"
+        assert _extract_decision_keyword(text, has_position=False) == "HOLD"
+''',
+)
+
+rep(
+    r'''        # a real action that is not read at all
+        assert _extract_decision_keyword("建议：SELL-退出") == "UNKNOWN"
+''',
+    r'''        # a real action that is not read at all
+        assert _extract_decision_keyword("建议：SELL-退出") == "UNKNOWN"
+        assert _extract_decision_keyword("建议：SELL-5%止损") == "UNKNOWN"
+''',
+)
+
+# ── 6. the explanation rows: decision and the three layers ──
+
+rep(
+    '''class TestActionWordFollowedByAHyphenStillReadsAsAction:
+    """Round-2 review: looking through the closing asterisks must not swallow a real
+    action word whose hyphen introduces its explanation."""
+
+    @pytest.mark.parametrize("text", HYPHEN_EXPLANATION_TEXTS, ids=HYPHEN_EXPLANATION_TEXTS)
+''',
+    '''class TestActionWordFollowedByItsExplanationStillReadsAsAction:
+    """Rounds 2 and 3: looking through the closing asterisks must not swallow a real
+    action word followed by its explanation — after a hyphen, right after the asterisks,
+    beginning with a digit or an ASCII letter."""
+
+    @pytest.mark.parametrize("text", EXPLANATION_TEXTS, ids=EXPLANATION_TEXTS)
+''',
+)
+
+# ── 7. ASCII boundary cases ──
+
+rep(
+    '''    ("**BUY**-limit", "BUY", []),
+    ("建议：SELL-退出", "SELL", []),
+]
+''',
+    '''    ("**BUY**-limit", "BUY", []),
+    ("**SELL**-exit now", "SELL", []),
+    ("**BUY**-T+1", "BUY", []),
+    ("**SELL**-ATR止损", "SELL", [2]),
+    ("**BUY**2成仓", "BUY", [2]),
+    ("**SELL**-5%止损", "SELL", [2]),
+    ("**SELL**-exit，减仓", "SELL", [2]),
+    ("建议：SELL-退出", "SELL", []),
+]
+''',
+)
+
+# ── 8. the character-by-character comparison ──
+
+rep(
+    '''class TestTheLookaheadOnlyRemovesMatchesBehindClosingAsterisks:
+    """Compared with the pattern before this card, character by character: no match is
+    added, and the only matches removed are keyword + one or two asterisks + a word
+    character, or + "-" and an ASCII letter or digit."""
+
+    PREFIXES = ("", " ", "：", "**", "退", "**最终交易决策：**", "A", "-", "_", "0")
+    SUFFIX_CHARS = "*-_A0退，()"
+    REMOVED = re.compile(r"^\\*{1,2}(?:[A-Z0-9_]|-[A-Z0-9])")
+    LONGER_SUFFIXES = ("***-off", "***-退出", "**-OFF", "**-退出", "-off", "-退出", "** -off")
+''',
+    '''class TestTheLookaheadOnlyRemovesMatchesBehindClosingAsterisks:
+    """Compared with the pattern before this card, character by character: no match is
+    added, and the only matches removed are keyword + one or two asterisks + a letter or
+    underscore, or + "-" and an ASCII letter run that is not followed by a non-ASCII
+    character."""
+
+    PREFIXES = ("", " ", "：", "**", "退", "**最终交易决策：**", "A", "-", "_", "0")
+    SUFFIX_CHARS = "*-_Aa0退，()+"
+    REMOVED = REMOVED_AFTER_KEYWORD
+    LONGER_SUFFIXES = (
+        "***-off", "***-退出", "**-OFF", "**-退出", "-off", "-退出", "** -off",
+        "-ATR止损", "-MA20上方", "5%止损", "2成仓", "-Q3财报后", "-T+1", "-to-cover now", "-exit，减仓",
+    )
+''',
+)
+
+rep(
+    '''        assert removed == (bool(old) and bool(self.REMOVED.match(suffix))), (keyword, prefix, suffix)
+''',
+    '''        assert removed == (bool(old) and bool(self.REMOVED.match(suffix.upper()))), (keyword, prefix, suffix)
+''',
+)
+
+path.write_text(text, encoding="utf-8")
+print("r4 test edits applied to", path)

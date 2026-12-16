@@ -85,3 +85,27 @@
 - 给孟的三个选项：(A) 授权再修一轮——按复审员验证过的形状改前瞻（一处正则）、补表与逐字符对照的判据，再派第 4 轮复审；(B) 把英文边界拆出去另立卡，这张卡只留历史去重（三轮都核实成立），仍要再派一轮复审确认缩小后的 diff；(C) 其它。
 - 顺带立了两张 proposed 卡：`UPSTREAM-1216-001`（风险辩论一侧的重复注入）、`UPSTREAM-1216-002`（决策关键词路径的三条已知弱点）；批次表里 003、004 两行的状态对齐（003 早已入库，表里还写着 ready）。
 - 收尾：候选改动的三份完整副本留在 `round1/`、`round2/`、`round3/`（代码没有入库，这里是候选内容的留存）；仓库外的副本与 `/tmp/ta-stage/u004/` 在文档入库后删除，脚本与输出已存进 `proto/`。
+
+## 11. 孟特批第 3 轮修复（12-16 19:12 至 19:40）
+
+- 授权原话（主会话聊天，19:12 看到）：“004 的话，你再修一轮嘛，然后一直领卡继续做，到明天早上 9 点之前都一直领卡继续做。”按规则第 55 行，两轮修复名额已经用完，这一轮是孟特批的，只批一轮；被豁免的只是轮数上限，第 3 轮复审的 FAIL 结论不改判，P2 与 P3 都要修。同时孟让连续领卡到 2026-12-17 09:00（主会话看到消息时本机时间是 12-16 19:12，“明天早上 9 点”按 12-17 09:00 理解；全部在每天 14:00 至 18:00 之外）。push 没有提到，继续只做本地提交。
+- 解除门禁：`human_gate` 按孟的明确授权由主会话手改回 `false`，再经 `write-status` 把状态写成 `in_progress — 2026-12-16 19:15 孟特批第 3 轮修复（原话见复审记录），主会话续做`（先在临时副本上试跑，只改状态行；解析器 dry-run 无诊断）。
+- 文档提交 `cd92cc3`（01:2x，只含卡的状态、三份复审报告、运行档案、DEVLOG、两张 proposed 卡、批次表两行）留在本地，没有 push。
+- 派发前（19:28）：HEAD `cd92cc3`、暂存区为空。`protected` 与第 3 轮复审后相比只有 `tradeflow.db` 一行不同（4087808 → 4091904 字节，修改时间 2026-12-16 16:21:56）。只读归因：后端访问日志 `/tmp/tradingagents-backend.log` 的修改时间也是 16:21，最后一条是 `POST /v1/tradeflow/discovery`（200），白天还有 `POST /v1/tradeflow/observe/run`、`POST /v1/tradeflow/review/generate`；是线上后端服务网页请求的正常写入，不是本会话（本会话 01:23 至 19:12 没有操作，恢复后的所有测试都在不带数据库文件的仓库外副本里跑）。新基线 `protected-before-worker-r4.txt`。
+- 重建副本：`/tmp/ta-proto004.ZPyCdh`（rsync；五个文件的指纹与 `round3/target-sha256.txt` 一致）；上一轮的副本与暂存目录在 01:4x 已删除。
+- 返工内容与主会话的验证见 `proto/verification-r4.txt`。目标在 `round4/`，指纹 `round4/target-sha256.txt`。派发说明 `worker-brief-r4.md`：两次复制，续用同一个实现工。主会话中途出的错两处（rf-string 的转义、测试判据的回溯）都被探针或用例抓到，也记在那份验证记录里。
+
+## 12. 实现工 r4 与主会话核验（12-16 19:30 至 19:40）
+
+- 实现工 19:33 返回 PASS：五个文件的指纹与 `round4/target-sha256.txt` 一致（三个与前几轮相同），卡的门禁 `2 failed, 941 passed in 19.26s`（退出码 1，两条是预告的既有失败），`git diff --check` 无输出，`docs/` 之外仍是五个路径；它读了 diff，源文件与测试文件的逐类计数（100+5+8+22+7+23+16+6+8 = 195）与派发说明对得上，没有对不上的地方。
+- 主会话核验（19:33 至 19:35）：HEAD 仍是 `cd92cc3`，暂存区为空；`git status --short` 与派发前相比只多出主会话自己在快照之后写的 `reviewer-brief-r4.md`；五个文件按 `round4/target-sha256.txt` 重算指纹一致；五个文件 `py_compile` 通过；`git diff --check` 无输出；工作树里重跑卡的门禁 14 个文件 `2 failed, 941 passed in 26.50s`，跑前跑后 `protected` 一致，`TA_PYTEST_PROD_DB_GUARD` 命中 0 次；`git diff --stat HEAD -- tradingagents`：四个源文件 36 行新增、3 行删除。跑门禁前确认后端进程没有已建立的连接。
+- 受保护文件：`protected-after-worker-r4.txt` 与派发前相比只有 `tradingagents.db-wal` 一行不同（大小不变，修改时间 19:31:31）。只读归因：后端访问日志 `/tmp/tradingagents-backend.log` 19:31 新增四行——两次 `POST /v1/portfolio/imports/dry-run`、一次 `POST /v1/portfolio/imports`（200）、一次 `GET /v1/portfolio/imports`；是线上后端服务持仓导入请求的写入，与 12-16 00:06 那次同类，不是实现工（隔离护栏命中 0 次，副本不带数据库文件）。新基线 `protected-after-worker-r4.txt`。
+- 范围指纹（复审前）：`scope-before-review-r4.txt`，五个路径，摘要见文件末行。DEVLOG 条目已写（复审结论的两处仍是占位）。派发说明 `reviewer-brief-r4.md`，续用同一个复审员；孟只批了这一轮，再判 FAIL 就停下交孟。
+
+## 13. 第 4 轮独立复审 PASS 与入库（12-16 20:26 至 20:50）
+
+- 复审员 19:35 至 20:25，报告 `docs/reviews/UPSTREAM-1208-004-20261216-r4-independent-review.md`，第一行 PASS，解析器判定 PASS（P3=4）。主会话复核：复审期间 `scope --against scope-before-review-r4.txt` 退出码 0（摘要 `2a138d05…` 不变）；`git status --short` 与派发前相比只多出主会话自己写的五个档案文件。
+- 受保护文件：`protected-after-review-r4.txt` 与实现工之后相比只有 `tradingagents.db-wal` 一行不同（大小不变，修改时间 20:00:08）。只读归因：后端访问日志 20:00 新增两行 `POST /v1/portfolio/imports/dry-run`（200），是线上网页操作的写入，不是复审员（它只在临时副本里跑，副本不带数据库文件）。
+- 复审员独立重跑的要点：卡的门禁 `2 failed, 941 passed`；相关 20 个文件失败集合相同；截获模块真正编译出的正则确认就是声称的那一个；两轮枚举共 9547200 个串，相对改动前新增匹配 0、被去掉的全部落在写明的那一类里，另写了一个不用正则的判断函数与测试判据逐一对照，不一致 0；15 个代码变异全部变红。
+- 四条 P3 与处置（都不改码——PASS 后不为建议级改码）：(1) 卡上取舍的两句说窄了，已把卡上的文字改准；按大小写区分另立卡评估。(2) 逐字符对照够不到“ASCII 串后面是汉字”那一支；另立卡补。(3) DEVLOG、派发说明与本档案验证记录里的数目写错（实际 11 个字符、15 种更长后缀）：DEVLOG 与验证记录已更正，两份派发说明保持发出时的原样。(4) 模型没给 `round_summary` 时兜底摘要让最新一条发言在下一轮提示词里仍出现两次（本卡之前就有的行为）；另立卡。新卡 `UPSTREAM-1216-003`（P3，proposed）。
+- 入库：卡的状态经 `write-status` 写成 `done`（先在临时副本上试跑；解析器 dry-run 无诊断）；`round4/` 的两个整文件副本在入库前去掉，只留指纹与说明（内容与入库的源文件逐字节相同，可由 `round3/` 的副本加 `proto/patch_proto_r4.py.txt`、`proto/edit_test_r4.py.txt` 复现）；暂存五个代码文件、四份复审报告、本档案的新增与改动文件、DEVLOG、TASKS.md（本卡的块、批次表第 3、4 行、新立的 `UPSTREAM-1216-003`），`index --against` 与 `git diff --cached --check` 之后提交。不 push（孟没有提到 push）。提交号与 `release` 的结果记在下一节。
