@@ -33,7 +33,7 @@ python scripts/audit_llm_config.py
 | `openai` | OpenAI | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | `gpt-4o` | 官方 OpenAI |
 | `zhipu` | Zhipu AI | `openai` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.5-air` | `glm-4.5` | 标准智谱 |
 | `zhipu-coding` | Zhipu Coding Plan | `openai` | `https://open.bigmodel.cn/api/coding/paas/v4` | `glm-5.3-flash` | `glm-5.4` | 本机当前默认（2026-12-08 两模型探测通过，默认带思考） |
-| `deepseek` | DeepSeek V4.1 Flash | `openai` | `https://api.deepseek.com/v1` | `deepseek-flash` | `deepseek-flash` | 备选；与代码执行器分开用量时使用，优先空闲时段运行；孟 2026-12-15 确认两档都用 Flash，TradeFlow 深度分析不再默认拦截 DeepSeek |
+| `deepseek` | DeepSeek V4.1 Flash | `openai` | `https://api.deepseek.com/v1` | `deepseek-flash` | `deepseek-flash` | 备选；与代码执行器分开用量时使用，优先空闲时段运行；孟 2026-12-15 确认两档都用 Flash，TradeFlow 深度分析不再默认拦截 DeepSeek；`deepseek-v4-pro` 自 UPSTREAM-1215-004 入库并重启后端之后可选（填它就原样使用、不再改写成 `deepseek-flash`；价格以 DeepSeek 官网价格页为准，按立卡时的口径高于 Flash；预置仍是 Flash；第一次用之前先在设置页点一次“测试连接”——保存时的同步探测不测推理模型） |
 | `moonshot` | Moonshot AI (Kimi) | `openai` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | `moonshot-v1-32k` | Kimi |
 | `xiaomi-mimo` | Xiaomi MiMo | `mimo` | `https://api.xiaomimimo.com/v1` | `mimo-v2.5` | `mimo-v2.5-pro` | MiMo 专用适配器 |
 | `xiaomi-token-plan` | Xiaomi MiMo Token Plan | `mimo` | `https://token-plan-cn.xiaomimimo.com/v1` | `mimo-v2.5` | `mimo-v2.5-pro` | Token Plan，MiMo 专用适配器 |

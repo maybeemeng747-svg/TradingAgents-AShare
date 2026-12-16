@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-004 prototype patch, round 2: model_catalog.py (applies to HEAD).
+
+usage: python patch_proto_r2.py <copy_root>. Every replacement asserts the old text occurs once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+MC = "tradingagents/llm_clients/model_catalog.py"
+
+
+def rep(rel: str, old: str, new: str) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{rel}: expected 1 occurrence, found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+rep(
+    MC,
+    'MODEL_API_CATALOG_VERSION = "2026-09-15"\n',
+    'MODEL_API_CATALOG_VERSION = "2026-12-16"\n',
+)
+
+rep(
+    MC,
+    '''_DEEPSEEK_LEGACY_MODEL_NAMES = {
+    "deepseek-chat",
+    "deepseek-reasoner",
+    "deepseek-v4-flash",
+    "deepseek-v4-pro",
+}
+''',
+    '''# [UPSTREAM-1215-004] deepseek_v4_pro_selectable: V4 Pro is still sold on its own, so it is
+# no longer mapped to Flash. Only these retired aliases become deepseek-flash.
+_DEEPSEEK_LEGACY_MODEL_NAMES = {
+    "deepseek-chat",
+    "deepseek-reasoner",
+    "deepseek-v4-flash",
+}
+# Matched like the retired aliases — case and surrounding whitespace do not matter — and
+# returned in the official spelling, so that the settings-page warmup and the analysis path
+# send the provider the same name.
+_DEEPSEEK_V4_PRO_MODEL = "deepseek-v4-pro"
+''',
+)
+
+rep(
+    MC,
+    '''    normalized_model = str(model or "").strip()
+    if (
+        normalized_url in _DEEPSEEK_OFFICIAL_BASE_URLS
+        and normalized_model.lower() in _DEEPSEEK_LEGACY_MODEL_NAMES
+    ):
+        return "deepseek-flash"
+    return model
+''',
+    '''    normalized_model = str(model or "").strip()
+    if normalized_url not in _DEEPSEEK_OFFICIAL_BASE_URLS:
+        return model
+    normalized_name = normalized_model.lower()
+    if normalized_name in _DEEPSEEK_LEGACY_MODEL_NAMES:
+        return "deepseek-flash"
+    if normalized_name == _DEEPSEEK_V4_PRO_MODEL:
+        return _DEEPSEEK_V4_PRO_MODEL
+    return model
+''',
+)
+
+print("1215-004 r2 prototype patch applied to", ROOT)

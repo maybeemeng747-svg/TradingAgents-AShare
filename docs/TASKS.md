@@ -796,7 +796,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **前置条件**：无。
 - **depends_on**：无
 - **auto_release**：false
-- **登记**：2026-12-15 主会话拆卡。
+- **登记**：2026-12-15 主会话拆卡。2026-12-16 补记：目录版本号已由 UPSTREAM-1215-004 升到 `2026-12-16`，描述里“目录版本停在 2026-09-15”是立卡时的状态。
 
 ### UPSTREAM-1211-001: 涨停池主路径的日期口径（P2）
 - **描述**：主会话复核 `DATA-015-R1` 时的发现，不在侧会话交接范围内。cn_akshare 的涨停池主路径（`stock_zt_pool_em`）与兜底用同一个 push2ex 接口：接口对晚于最新可用日的请求原样返回最新一天的池子，而 AKShare 1.18.30 的封装不保留 `qdate`。午夜实测：请求 2026-12-11（当天未开盘）返回 12-10 的 59 只。所以盘前以当天为分析日的运行，会把前一天的涨停池当成当天的。盘中（09:30–15:00）返回的是实时快照还是收盘池、收盘后何时更新，午夜测不了，需要白天复核。
@@ -948,7 +948,7 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 ### UPSTREAM-1215-004: DeepSeek V4 Pro 恢复可选——不再把 deepseek-v4-pro 改写成 deepseek-flash（P2）
 - **描述**：孟 2026-12-15 18:2x 说“第 2 点，你可以恢复可选啊”。现状：`tradingagents/llm_clients/model_catalog.py` 的 `_DEEPSEEK_LEGACY_MODEL_NAMES` 把 `deepseek-v4-pro` 与 `deepseek-chat`、`deepseek-reasoner`、`deepseek-v4-flash` 一起列为退役别名，`canonicalize_deepseek_model` 在官方端点上把它们一律改写成 `deepseek-flash`；`api/main.py` 读配置与 `openai_client.py` 建客户端时都会走这一步，所以 V4 Pro 实际选不到。两档预置保持 `deepseek-flash`（孟 2026-12-15 定）。
 - **优先级**：P2
-- **状态**：ready — 2026-12-15 孟指示“可以恢复可选”。
+- **状态**：done — 2026-12-17 独立复审第 2 轮 PASS（P0=0、P1=0、P2=0、P3=2 建议级未改码）；第 1 轮 FAIL（P2=2、P3=3）后返工一轮；本地提交、未 push，后端重启后才生效
 - **human_gate**：false
 - **前置条件**：无。
 - **depends_on**：无
@@ -959,7 +959,10 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **禁止修改**：prompts、当前运行的智谱配置、`.env*`、生产数据库、调度配置、前端（预置不变）。
 - **验收方式**：`scripts/isolated_pytest.sh tests/test_deepseek_v41_upgrade.py tests/test_config_fallback.py tests/test_b001r1_mimo_config_routing.py tests/test_llm_rate_limiter.py tests/test_mimo_client.py` 与 `tests/test_upstream_1208_013_deepseek_unblock.py` 全部通过；实现要点第 (5) 条点名的用例都在；全程离线；独立复审 PASS。
 - **代码标注要求**：`[UPSTREAM-1215-004] deepseek_v4_pro_selectable`
-- **登记**：2026-12-15 主会话按孟当天 18:2x 的指示立卡；从 UPSTREAM-1208-017 里拆出“V4 Pro 是否恢复可选”这一件。
+- **登记**：2026-12-15 主会话按孟当天 18:2x 的指示立卡；从 UPSTREAM-1208-017 里拆出“V4 Pro 是否恢复可选”这一件。2026-12-16 补记：`deepseek-v4-pro` 这个名字在官方端点上是否仍在售，仓库里没有证据，本卡按卡面不做 live 调用；名字若已无效，提供方回 4xx，`astream_with_retry` 对 4xx 不重试（`tests/test_upstream_1208_003_llm_resilience.py` 钉着），调用抛出、分析失败，不会静默换模型或给出空报告——但保存设置这一步是安静的：保存时的同步探测只测常规模型（`api/main.py` 的 `_probe_runtime_config` 取快档在先），后台 warmup 的失败只进服务端日志，所以推理模型的名字若已失效，保存照样成功，要到第一次分析才失败（提供方回“Model Not Exist”一类措辞时提示“配置的模型名称不被服务商支持”，别的措辞只显示脱敏后的原始错误）；设置页的“测试连接”会逐个模型探测并把报错显示出来。这一条另立 proposed 卡 `UPSTREAM-1216-005`。数据库里现在没有保存着的 `deepseek-v4-pro`（`scripts/audit_llm_config.py`，只读），所以这张卡不改变当前用法。顺带看到：`docs/MODEL_API_CATALOG.md` 的智谱 coding 一行写的模型名与代码目录里的预置不一致，属于 UPSTREAM-1208-017 的范围。
+- **更正记录**：2026-12-16 第 1 轮复审之后。(1) 登记里原先写“保存这个模型名时 warmup 探测会当场报错”，对推理模型不成立（见上，已改）。（2）实现要点第 (1) 条写“它原样传给提供方，不再改写”；现在改成大小写与首尾空白归一成官方写法 `deepseek-v4-pro` 再透传。原因：设置页的 warmup 用去掉首尾空白后的名字，分析路径用原名——带空白的 `deepseek-v4-pro` 会原样发给提供方，而且不再被判成推理模型（会附带 `temperature`）；改动前这种写法会被改成 `deepseek-flash`。退役别名的匹配本来就是不分大小写与首尾空白、返回官方写法，V4 Pro 现在按同一条规则处理。卡上原文保留，以本条为准。
+- **复审记录**：第 1 轮（2026-12-16 23:05 至 23:35）FAIL，P2=2、P3=3，报告 `docs/reviews/UPSTREAM-1215-004-20261216-r1-independent-review.md`。两条 P2 都在文档与卡面文字：`docs/LLM_API_USAGE.md` 只改了一行，紧随其后的一句仍写“V4 Pro 实际用不到、要不要恢复可选待孟定”，同一节里正反并存；卡的登记里“保存这个模型名时 warmup 探测会当场报错”对推理模型不成立（同步探测只测常规模型，后台 warmup 的失败只进日志）。三条 P3：V4 Pro 原样透传时不裁首尾空白，校验与分析路径用的不是同一个名字；“价格高于 Flash”在仓库里找不到依据、两份文档里也没有写“以官网为准”（DEVLOG 说写了，不属实）；没有用例钉住退役名字是精确匹配（按前缀匹配的变异存活）。复审员另确认：改动前后 2401 对输入里只有 V4 Pro 在官方端点上的 154 对变了；版本号只有模型目录接口与本测试文件在读；库里只有一份运行配置（智谱），没有保存着的 `deepseek-v4-pro`。返工（规则内的第 1 轮）：`docs/LLM_API_USAGE.md` 那句改准并补三点提醒（价格以官网为准、推理模型填 V4 Pro 后中档与 ultra 档跟着用它、保存不探测推理模型所以第一次用之前先点“测试连接”）与生效条件（入库并重启后端之后）；`docs/MODEL_API_CATALOG.md` 同步；卡面两处更正（见上）；`model_catalog.py` 的透传改成归一到官方写法；测试文件 46 条变 64 条（V4 Pro 的大小写与空白变体归一、只有精确的名字才算 V4 Pro、带空白或大写的 V4 Pro 经客户端构造后是官方写法且不传 `temperature`、退役名字精确匹配不被前缀带走）。复审员自己报告的一次越界：它的探针初版在设置页保存路径上没有替换客户端，用占位密钥向 `https://api.deepseek.com/v1/chat/completions` 发了一次真实请求，对方回 401；没有用真实密钥、没有成功调用、没有费用，之后它的探针都加了 socket 级拦截——这件事记在运行档案与 DEVLOG 里，由孟知情。第 2 轮（2026-12-16 23:55 至 12-17 00:28）PASS，P3=2，报告 `docs/reviews/UPSTREAM-1215-004-20261216-r2-independent-review.md`。两条建议级按规则没有改码：(1) `test_v4_pro_is_left_alone_elsewhere` 只用官方写法一种输入，钉不住“归一只在官方端点上生效”（把 V4 Pro 的判断挪到端点判断之前，64 条全过）；下次动这个文件时把大小写与空白变体加进这条用例的参数。(2) DEVLOG 里“不跑全量的理由”引用的差分是第 1 轮对透传版做的，入库时已改准。复审员另确认：数据库存用户敲进去的原写法、不回写，`GET /v1/config`、PATCH 返回的 current 与运行时四档用归一后的 `deepseek-v4-pro`，设置页保存后输入框仍是原写法、刷新后才显示归一后的名字；大小写也归一不算不该有的改写；第 1 轮的两条行为偏差级发现已收口。复审员自己报告的一次越界：它的网络护栏自测第一次没有生效（Homebrew 的 Python 自带的 `sitecustomize` 先被加载，自测没有先断言护栏已加载），做了一次 `api.deepseek.com` 的 DNS 解析和一次向 `1.1.1.1:443` 的 TCP 连接尝试（约 75 秒后超时，没有建立连接、没有发出数据）；没有向任何模型厂商发 HTTP 请求，没有用密钥，没有费用。如实记录，由孟知情；之后派给复审员的说明里要求探针脚本开头先断言护栏已生效。
+
 
 ### UPSTREAM-1215-005: 历史报告回放样本冻结——test_decision_replay 读的是运行时文件（P3）
 - **描述**：`tests/test_decision_replay.py` 把 5 份历史报告的结论重新喂给 `_extract_decision_semantics`，核对方向、执行动作与标签（DECISION-002 的回放保护）。样本读的是 `tradingagents/portfolio/analysis/delta_log/<代码>.json`——这个目录在 `.gitignore:270` 被忽略，由 `tradingagents/agents/utils/delta_check.py` 在每次真实分析后覆盖。603256.SH 在 2026-08-13 被真实分析覆盖，结论里的触发价变成 163.61，用例期望 180.0，这条从 2026-12-07 的全量清点起就在既有失败里（TEST-HYGIENE-002）；其余四份目前对得上，但同样会被覆盖。孟 2026-12-15 听完解释后说“立卡是可以的”。本卡是 TEST-HYGIENE-002 按模块拆出的小卡，不依赖先能在临时副本里稳定复现全量结果。
@@ -1050,6 +1053,20 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
 - **实现要点（拟）**：(1) 先取证据：查智谱与 DeepSeek 官方文档列出的 `finish_reason` 取值，记在运行档案；需要真实样本时先向孟说明并征得确认再采。(2) 把“提供方自述没写完”的收尾值归为一类（按提供方分表，范围同样按 base_url 判断），正文非空时在末尾追加第三种标注（措辞与截断、中断都不同，同样避开报告解析关键词）并打 WARNING；正文为空时不标注、只打 WARNING。(3) `_is_truncated_plan` 同时认三种标注。(4) 用例：各收尾值的流样本、标注不改变裁决与信号解析的对照、真实链路降级。(5) 不做：重试、prompts、传输层读原始 SSE。
 - **允许修改（拟）**：`tradingagents/llm_clients/openai_client.py`、`tradingagents/agents/utils/trade_setup.py`（只限认新标注）、新增一个测试文件、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`、`docs/LLM_API_USAGE.md`。
 - **验收方式（拟）**：UPSTREAM-1215-003 的门禁六个文件加新测试文件全部通过；每种收尾值各有用例；标注文案不触发报告解析关键词；全程离线；独立复审 PASS。
+- **登记**：2026-12-16 主会话立卡，报孟定。
+
+
+### UPSTREAM-1216-005: 设置页保存模型配置时不探测推理模型——名字填错要等到第一次分析才暴露（拟 P3，待孟定）
+- **描述**：UPSTREAM-1215-004 第 1 轮独立复审（2026-12-16）的行为偏差级发现之一的事实基础。`api/main.py` 保存配置时的同步探测 `_probe_runtime_config` 只取常规模型（`quick_think_llm` 在先，缺了才取深档）；后台 warmup `_run_config_warmup` 的失败只写服务端 WARNING，返回值被 `_run_config_warmup` 丢掉。所以把推理模型（深档）填成提供方不认的名字时，保存返回 200 并提示“模型配置已保存，后台正在预热 N 个模型。”，要到第一次分析才失败（提供方回“Model Not Exist”一类措辞时显示“配置的模型名称不被服务商支持”，别的措辞只显示脱敏后的原始错误）；只有常规模型也填错时保存才被拒。设置页的文案“保存模型配置前，系统会先测试连通性”与实际不一致；手动的“测试连接”（`POST /v1/config/warmup`）会逐个模型探测并显示报错。UPSTREAM-1215-004 让 `deepseek-v4-pro` 可选、又没有 live 验证这个名字，这个口子更容易被踩到。属于既有行为，不在 1215-004 的范围。
+- **优先级**：拟 P3（失败是响的，只是晚；不改交易逻辑）；由孟定。
+- **状态**：proposed — 2026-12-16 从 UPSTREAM-1215-004 第 1 轮独立复审立卡；会改接口行为（保存可能由 200 变成 400，或新增一条给前端的提示）与设置页文案，待孟确认后才能转为 ready。
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：UPSTREAM-1215-004
+- **auto_release**：false
+- **实现要点（拟）**：(1) 二选一，由孟定：保存时的同步探测把推理模型也测一遍，名字无效就拒绝保存（与常规模型一致）；或者保存照旧成功，但把后台 warmup 的失败作为可见提示返回给设置页。(2) 设置页“保存模型配置前，系统会先测试连通性”那句与实际行为一致。(3) 用例：推理模型名字无效时的保存路径（假客户端，全程离线）、常规模型无效时照旧被拒、两个都有效时照旧成功；失败路径不落库。(4) 不做：live 调用；调度与超时配置。
+- **允许修改（拟）**：`api/main.py`、`frontend/src/pages/Settings.tsx`、相关测试文件、本任务运行档案、`docs/TASKS.md`、`docs/DEVLOG.md`、`docs/LLM_API_USAGE.md`。
+- **验收方式（拟）**：新用例与 UPSTREAM-1215-004 的门禁全部通过；全程离线；独立复审 PASS。
 - **登记**：2026-12-16 主会话立卡，报孟定。
 
 ### B-002-R1: 调度回调报告字段补修（P2）

@@ -11,18 +11,23 @@ from copy import deepcopy
 from typing import Any
 
 
-MODEL_API_CATALOG_VERSION = "2026-09-15"
+MODEL_API_CATALOG_VERSION = "2026-12-16"
 
 _DEEPSEEK_OFFICIAL_BASE_URLS = {
     "https://api.deepseek.com",
     "https://api.deepseek.com/v1",
 }
+# [UPSTREAM-1215-004] deepseek_v4_pro_selectable: V4 Pro is still sold on its own, so it is
+# no longer mapped to Flash. Only these retired aliases become deepseek-flash.
 _DEEPSEEK_LEGACY_MODEL_NAMES = {
     "deepseek-chat",
     "deepseek-reasoner",
     "deepseek-v4-flash",
-    "deepseek-v4-pro",
 }
+# Matched like the retired aliases — case and surrounding whitespace do not matter — and
+# returned in the official spelling, so that the settings-page warmup and the analysis path
+# send the provider the same name.
+_DEEPSEEK_V4_PRO_MODEL = "deepseek-v4-pro"
 
 
 MODEL_API_CATALOG: list[dict[str, Any]] = [
@@ -197,9 +202,11 @@ def canonicalize_deepseek_model(model: Any, base_url: Any) -> Any:
     """Map retired DeepSeek aliases to the current model on official endpoints."""
     normalized_url = str(base_url or "").strip().rstrip("/").lower()
     normalized_model = str(model or "").strip()
-    if (
-        normalized_url in _DEEPSEEK_OFFICIAL_BASE_URLS
-        and normalized_model.lower() in _DEEPSEEK_LEGACY_MODEL_NAMES
-    ):
+    if normalized_url not in _DEEPSEEK_OFFICIAL_BASE_URLS:
+        return model
+    normalized_name = normalized_model.lower()
+    if normalized_name in _DEEPSEEK_LEGACY_MODEL_NAMES:
         return "deepseek-flash"
+    if normalized_name == _DEEPSEEK_V4_PRO_MODEL:
+        return _DEEPSEEK_V4_PRO_MODEL
     return model

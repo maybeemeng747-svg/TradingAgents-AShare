@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-004 prototype: mutation check of tests/test_deepseek_v41_upgrade.py.
+
+usage: python mutate.py <copy_root> <report_path>
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+REPORT = Path(sys.argv[2])
+PY = "/Users/maybee/TradingAgents-AShare/.venv/bin/python"
+TESTS = ["tests/test_deepseek_v41_upgrade.py"]
+PREFIX = "tests/test_deepseek_v41_upgrade.py::"
+MC = "tradingagents/llm_clients/model_catalog.py"
+OC = "tradingagents/llm_clients/openai_client.py"
+ENV = {**os.environ, "PYTHON": PY, "PYTHONPYCACHEPREFIX": "/tmp/ta-stage/u1215-004/pyc-mut"}
+
+M = [
+    ("M01", MC, "v4-pro back among the retired aliases", '    "deepseek-v4-flash",\n}', '    "deepseek-v4-flash",\n    "deepseek-v4-pro",\n}'),
+    ("M02", MC, "v4-flash no longer migrated", '    "deepseek-v4-flash",\n}', '}'),
+    ("M03", MC, "deepseek-chat no longer migrated", '    "deepseek-chat",\n', ''),
+    ("M04", MC, "deepseek-reasoner no longer migrated", '    "deepseek-reasoner",\n', ''),
+    ("M05", MC, "endpoint check dropped (migrate everywhere)", "        normalized_url in _DEEPSEEK_OFFICIAL_BASE_URLS\n", "        True\n"),
+    ("M06", MC, "only /v1 counts as official", '    "https://api.deepseek.com",\n    "https://api.deepseek.com/v1",\n', '    "https://api.deepseek.com/v1",\n'),
+    ("M07", MC, "catalog version not bumped", 'MODEL_API_CATALOG_VERSION = "2026-12-16"', 'MODEL_API_CATALOG_VERSION = "2026-09-15"'),
+    ("M08", MC, "case-insensitive match dropped", "normalized_model.lower() in _DEEPSEEK_LEGACY_MODEL_NAMES", "normalized_model in _DEEPSEEK_LEGACY_MODEL_NAMES"),
+    ("M09", MC, "alias match by prefix (v4-pro caught by v4-)", "normalized_model.lower() in _DEEPSEEK_LEGACY_MODEL_NAMES", "any(normalized_model.lower().startswith(name[:10]) for name in _DEEPSEEK_LEGACY_MODEL_NAMES)"),
+    ("M10", OC, "v4 names no longer reasoning models", '            or model_lower.startswith("deepseek-v4-")\n', ''),
+    ("M11", MC, "preset deep model changed to v4-pro", '        "deep_model": "deepseek-flash",\n', '        "deep_model": "deepseek-v4-pro",\n'),
+]
+
+
+def run():
+    proc = subprocess.run(["bash", "scripts/isolated_pytest.sh", *TESTS, "-q", "--no-header", "-p", "no:cacheprovider"],
+                          cwd=ROOT, capture_output=True, text=True, env=ENV)
+    text = proc.stdout + proc.stderr
+    failed = re.findall(r"^FAILED (\S+)", text, flags=re.M)
+    summary = [line for line in text.splitlines() if re.search(r"\d+ (passed|failed)", line) or " error" in line]
+    return proc.returncode, failed, (summary[-1] if summary else text[-300:].replace("\n", " "))
+
+
+out = []
+rc, failed, summary = run()
+out.append(f"baseline: rc={rc} {summary}")
+survived = []
+for mid, rel, what, old, new in M:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        out.append(f"{mid}\t{what}\tANCHOR_NOT_FOUND({found})")
+        survived.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    started = time.time()
+    try:
+        rc, failed, summary = run()
+    finally:
+        path.write_text(original, encoding="utf-8")
+    status = "KILLED" if failed else ("SURVIVED" if rc == 0 else "ERROR")
+    if status != "KILLED":
+        survived.append(mid)
+    out.append(f"{mid}\t{rel}\t{what}\t{status}\t{time.time() - started:.1f}s\t{summary}")
+    for name in failed[:3]:
+        out.append(f"\t\t\t\tfirst failures: {name[len(PREFIX):]}")
+rc, failed, summary = run()
+out.append(f"restored: rc={rc} {summary}")
+out.append("SURVIVED: " + (", ".join(survived) or "none"))
+REPORT.write_text("\n".join(out) + "\n", encoding="utf-8")
+print("\n".join(out))
