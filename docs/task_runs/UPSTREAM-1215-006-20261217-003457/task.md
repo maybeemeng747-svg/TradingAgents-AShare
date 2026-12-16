@@ -89,4 +89,4 @@
 - 复审员独立做的、与主会话结论一致或补足的：卡的门禁确实离线（审计钩子层护栏，0 次套接字事件）；真实节点用例的三次尝试全停在 `socket.getaddrinfo 127.0.0.1:7897`（akshare → requests → urllib3，经本机代理），没有一次走到 `socket.connect`——所以第 3.2 节里主会话对变异 M08 的解读成立；fixture 说明里关于 httpx 的那句话单独探针证实属实（`httpx.AsyncClient` 只落到 `socket.connect`，`httpx.Client` 落到 `getaddrinfo`）；写入方清单用 72 个测试文件（4145 条）加静态调用关系再得一次，15 次写入全带用例 id、全在 call 阶段，没有第七个；十二个变异全部变红（主会话的十个之外多“护栏漏掉 `connect_ex`”“护栏漏掉 `getaddrinfo`”两个）。
 - 复审员自己报告的过程偏差：见报告“过程说明”一节与 DEVLOG 本卡条目。
 - 入库：`write-status` 记为 done；`round1/`、`round2/` 的整文件副本去掉，只留指纹与说明。提交与入库后核对见下一条。
-- 入库记录：__LANDING__
+- 入库记录：提交 `0abf1bd`（本地，未 push；HEAD 比 `myfork` 多 8 个提交）。暂存的两个测试文件与第 2 轮复审前的范围指纹逐字节相同（`subagent_guard.py index` 对照 `scope-before-review-r2.txt`，DIGEST `2c7b0143…`；其余 69 个暂存路径都是文档与运行档案，其中 `proto/` 下六份原始输出在入库前去掉了行尾空白，内容没有别的改动）；`release` 无下游、未写入 TASKS.md。入库后只读核对：HEAD `0abf1bd`，`git show HEAD:` 的两个文件指纹与复审时相同（`c9fafb40…`、`1c3c9d48…`），工作树里只剩两个别人留下的未跟踪文件，包目录下 delta log 的清单不变（`status-after-landing.txt`）。只改测试，后端与调度器不需要为这张卡重启。规则文件 `.zcode/rules/tradingagents-development.md:104` 仍写副本全量会往 delta log 写 3 个 JSON，本卡入库后已不成立，报孟。
