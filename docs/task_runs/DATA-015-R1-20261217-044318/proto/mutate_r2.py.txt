@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""DATA-015-R1 mutation run, round 2 (main session, temp copy only, never the work tree).
+
+usage: python mutate_r2.py <patched_copy_root>
+
+Each mutant edits one file, runs the card gate (the three files named on the card), records the
+outcome and restores the file. The copy must already carry the round-1 and round-2 patches.
+M01-M10 are round 1's mutations on the round-2 code; N01-N12 are the round-1 review's surviving
+mutants and the new branches.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PROVIDER = ROOT / "tradingagents/dataflows/providers/cn_astock_provider.py"
+COLLECTOR = ROOT / "tradingagents/graph/data_collector.py"
+SMOKE = ROOT / "tradingagents/dataflows/live_smoke.py"
+GATE = ["tests/test_data015_zt_pool.py", "tests/test_data_source_catalog.py", "tests/test_data_source_replay.py"]
+
+TEXTS = {p: p.read_text(encoding="utf-8") for p in (PROVIDER, COLLECTOR, SMOKE)}
+assert "请求日期认不出" in TEXTS[PROVIDER], "copy does not carry the round-2 patch"
+assert 'elif key == "zt_pool":  # [DATA-015-R1]' in TEXTS[COLLECTOR], "copy does not carry the round-2 patch (collector)"
+assert 'or "ZT_POOL_NORMAL_NO_DATA" in raw' in TEXTS[SMOKE], "copy does not carry the patch (smoke)"
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path.name, old[:60], text.count(old))
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+RC_LINE = '            if str(rc) != "0" or not isinstance(data, dict):\n'
+WINDOW_LINE = "                if (latest - asked).days > _ZT_POOL_RETENTION_DAYS:\n"
+
+
+def m01():  # the truncated ut from before the fix
+    rep(PROVIDER, '"ut": "7eea3edcaed734bea9cbfc24409ed989",', '"ut": "7eea3edcaed734bea9tele",')
+
+
+def m02():  # paging parameter missing
+    rep(PROVIDER, '                "pagesize": "10000",\n', "")
+
+
+def m03():  # a newer requested day is passed off as that day's data
+    rep(PROVIDER, "            if asked > latest:\n", "            if False and asked > latest:\n")
+
+
+def m04():  # data null is no longer a failure text
+    rep(PROVIDER, '            data = d.get("data") if isinstance(d, dict) else None\n', '            data = d.get("data", {}) if isinstance(d, dict) else {}\n')
+    rep(PROVIDER, RC_LINE, '            if str(rc) != "0":\n')
+
+
+def m05():  # the collector no longer knows the pool's texts
+    rep(COLLECTOR, '            if "ZT_POOL_NORMAL_NO_DATA" in val:\n                return "NORMAL_NO_DATA"\n', "")
+    rep(COLLECTOR, '            if "ZT_POOL_FAILED" in val:\n                return "FAILED"\n', "")
+    rep(COLLECTOR, '            if "ZT_POOL_HAS_DATA" in val:\n                return "HAS_DATA"\n', "")
+
+
+def m06():  # the smoke runner reports "no data" as OK again
+    rep(SMOKE, '            if "LHB_NORMAL_NO_DATA" in raw or "ZT_POOL_NORMAL_NO_DATA" in raw:  # [DATA-015-R1]\n', '            if "LHB_NORMAL_NO_DATA" in raw:\n')
+
+
+def m07():  # no retention window
+    rep(PROVIDER, WINDOW_LINE, "                if False and (latest - asked).days > _ZT_POOL_RETENTION_DAYS:\n")
+
+
+def m08():  # the day is sent with its dashes
+    rep(PROVIDER, '                "date": asked.strftime("%Y%m%d"),\n', '                "date": asked.isoformat(),\n')
+
+
+def m10():  # qdate ignored: the header claims the asked day as the data day
+    rep(PROVIDER, '            latest = _zt_pool_day(data.get("qdate"))\n', "            latest = asked\n")
+
+
+def n01():  # round-1 review RV-ignore_rc: rc is no longer looked at
+    rep(PROVIDER, RC_LINE, '            if not isinstance(data, dict):\n')
+
+
+def n02():  # round-1 review RV-retention_3_days
+    rep(PROVIDER, "_ZT_POOL_RETENTION_DAYS = 31", "_ZT_POOL_RETENTION_DAYS = 3")
+
+
+def n03():  # round-1 review RV-pool_not_list_failed: a pool that is not a list reads as empty
+    rep(
+        PROVIDER,
+        '            if not isinstance(pool, list):\n                return f"{failed}：响应里的 pool 不是列表（{type(pool).__name__}）。"\n',
+        "            if not isinstance(pool, list):\n                pool = []\n",
+    )
+
+
+def n04():  # round-1 review RV-qdate_missing_not_has_data: an unreadable data day is replaced by the asked day
+    rep(
+        PROVIDER,
+        '            if latest is None:\n                return f"{failed}：响应里没有可识别的数据日（qdate={data.get(\'qdate\')!r}）。"\n',
+        "            if latest is None:\n                latest = asked\n",
+    )
+
+
+def n05():  # round-1 review RV-asked_unparseable_failed / RV-asked_check_removed: the request date is not checked
+    rep(
+        PROVIDER,
+        '        if asked is None or asked.strftime("%Y%m%d") != str(date or "").strip().replace("-", ""):\n',
+        "        if False:\n",
+    )
+
+
+def n06():  # only None is rejected: a date with trailing text is accepted
+    rep(
+        PROVIDER,
+        '        if asked is None or asked.strftime("%Y%m%d") != str(date or "").strip().replace("-", ""):\n',
+        "        if asked is None:\n",
+    )
+
+
+def n07():  # another day's non-empty pool is passed off as the requested day's
+    rep(PROVIDER, "                if pool:\n", "                if False:\n")
+
+
+def n08():  # pool items are no longer checked for being objects
+    rep(PROVIDER, '            if any(not isinstance(item, dict) for item in pool):\n', "            if False:\n")
+
+
+def n09():  # the data day must be exactly eight digits again (a clock suffix makes it unreadable)
+    rep(
+        PROVIDER,
+        '    match = re.match(r"\\s*(\\d{4})-?(\\d{2})-?(\\d{2})(?!\\d)", str(value or ""))\n',
+        "    match = re.match(r\"(\\d{8})$\", str(value or '').replace('-', ''))\n",
+    )
+
+
+def n10():  # round-1 review finding 3: raw evidence keeps the default vendor for zt_pool
+    rep(
+        COLLECTOR,
+        '            elif key == "zt_pool":  # [DATA-015-R1] raw evidence names the vendor that answered\n'
+        '                actual_vendor = _vendor_for(key) if has_current_provider_result else None\n'
+        '                if actual_vendor:\n'
+        '                    entry["vendor"] = actual_vendor\n',
+        "",
+    )
+
+
+def n11():  # the fallback's failure texts stop looking like failures to the router
+    rep(
+        PROVIDER,
+        '        failed = f"{date} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex）"\n',
+        '        failed = f"{date} [DATA-015] ZT_POOL_FAILED: 涨停池数据有问题（Eastmoney push2ex）"\n',
+    )
+
+
+def n12():  # an earlier requested day is no longer compared with the data day
+    rep(PROVIDER, "            if asked < latest:\n", "            if False:\n")
+
+
+MUTANTS = [
+    ("M01", "provider", "truncated ut", m01),
+    ("M02", "provider", "pagesize missing", m02),
+    ("M03", "provider", "newer day passed off as data", m03),
+    ("M04", "provider", "data null not a failure", m04),
+    ("M05", "collector", "ZT_POOL texts unclassified", m05),
+    ("M06", "live_smoke", "no-data reported as OK", m06),
+    ("M07", "provider", "retention window ignored", m07),
+    ("M08", "provider", "date sent with dashes", m08),
+    ("M10", "provider", "qdate ignored in the header", m10),
+    ("N01", "provider", "rc is no longer looked at (review RV-ignore_rc)", n01),
+    ("N02", "provider", "retention window set to 3 days (review RV-retention_3_days)", n02),
+    ("N03", "provider", "pool that is not a list reads as empty (review RV-pool_not_list_failed)", n03),
+    ("N04", "provider", "unreadable data day replaced by the asked day (review RV-qdate_missing_not_has_data)", n04),
+    ("N05", "provider", "request date not checked at all (review RV-asked_unparseable_failed)", n05),
+    ("N06", "provider", "request date with trailing text accepted (review RV-asked_check_removed)", n06),
+    ("N07", "provider", "another day's non-empty pool passed off as the requested day's", n07),
+    ("N08", "provider", "pool items not checked for being objects", n08),
+    ("N09", "provider", "data day must be exactly eight digits", n09),
+    ("N10", "collector", "raw evidence keeps the default vendor for zt_pool (review finding 3)", n10),
+    ("N11", "provider", "failure texts stop looking like failures to the router", n11),
+    ("N12", "provider", "earlier requested day no longer compared with the data day", n12),
+]
+
+
+def run_gate() -> tuple[int, str, list[str]]:
+    env = dict(os.environ)
+    env["PYTHON"] = "/Users/maybee/TradingAgents-AShare/.venv/bin/python"
+    env["PYTHONPYCACHEPREFIX"] = str(ROOT / "pyc")
+    proc = subprocess.run(
+        ["bash", str(ROOT / "scripts/isolated_pytest.sh"), *GATE, "-q", "--no-header", "-p", "no:cacheprovider", "-rf"],
+        cwd=str(ROOT), env=env, capture_output=True, text=True,
+    )
+    out = proc.stdout + proc.stderr
+    last = [line for line in out.splitlines() if line.strip()][-1] if out.strip() else ""
+    failed = sorted(set(re.findall(r"^(?:FAILED|ERROR) (\S+)", out, flags=re.M)))
+    return proc.returncode, last, failed
+
+
+lines = []
+for mid, where, what, fn in MUTANTS:
+    for p, text in TEXTS.items():
+        p.write_text(text, encoding="utf-8")
+    try:
+        fn()
+    except AssertionError as exc:
+        lines.append(f"{mid}\t{where}\t{what}\tPATCH-ERROR\t{exc}")
+        continue
+    rc, last, failed = run_gate()
+    verdict = "SURVIVED" if rc == 0 else "KILLED"
+    lines.append(f"{mid}\t{where}\t{what}\t{verdict}\t{last}")
+    for name in failed:
+        lines.append(f"    red: {name}")
+    if rc != 0 and not failed:
+        lines.append("    (failed tests not listed: see last line above)")
+for p, text in TEXTS.items():
+    p.write_text(text, encoding="utf-8")
+rc, last, failed = run_gate()
+lines.append(f"RESTORED\t-\tclean run after restoring\t{'OK' if rc == 0 else 'NOT-CLEAN'}\t{last}")
+survived = [line.split("\t")[0] for line in lines if "\tSURVIVED\t" in line or "\tPATCH-ERROR\t" in line]
+lines.append(f"SURVIVED: {', '.join(survived) if survived else 'none'}")
+print("\n".join(lines))

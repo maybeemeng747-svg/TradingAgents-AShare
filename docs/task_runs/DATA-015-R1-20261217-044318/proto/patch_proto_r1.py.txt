@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""DATA-015-R1 prototype patch, round 1 (main session, temp copy only).
+
+usage: python patch_proto_r1.py <copy_root> <stage_dir>
+
+Rewrites CnAstockProvider.get_zt_pool (straight to push2ex), adds the ZT_POOL branch to the
+collector's status classifier, updates the two fallback fixture texts and replaces the provider
+test class. Every anchor is asserted to occur exactly once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+STAGE = Path(sys.argv[2]).resolve()
+PROVIDER = "tradingagents/dataflows/providers/cn_astock_provider.py"
+COLLECTOR = "tradingagents/graph/data_collector.py"
+FIXTURES = "tradingagents/dataflows/fixture_replay.py"
+TESTS = "tests/test_data015_zt_pool.py"
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{path.name}: expected 1 occurrence, found {found}:\n{old[:120]}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# 1. provider: helper + rewritten method
+provider = ROOT / PROVIDER
+text = provider.read_text(encoding="utf-8")
+class_line = "class CnAstockProvider(BaseMarketDataProvider):\n"
+assert text.count(class_line) == 1
+helper = '''# [DATA-015-R1] limit_up_pool_fallback: push2ex keeps about a month of pools.
+_ZT_POOL_RETENTION_DAYS = 31
+
+
+def _zt_pool_day(value):
+    """Parse a YYYYMMDD (or YYYY-MM-DD) day from the push2ex response; None when it is not one."""
+    digits = str(value or "").replace("-", "")
+    if len(digits) != 8 or not digits.isdigit():
+        return None
+    try:
+        return datetime.strptime(digits, "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+'''
+text = text.replace(class_line, helper + class_line)
+start = text.index("    def get_zt_pool(self, date: str) -> str:\n")
+end = text.index("    def get_buybacks(self, symbol: str) -> str:\n")
+assert start < end
+text = text[:start] + (STAGE / "new_get_zt_pool.txt").read_text(encoding="utf-8") + text[end:]
+provider.write_text(text, encoding="utf-8")
+
+# 2. collector: explicit markers for the zt pool texts
+rep(
+    ROOT / COLLECTOR,
+    '            if "MARGIN_HAS_DATA" in val:\n                return "HAS_DATA"\n',
+    '            if "MARGIN_HAS_DATA" in val:\n                return "HAS_DATA"\n'
+    '            if "ZT_POOL_NORMAL_NO_DATA" in val:\n                return "NORMAL_NO_DATA"\n'
+    '            if "ZT_POOL_FAILED" in val:\n                return "FAILED"\n'
+    '            if "ZT_POOL_HAS_DATA" in val:\n                return "HAS_DATA"\n',
+)
+
+# 3. fixtures: the fallback texts describe push2ex, not the retired datacenter report
+rep(
+    ROOT / FIXTURES,
+    '            "raw": f"{today} [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney datacenter，共 28 只）：\\n"\n'
+    '                   "- 601678 SH 拓普集团 | 涨停 | 涨跌 10.0%\\n"\n'
+    '                   "- 300750 SZ 宁德时代 | 涨停 | 涨跌 20.0%",\n',
+    '            "raw": f"{today} [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney push2ex，共 28 只，数据日 {today}）：\\n"\n'
+    '                   "- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1\\n"\n'
+    '                   "- 300750 宁德时代 | 涨跌幅 20.0% | 连板 2",\n',
+)
+rep(
+    ROOT / FIXTURES,
+    '            "raw": f"{today} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney）：ConnectionError",\n',
+    '            "raw": f"{today} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex）：ConnectionError",\n',
+)
+
+# 4. tests: the provider class is replaced wholesale
+tests = ROOT / TESTS
+text = tests.read_text(encoding="utf-8")
+start = text.index("class TestProviderZtPool:\n")
+end = text.index("class TestZtPoolFixtures:\n")
+assert start < end
+old_block = text[start:end]
+assert "RPTA_WEB_ZTZS_ZTPOOL" not in old_block and "_eastmoney_datacenter" in old_block
+text = text[:start] + (STAGE / "new_test_class.txt").read_text(encoding="utf-8") + "\n\n" + text[end:]
+tests.write_text(text, encoding="utf-8")
+
+# 5. smoke runner: the pool's "no data" texts are no data, not an OK result with zero lines
+SMOKE = ROOT / "tradingagents/dataflows/live_smoke.py"
+rep(
+    SMOKE,
+    '            if "LHB_NORMAL_NO_DATA" in raw:\n',
+    '            if "LHB_NORMAL_NO_DATA" in raw or "ZT_POOL_NORMAL_NO_DATA" in raw:  # [DATA-015-R1]\n',
+)
+
+# 6. one more smoke test, right before the env-gated one
+rep(
+    tests,
+    "class TestLiveSmokeZtPool:\n"
+    "    def test_endpoint_definitions_include_zt_pool(self):\n",
+    "class TestLiveSmokeZtPool:\n"
+    "    def test_each_text_is_reported_with_its_own_status(self):\n"
+    "        # [DATA-015-R1] \"no data\" used to be reported as OK with data; the failure text must stay a failure\n"
+    "        from tradingagents.dataflows.live_smoke import _make_endpoint_definitions, _smoke_single_endpoint\n"
+    "\n"
+    "        ep_def = [d for d in _make_endpoint_definitions() if \"zt_pool\" in d[\"endpoint\"]][0]\n"
+    "        cases = [\n"
+    "            (\"2026-12-17 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日数据未更新（接口最新可用日是 2026-12-16）。\", \"NORMAL_NO_DATA\", False, 0),\n"
+    "            (\"2026-12-16 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日无涨停股票（非交易日或盘后未更新）。\", \"NORMAL_NO_DATA\", False, 0),\n"
+    "            (\"2026-12-16 [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex，rc=205）。\", \"FAILED\", False, 0),\n"
+    "            (\n"
+    "                \"2026-12-16 [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney push2ex，共 2 只，数据日 2026-12-16）：\\n\"\n"
+    "                \"- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1\\n\"\n"
+    "                \"- 300750 宁德时代 | 涨跌幅 20.0% | 连板 2\",\n"
+    "                \"OK\",\n"
+    "                True,\n"
+    "                2,\n"
+    "            ),\n"
+    "        ]\n"
+    "        for text, status, has_data, field_count in cases:\n"
+    "            provider = MagicMock()\n"
+    "            provider.get_zt_pool.return_value = text\n"
+    "            result = _smoke_single_endpoint(provider, ep_def, \"600519.SH\", \"2026-12-17\")\n"
+    "            assert (result.status, result.has_data, result.field_count) == (status, has_data, field_count), text\n"
+    "\n"
+    "    def test_endpoint_definitions_include_zt_pool(self):\n",
+)
+
+print("DATA-015-R1 r1 prototype patch applied to", ROOT)

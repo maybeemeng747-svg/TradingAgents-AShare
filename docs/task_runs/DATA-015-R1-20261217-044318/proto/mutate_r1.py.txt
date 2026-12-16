@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""DATA-015-R1 mutation run, round 1 (main session, temp copy only, never the work tree).
+
+usage: python mutate_r1.py <patched_copy_root>
+
+Each mutant edits one file, runs the card gate (the three files named on the card), records the
+outcome and restores the file. The copy must already carry the round-1 patch.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PROVIDER = ROOT / "tradingagents/dataflows/providers/cn_astock_provider.py"
+COLLECTOR = ROOT / "tradingagents/graph/data_collector.py"
+SMOKE = ROOT / "tradingagents/dataflows/live_smoke.py"
+GATE = ["tests/test_data015_zt_pool.py", "tests/test_data_source_catalog.py", "tests/test_data_source_replay.py"]
+
+TEXTS = {p: p.read_text(encoding="utf-8") for p in (PROVIDER, COLLECTOR, SMOKE)}
+assert "_ZT_POOL_RETENTION_DAYS = 31" in TEXTS[PROVIDER], "copy is not patched"
+assert 'if "ZT_POOL_NORMAL_NO_DATA" in val:' in TEXTS[COLLECTOR], "copy is not patched (collector)"
+assert 'or "ZT_POOL_NORMAL_NO_DATA" in raw' in TEXTS[SMOKE], "copy is not patched (smoke)"
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path.name, old[:60], text.count(old))
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def m01():  # the truncated ut from before the fix
+    rep(PROVIDER, '"ut": "7eea3edcaed734bea9cbfc24409ed989",', '"ut": "7eea3edcaed734bea9tele",')
+
+
+def m02():  # paging parameter missing
+    rep(PROVIDER, '                "pagesize": "10000",\n', "")
+
+
+def m03():  # a newer requested day is passed off as that day's data
+    rep(PROVIDER, "                if asked > latest:\n", "                if False and asked > latest:\n")
+
+
+def m04():  # data null is no longer a failure text
+    rep(PROVIDER, '            data = d.get("data") if isinstance(d, dict) else None\n', '            data = d.get("data", {}) if isinstance(d, dict) else {}\n')
+    rep(PROVIDER, '            if str(rc) != "0" or not isinstance(data, dict):\n', '            if str(rc) != "0":\n')
+
+
+def m05():  # the collector no longer knows the pool's texts
+    rep(COLLECTOR, '            if "ZT_POOL_NORMAL_NO_DATA" in val:\n                return "NORMAL_NO_DATA"\n', "")
+    rep(COLLECTOR, '            if "ZT_POOL_FAILED" in val:\n                return "FAILED"\n', "")
+    rep(COLLECTOR, '            if "ZT_POOL_HAS_DATA" in val:\n                return "HAS_DATA"\n', "")
+
+
+def m06():  # the smoke runner reports "no data" as OK again
+    rep(SMOKE, '            if "LHB_NORMAL_NO_DATA" in raw or "ZT_POOL_NORMAL_NO_DATA" in raw:  # [DATA-015-R1]\n', '            if "LHB_NORMAL_NO_DATA" in raw:\n')
+
+
+def m07():  # no retention window
+    rep(PROVIDER, "                if not pool and (latest - asked).days > _ZT_POOL_RETENTION_DAYS:\n", "                if False and not pool and (latest - asked).days > _ZT_POOL_RETENTION_DAYS:\n")
+
+
+def m08():  # the day is sent with its dashes
+    rep(PROVIDER, '        day = date.replace("-", "")\n', "        day = date\n")
+
+
+def m09():  # only the newest day is compared, the empty-pool case is still called no data even when asked == latest
+    rep(PROVIDER, "                if not pool and (latest - asked).days > _ZT_POOL_RETENTION_DAYS:\n", "                if not pool:\n")
+
+
+def m10():  # qdate ignored: the header claims the asked day as the data day
+    rep(PROVIDER, "            latest = _zt_pool_day(data.get(\"qdate\"))\n", "            latest = _zt_pool_day(day)\n")
+
+
+MUTANTS = [
+    ("M01", "provider", "truncated ut", m01),
+    ("M02", "provider", "pagesize missing", m02),
+    ("M03", "provider", "newer day passed off as data", m03),
+    ("M04", "provider", "data null not a failure", m04),
+    ("M05", "collector", "ZT_POOL texts unclassified", m05),
+    ("M06", "live_smoke", "no-data reported as OK", m06),
+    ("M07", "provider", "retention window ignored", m07),
+    ("M08", "provider", "date sent with dashes", m08),
+    ("M09", "provider", "any empty pool is 'no stocks', window or not", m09),
+    ("M10", "provider", "qdate ignored in the header", m10),
+]
+
+
+def run_gate() -> tuple[int, str, list[str]]:
+    env = dict(os.environ)
+    env["PYTHON"] = "/Users/maybee/TradingAgents-AShare/.venv/bin/python"
+    env["PYTHONPYCACHEPREFIX"] = str(ROOT / "pyc")
+    proc = subprocess.run(
+        ["bash", str(ROOT / "scripts/isolated_pytest.sh"), *GATE, "-q", "--no-header", "-p", "no:cacheprovider", "-rf"],
+        cwd=str(ROOT), env=env, capture_output=True, text=True,
+    )
+    out = proc.stdout + proc.stderr
+    last = [line for line in out.splitlines() if line.strip()][-1] if out.strip() else ""
+    failed = sorted(set(re.findall(r"^FAILED (\S+)", out, flags=re.M)))
+    return proc.returncode, last, failed
+
+
+lines = []
+for mid, where, what, fn in MUTANTS:
+    for p, text in TEXTS.items():
+        p.write_text(text, encoding="utf-8")
+    try:
+        fn()
+    except AssertionError as exc:
+        lines.append(f"{mid}\t{where}\t{what}\tPATCH-ERROR\t{exc}")
+        continue
+    rc, last, failed = run_gate()
+    verdict = "SURVIVED" if rc == 0 else "KILLED"
+    lines.append(f"{mid}\t{where}\t{what}\t{verdict}\t{last}")
+    for name in failed:
+        lines.append(f"    red: {name}")
+    if rc != 0 and not failed:
+        lines.append("    (failed tests not listed: see last line above)")
+for p, text in TEXTS.items():
+    p.write_text(text, encoding="utf-8")
+rc, last, failed = run_gate()
+lines.append(f"RESTORED\t-\tclean run after restoring\t{'OK' if rc == 0 else 'NOT-CLEAN'}\t{last}")
+survived = [line.split("\t")[0] for line in lines if "\tSURVIVED\t" in line]
+lines.append(f"SURVIVED: {', '.join(survived) if survived else 'none'}")
+print("\n".join(lines))
