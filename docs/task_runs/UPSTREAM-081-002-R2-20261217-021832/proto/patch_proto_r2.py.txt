@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""UPSTREAM-081-002-R2 prototype patch, round 2 (main session, temp copy only).
+
+usage: python patch_proto_r2.py <copy_root>
+
+Applied to HEAD's two frontend files. Round 2 follows the first review:
+
+  - the recovery notice goes back to being sent synchronously (so it stays ahead of any closing
+    notice and nothing is written after an unmount by a timer); the mount effect remembers
+    whether this mount already sent it, which is what keeps StrictMode's second run quiet;
+  - the abort check in the completed branch covers the failing report-history fetch as well;
+  - tests: (a) tightened, (f) (g) ordering and "exactly once", (h) resolve and reject after an
+    unmount, (i) a late failure must not finish the run that replaced the abandoned one, (j) the
+    same two outcomes after 停止.
+
+Every anchor is asserted to occur exactly once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PANEL = ROOT / "frontend/src/components/ChatCopilotPanel.tsx"
+TEST = ROOT / "frontend/src/components/ChatCopilotPanel.mountRecovery.test.tsx"
+STAGE = Path(__file__).resolve().parent
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{path.name}: expected 1 occurrence, found {found}:\n{old[:160]}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# 1. the mount remembers whether it already sent the recovery notice
+rep(
+    PANEL,
+    "    const recoveryAbortRef = useRef<AbortController | null>(null)\n",
+    "    const recoveryAbortRef = useRef<AbortController | null>(null)\n"
+    "    const recoveryNotifiedRef = useRef(false) // [UPSTREAM-081-002-R2] 本次挂载是否已经提示过“正在回查”\n",
+)
+
+# 2. the caller decides whether the notice goes out
+rep(
+    PANEL,
+    "    const recoverInterruptedJob = async (signal: AbortSignal): Promise<boolean> => {\n",
+    "    const recoverInterruptedJob = async (signal: AbortSignal, notify = true): Promise<boolean> => {\n",
+)
+rep(
+    PANEL,
+    "        let recoveryPollAttempts = 0\n"
+    "\n"
+    "        pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n"
+    "        setIsConnected(false)\n",
+    "        let recoveryPollAttempts = 0\n"
+    "\n"
+    "        // [UPSTREAM-081-002-R2] 提示仍然同步发，排在任何收口提示之前；发不发由调用方决定。\n"
+    "        // 开发模式的 StrictMode 会把挂载副作用执行、清理（中止）、再执行一遍，同一次挂载的第二遍\n"
+    "        // 执行不再发第二条（见挂载副作用里的 recoveryNotifiedRef）；提交路径的两个调用点照常发。\n"
+    "        if (notify) pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n"
+    "        setIsConnected(false)\n",
+)
+
+# 3. an unmount during the report-history fetch: neither outcome writes the run as completed
+rep(
+    PANEL,
+    "                        const history = await api.getReports(symbol, 0, 10)\n"
+    "                        const matched = history.reports.find(",
+    "                        const history = await api.getReports(symbol, 0, 10)\n"
+    "                        // [UPSTREAM-081-002-R2] 卸载恰好落在这段窗口时，不再把运行态写成完成并推入完成提示\n"
+    "                        if (signal.aborted) return false\n"
+    "                        const matched = history.reports.find(",
+)
+rep(
+    PANEL,
+    "                    } catch {\n"
+    "                        // 历史报告回填失败时，至少保留主报告正文\n"
+    "                    }\n",
+    "                    } catch {\n"
+    "                        // 历史报告回填失败时，至少保留主报告正文。卸载之后的失败同样到此为止：\n"
+    "                        // 离开再回来并提交新任务之后，旧任务这次迟到的失败会把新任务的运行态改成完成。\n"
+    "                        if (signal.aborted) return false\n"
+    "                    }\n",
+)
+
+# 4. the mount effect notifies once per mount
+rep(
+    PANEL,
+    "        const controller = new AbortController()\n"
+    "        recoveryAbortRef.current = controller\n"
+    "        void recoverInterruptedJob(controller.signal).finally(() => {\n",
+    "        const controller = new AbortController()\n"
+    "        recoveryAbortRef.current = controller\n"
+    "        // [UPSTREAM-081-002-R2] 每次挂载只提示一次（见 recoverInterruptedJob 里的说明）\n"
+    "        const notify = !recoveryNotifiedRef.current\n"
+    "        recoveryNotifiedRef.current = true\n"
+    "        void recoverInterruptedJob(controller.signal, notify).finally(() => {\n",
+)
+
+# 5. tests: helpers, (a) tightened, new cases
+rep(
+    TEST,
+    "function stopButton(view: { container: HTMLElement }) {\n"
+    "    return [...view.container.querySelectorAll('button')].find(button => button.textContent?.trim() === '停止')\n"
+    "}\n",
+    "function stopButton(view: { container: HTMLElement }) {\n"
+    "    return [...view.container.querySelectorAll('button')].find(button => button.textContent?.trim() === '停止')\n"
+    "}\n"
+    "\n"
+    "// 挂载恢复的系统提示（“分析流中断，正在回查任务状态：…”）\n"
+    "function recoveryNotices(state: ReturnType<typeof useAnalysisStore.getState>) {\n"
+    "    return state.chatMessages.filter(m => m.role === 'system' && m.content.includes('分析流中断，正在回查任务状态'))\n"
+    "}\n"
+    "\n"
+    "// 回查到任务已完成时推入的完成提示\n"
+    "function doneNotices(state: ReturnType<typeof useAnalysisStore.getState>) {\n"
+    "    return state.chatMessages.filter(m => m.role === 'assistant' && m.content.includes('分析完成（已从中断连接恢复）'))\n"
+    "}\n",
+)
+test = TEST.read_text(encoding="utf-8")
+old_a = "        expect(state.chatMessages.some(m => m.role === 'assistant' && m.content.includes('任务状态已失效'))).toBe(true)\n"
+assert test.count(old_a) == 1
+test = test.replace(
+    old_a,
+    "        // [UPSTREAM-081-002-R2] 收口提示恰好一条：开发模式下被中止的第一次执行不该再收口一次\n"
+    "        expect(state.chatMessages.filter(m => m.role === 'assistant' && m.content.includes('任务状态已失效'))).toHaveLength(1)\n",
+)
+tail = "        expect(spy.mock.calls.length).toBe(beforeUnmount)\n    })\n})\n"
+assert test.count(tail) == 1
+test = test.replace(tail, "        expect(spy.mock.calls.length).toBe(beforeUnmount)\n    })\n" + (STAGE / "new_tests_r2.txt").read_text(encoding="utf-8") + "})\n")
+TEST.write_text(test, encoding="utf-8")
+
+print("UPSTREAM-081-002-R2 r2 prototype patch applied to", ROOT)

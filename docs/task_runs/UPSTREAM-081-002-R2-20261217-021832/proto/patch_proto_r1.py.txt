@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""UPSTREAM-081-002-R2 prototype patch, round 1 (main session, temp copy only).
+
+usage: python patch_proto_r1.py <copy_root>
+
+Defers the mount-recovery notice by one macrotask, adds the abort check after the
+report-history fetch and rewrites the regression test file. Every anchor is asserted
+to occur exactly once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PANEL = ROOT / "frontend/src/components/ChatCopilotPanel.tsx"
+TEST = ROOT / "frontend/src/components/ChatCopilotPanel.mountRecovery.test.tsx"
+STAGE = Path(__file__).resolve().parent
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{path.name}: expected 1 occurrence, found {found}:\n{old[:160]}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# 1. the notice goes out one macrotask later, so the aborted StrictMode run never leaves one
+rep(
+    PANEL,
+    "        let recoveryPollAttempts = 0\n"
+    "\n"
+    "        pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n"
+    "        setIsConnected(false)\n",
+    "        let recoveryPollAttempts = 0\n"
+    "\n"
+    "        // [UPSTREAM-081-002-R2] 提示推到下一个宏任务再发：开发模式的 StrictMode 会在挂载副作用返回后\n"
+    "        // 立刻清理（中止）再执行一遍，被中止的那一次执行到发提示时已被中止，不会留下两条；\n"
+    "        // 生产构建下提示仍只出现一次，状态查询再慢也照常先提示。\n"
+    "        window.setTimeout(() => {\n"
+    "            if (!signal.aborted) pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n"
+    "        }, 0)\n"
+    "        setIsConnected(false)\n",
+)
+
+# 2. an unmount during the report-history fetch leaves the run as it was
+rep(
+    PANEL,
+    "                        const history = await api.getReports(symbol, 0, 10)\n"
+    "                        const matched = history.reports.find(",
+    "                        const history = await api.getReports(symbol, 0, 10)\n"
+    "                        // [UPSTREAM-081-002-R2] 卸载恰好落在这段窗口时，不再把运行态写成完成并推入完成提示\n"
+    "                        if (signal.aborted) return false\n"
+    "                        const matched = history.reports.find(",
+)
+
+# 3. tests: a helper, (a) tightened to exactly one notice, three new cases
+rep(
+    TEST,
+    "function stopButton(view: { container: HTMLElement }) {\n"
+    "    return [...view.container.querySelectorAll('button')].find(button => button.textContent?.trim() === '停止')\n"
+    "}\n",
+    "function stopButton(view: { container: HTMLElement }) {\n"
+    "    return [...view.container.querySelectorAll('button')].find(button => button.textContent?.trim() === '停止')\n"
+    "}\n"
+    "\n"
+    "// 挂载恢复的系统提示（“分析流中断，正在回查任务状态：…”）\n"
+    "function recoveryNotices(state: ReturnType<typeof useAnalysisStore.getState>) {\n"
+    "    return state.chatMessages.filter(m => m.role === 'system' && m.content.includes('分析流中断，正在回查任务状态'))\n"
+    "}\n",
+)
+test = TEST.read_text(encoding="utf-8")
+old_a = "        expect(state.chatMessages.some(m => m.role === 'assistant' && m.content.includes('任务状态已失效'))).toBe(true)\n"
+assert test.count(old_a) == 1
+test = test.replace(
+    old_a,
+    "        // [UPSTREAM-081-002-R2] 收口提示恰好一条：开发模式下被中止的第一次执行不该再收口一次\n"
+    "        expect(state.chatMessages.filter(m => m.role === 'assistant' && m.content.includes('任务状态已失效'))).toHaveLength(1)\n",
+)
+tail = "        expect(spy.mock.calls.length).toBe(beforeUnmount)\n    })\n})\n"
+assert test.count(tail) == 1
+test = test.replace(tail, "        expect(spy.mock.calls.length).toBe(beforeUnmount)\n    })\n" + (STAGE / "new_tests.txt").read_text(encoding="utf-8") + "})\n")
+TEST.write_text(test, encoding="utf-8")
+
+print("UPSTREAM-081-002-R2 r1 prototype patch applied to", ROOT)

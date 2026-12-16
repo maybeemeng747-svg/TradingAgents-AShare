@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""UPSTREAM-081-002-R2 mutation run (main session, temp copy only).
+
+usage: python mutate_r1.py <patched_copy_root>
+Each mutant edits ChatCopilotPanel.tsx, runs the regression file, records the outcome, restores.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PANEL = ROOT / "frontend/src/components/ChatCopilotPanel.tsx"
+TEXT = PANEL.read_text(encoding="utf-8")
+
+CHECK_AFTER_STATUS = (
+    "                const status = await api.getJobStatus(currentJobId)\n"
+    "                if (signal.aborted) return false\n"
+)
+CHECK_IN_CATCH = "            } catch (error) {\n                if (signal.aborted) return false\n"
+CHECK_AFTER_REPORTS = (
+    "                        // [UPSTREAM-081-002-R2] 卸载恰好落在这段窗口时，不再把运行态写成完成并推入完成提示\n"
+    "                        if (signal.aborted) return false\n"
+)
+DEFERRED_NOTICE = (
+    "        window.setTimeout(() => {\n"
+    "            if (!signal.aborted) pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n"
+    "        }, 0)\n"
+)
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (old[:60], text.count(old))
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+MUTANTS = [
+    ("M01", "abort check after getJobStatus removed",
+     lambda: rep(PANEL, CHECK_AFTER_STATUS, "                const status = await api.getJobStatus(currentJobId)\n")),
+    ("M02", "abort check in the catch branch removed",
+     lambda: rep(PANEL, CHECK_IN_CATCH, "            } catch (error) {\n")),
+    ("M03", "abort check after getReports removed",
+     lambda: rep(PANEL, CHECK_AFTER_REPORTS, "")),
+    ("M04", "notice sent synchronously again",
+     lambda: rep(PANEL, DEFERRED_NOTICE, "        pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n")),
+    ("M05", "abort check inside the deferred notice removed",
+     lambda: rep(PANEL,
+                 "            if (!signal.aborted) pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n",
+                 "            pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)\n")),
+]
+
+
+def run() -> tuple[str, list[str]]:
+    proc = subprocess.run(
+        ["npx", "vitest", "run", "src/components/ChatCopilotPanel.mountRecovery.test.tsx"],
+        cwd=ROOT / "frontend", capture_output=True, text=True,
+    )
+    out = proc.stdout + proc.stderr
+    failed = sorted({line.split(" > ")[-1].strip() for line in out.splitlines() if line.strip().startswith("FAIL ")})
+    summary = [line.strip() for line in out.splitlines() if line.strip().startswith("Tests ")]
+    return (summary[-1] if summary else f"<no summary> rc={proc.returncode}"), failed
+
+
+survived = []
+for mid, desc, apply in MUTANTS:
+    apply()
+    try:
+        last, failed = run()
+    finally:
+        PANEL.write_text(TEXT, encoding="utf-8")
+    print(f"{mid}\t{desc}\t{'KILLED' if failed else 'SURVIVED'}\t{last}")
+    for name in failed:
+        print(f"    red: {name}")
+    if not failed:
+        survived.append(mid)
+print("SURVIVED: " + (", ".join(survived) if survived else "none"))

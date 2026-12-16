@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""UPSTREAM-081-002-R2 mutation run, round 2 (main session, temp copy only, never the work tree).
+
+usage: python mutate_r2.py <patched_copy_root>
+
+Each mutant edits the candidate component, runs the card's gate, records the outcome and restores
+the file. The copy must already carry the round-2 patch.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PANEL = ROOT / "frontend/src/components/ChatCopilotPanel.tsx"
+GATE = [
+    "npx", "vitest", "run",
+    "src/components/ChatCopilotPanel.mountRecovery.test.tsx",
+    "src/utils/jobLifecycle.test.ts",
+]
+
+TEXT = PANEL.read_text(encoding="utf-8")
+assert "const notify = !recoveryNotifiedRef.current" in TEXT, "copy is not patched (round 2)"
+assert TEXT.count("if (signal.aborted) return false") == 5, TEXT.count("if (signal.aborted) return false")
+
+
+def rep(old: str, new: str) -> None:
+    text = PANEL.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (old[:70], text.count(old))
+    PANEL.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def drop(line_after: str) -> None:
+    """Remove the abort check that follows ``line_after`` (with whatever comment sits between)."""
+    text = PANEL.read_text(encoding="utf-8")
+    pattern = re.compile(re.escape(line_after) + r"(?:[ \t]*//[^\n]*\n)*([ \t]*)if \(signal\.aborted\) return false\n")
+    matches = pattern.findall(text)
+    assert len(matches) == 1, (line_after[:60], len(matches))
+    PANEL.write_text(pattern.sub(lambda m: line_after, text, count=1), encoding="utf-8")
+
+
+def m01():  # the R1 check after the status query
+    drop("                const status = await api.getJobStatus(currentJobId)\n")
+
+
+def m02():  # the R1 check in the catch of the status query
+    drop("            } catch (error) {\n")
+
+
+def m03():  # the new check when the report history resolves
+    drop("                        const history = await api.getReports(symbol, 0, 10)\n")
+
+
+def m04():  # the new check when the report history fails
+    text = PANEL.read_text(encoding="utf-8")
+    anchor = "旧任务这次迟到的失败会把新任务的运行态改成完成。\n                        if (signal.aborted) return false\n"
+    assert text.count(anchor) == 1
+    PANEL.write_text(text.replace(anchor, "旧任务这次迟到的失败会把新任务的运行态改成完成。\n"), encoding="utf-8")
+
+
+def m05():  # every mount run notifies again (the StrictMode second run included)
+    rep("        const notify = !recoveryNotifiedRef.current\n", "        const notify = true\n")
+
+
+def m06():  # the mount never notifies
+    rep("        const notify = !recoveryNotifiedRef.current\n", "        const notify = false\n")
+
+
+def m07():  # "forgetting" the notice on unmount: the simulated StrictMode unmount notifies again
+    rep(
+        "    useEffect(() => () => {\n        recoveryAbortRef.current?.abort()\n    }, [])\n",
+        "    useEffect(() => () => {\n        recoveryAbortRef.current?.abort()\n        recoveryNotifiedRef.current = false\n    }, [])\n",
+    )
+
+
+def m08():  # the R1 check after the job result
+    drop("                    const result = await api.getJobResult(currentJobId)\n")
+
+
+def m09():  # the submit path's calls stop notifying
+    rep(
+        "    const recoverInterruptedJob = async (signal: AbortSignal, notify = true): Promise<boolean> => {\n",
+        "    const recoverInterruptedJob = async (signal: AbortSignal, notify = false): Promise<boolean> => {\n",
+    )
+
+
+MUTANTS = [
+    ("M01", "abort check after getJobStatus removed", m01),
+    ("M02", "abort check in the status catch removed", m02),
+    ("M03", "abort check after a resolved report history removed", m03),
+    ("M04", "abort check after a failed report history removed", m04),
+    ("M05", "mount notifies on every run of the effect", m05),
+    ("M06", "mount never notifies", m06),
+    ("M07", "mount forgets that it notified on unmount", m07),
+    ("M08", "abort check after getJobResult removed", m08),
+    ("M09", "submit path no longer notifies (default parameter flipped)", m09),
+]
+
+
+def run_gate() -> tuple[int, str, list[str]]:
+    proc = subprocess.run(GATE, cwd=str(ROOT / "frontend"), capture_output=True, text=True)
+    out = proc.stdout + proc.stderr
+    last = [line.strip() for line in out.splitlines() if line.strip().startswith("Tests ")]
+    failed = sorted(set(re.findall(r"^\s*(?:×|✗|FAIL)\s+(.*)$", out, flags=re.M)))
+    return proc.returncode, (last[-1] if last else f"<no summary> rc={proc.returncode}"), failed
+
+
+lines = []
+for mid, what, fn in MUTANTS:
+    PANEL.write_text(TEXT, encoding="utf-8")
+    try:
+        fn()
+    except AssertionError as exc:
+        lines.append(f"{mid}\t{what}\tPATCH-ERROR\t{exc}")
+        continue
+    rc, last, failed = run_gate()
+    verdict = "SURVIVED" if rc == 0 else "KILLED"
+    lines.append(f"{mid}\t{what}\t{verdict}\t{last}")
+    for name in failed:
+        lines.append(f"    red: {name}")
+PANEL.write_text(TEXT, encoding="utf-8")
+rc, last, failed = run_gate()
+lines.append(f"RESTORED\tclean run after restoring\t{'OK' if rc == 0 else 'NOT-CLEAN'}\t{last}")
+survived = [line.split("\t")[0] for line in lines if "\tSURVIVED\t" in line]
+lines.append(f"SURVIVED: {', '.join(survived) if survived else 'none'}")
+print("\n".join(lines))

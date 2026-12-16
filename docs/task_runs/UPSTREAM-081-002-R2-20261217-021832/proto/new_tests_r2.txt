@@ -1,0 +1,156 @@
+
+    it('(f) StrictMode: persisted job already failed on the server -> exactly one failure notice and one recovery notice, recovery first', async () => {
+        vi.spyOn(api, 'getJobStatus').mockResolvedValue({ job_id: 'job-failed', status: 'failed', error: '模型 API Key 无效' } as never)
+        seedRun('job-failed')
+        render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(useAnalysisStore.getState().isAnalyzing).toBe(false) })
+        const state = useAnalysisStore.getState()
+        expect(state.analysisRunState).toBe('failed')
+        const failures = state.chatMessages.filter(m => m.role === 'assistant' && m.content.startsWith('分析失败：'))
+        expect(failures).toHaveLength(1)
+        expect(recoveryNotices(state)).toHaveLength(1)
+        // 恢复提示排在收口提示之前：先告诉用户在回查，再说结果
+        expect(state.chatMessages.indexOf(recoveryNotices(state)[0])).toBeLessThan(state.chatMessages.indexOf(failures[0]))
+    })
+
+    it('(g) StrictMode: job still running -> the recovery notice appears exactly once', async () => {
+        vi.spyOn(api, 'getJobStatus').mockResolvedValue({ job_id: 'job-running', status: 'running' } as never)
+        seedRun('job-running')
+        render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve() })
+        const state = useAnalysisStore.getState()
+        expect(state.isAnalyzing).toBe(true)
+        expect(recoveryNotices(state)).toHaveLength(1)
+        expect(recoveryNotices(state)[0].content).toBe('分析流中断，正在回查任务状态：job-running')
+    })
+
+    // 服务端的任务已完成：回查会取结果，再去取历史报告
+    const JOB_DONE = {
+        job_id: 'job-done',
+        status: 'completed',
+        decision: 'BUY',
+        result: { symbol: '000001.SZ', trade_date: '2026-12-12', research_direction: '看多', action_label: '买入' },
+    }
+
+    function completedJobOnTheServer() {
+        return vi.spyOn(api, 'getJobStatus').mockResolvedValue({ job_id: 'job-done', status: 'completed' } as never)
+    }
+
+    // 一个挂起的请求：等测试放行（给一个值）或让它失败
+    function heldRequest() {
+        let release!: (value: unknown) => void
+        let reject!: (reason: unknown) => void
+        const held = new Promise((resolve, rejectFn) => { release = resolve; reject = rejectFn })
+        return { held, release, reject }
+    }
+
+    const LATER: [string, unknown][] = [
+        ['resolves', { history: { reports: [] }, job: JOB_DONE }],
+        ['rejects', new Error('HTTP error! status: 500')],
+    ]
+
+    it.each(LATER)('(h) unmount while the completed branch is still fetching the report history, which %s afterwards -> nothing is written as completed', async (outcome, value) => {
+        completedJobOnTheServer()
+        vi.spyOn(api, 'getJobResult').mockResolvedValue(JOB_DONE as never)
+        const { held, release, reject } = heldRequest()
+        const reportsSpy = vi.spyOn(api, 'getReports').mockImplementation(() => held as never)
+        seedRun('job-done')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(reportsSpy).toHaveBeenCalled() })
+        view.unmount()
+        await act(async () => { (outcome === 'rejects' ? reject : release)((value as { history?: unknown }).history) })
+        await act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve() })
+        const state = useAnalysisStore.getState()
+        // 卸载只中止回查：运行态留给下次挂载续查，不补一条完成提示；取历史报告成功或失败都一样
+        expect(state.analysisRunState).toBe('running')
+        expect(state.isAnalyzing).toBe(true)
+        expect(doneNotices(state)).toHaveLength(0)
+    })
+
+    it('(i) a late report-history failure of an abandoned run must not finish the run that replaced it', async () => {
+        const statusSpy = completedJobOnTheServer()
+        vi.spyOn(api, 'getJobResult').mockResolvedValue(JOB_DONE as never)
+        const { held, reject } = heldRequest()
+        vi.spyOn(api, 'getReports').mockImplementation(() => held as never)
+        seedRun('job-done')
+        const first = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(api.getReports).toHaveBeenCalled() })
+        first.unmount()
+
+        // 离开再回来，这时是另一个任务在跑
+        statusSpy.mockResolvedValue({ job_id: 'job-new', status: 'running' } as never)
+        seedRun('job-new')
+        render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve() })
+        expect(useAnalysisStore.getState().isAnalyzing).toBe(true)
+
+        // 旧任务那次挂起的取历史报告这时才失败：不能把新任务收口
+        await act(async () => { reject(new Error('HTTP error! status: 500')) })
+        await act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve() })
+        const state = useAnalysisStore.getState()
+        expect(state.currentJobId).toBe('job-new')
+        expect(state.analysisRunState).toBe('running')
+        expect(state.isAnalyzing).toBe(true)
+        expect(doneNotices(state)).toHaveLength(0)
+    })
+
+    it.each(LATER)('(j) 停止 during the report-history fetch, which %s afterwards -> the run stays stopped', async (outcome, value) => {
+        completedJobOnTheServer()
+        vi.spyOn(api, 'getJobResult').mockResolvedValue(JOB_DONE as never)
+        const { held, release, reject } = heldRequest()
+        const reportsSpy = vi.spyOn(api, 'getReports').mockImplementation(() => held as never)
+        seedRun('job-done')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(reportsSpy).toHaveBeenCalled() })
+        const stop = stopButton(view)
+        expect(stop).toBeDefined()
+        await act(async () => { fireEvent.click(stop!) })
+        expect(useAnalysisStore.getState().analysisRunState).toBe('failed')
+        await act(async () => { (outcome === 'rejects' ? reject : release)((value as { history?: unknown }).history) })
+        await act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve() })
+        const state = useAnalysisStore.getState()
+        expect(state.analysisRunState).toBe('failed')
+        expect(state.isAnalyzing).toBe(false)
+        expect(doneNotices(state)).toHaveLength(0)
+    })
+
+    it('(k) production build (no StrictMode): mount recovery still sends the notice, exactly once', async () => {
+        vi.spyOn(api, 'getJobStatus').mockResolvedValue({ job_id: 'job-running', status: 'running' } as never)
+        seedRun('job-running')
+        render(<ChatCopilotPanel onSymbolDetected={() => {}} />)
+        await act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve() })
+        const state = useAnalysisStore.getState()
+        expect(state.isAnalyzing).toBe(true)
+        expect(recoveryNotices(state)).toHaveLength(1)
+    })
+
+    it('(l) the submit path still sends the recovery notice when it re-queries the job', async () => {
+        vi.useFakeTimers()
+        vi.spyOn(api, 'chatCompletion').mockResolvedValue(sseResponse([
+            'event: job.created\ndata: {"job_id":"job-submitted","symbol":"000001.SZ"}\n\n',
+        ]) as never)
+        vi.spyOn(api, 'getJobStatus').mockResolvedValue({ job_id: 'job-submitted', status: 'running' } as never)
+        await submitAndEnterRecovery(false)
+        const notices = recoveryNotices(useAnalysisStore.getState())
+        expect(notices).toHaveLength(1)
+        expect(notices[0].content).toBe('分析流中断，正在回查任务状态：job-submitted')
+    })
+
+    it.each(LATER)('(m) unmount while the completed branch is still fetching the job result, which %s afterwards -> nothing is written as completed', async (outcome, value) => {
+        completedJobOnTheServer()
+        const { held, release, reject } = heldRequest()
+        vi.spyOn(api, 'getJobResult').mockImplementation(() => held as never)
+        // 这一步不该走到：真走到也不会发请求
+        vi.spyOn(api, 'getReports').mockRejectedValue(new Error('must not be called after an unmount'))
+        seedRun('job-done')
+        const view = render(<StrictMode><ChatCopilotPanel onSymbolDetected={() => {}} /></StrictMode>)
+        await waitFor(() => { expect(api.getJobResult).toHaveBeenCalled() })
+        view.unmount()
+        await act(async () => { (outcome === 'rejects' ? reject : release)((value as { job?: unknown }).job) })
+        await act(async () => { for (let i = 0; i < 40; i++) await Promise.resolve() })
+        const state = useAnalysisStore.getState()
+        expect(state.analysisRunState).toBe('running')
+        expect(state.isAnalyzing).toBe(true)
+        expect(doneNotices(state)).toHaveLength(0)
+        expect(api.getReports).not.toHaveBeenCalled()
+    })

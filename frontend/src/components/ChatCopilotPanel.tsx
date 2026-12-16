@@ -172,6 +172,7 @@ export default function ChatCopilotPanel({ onSymbolDetected, onShowReport, initi
     const stopHandledRef = useRef(false)
     const terminalEventSeenRef = useRef(false)
     const recoveryAbortRef = useRef<AbortController | null>(null)
+    const recoveryNotifiedRef = useRef(false) // [UPSTREAM-081-002-R2] 本次挂载是否已经提示过“正在回查”
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const messagesContainerRef = useRef<HTMLDivElement>(null)
 
@@ -219,13 +220,16 @@ export default function ChatCopilotPanel({ onSymbolDetected, onShowReport, initi
         signal.addEventListener('abort', onAbort, { once: true })
     })
 
-    const recoverInterruptedJob = async (signal: AbortSignal): Promise<boolean> => {
+    const recoverInterruptedJob = async (signal: AbortSignal, notify = true): Promise<boolean> => {
         // [UPSTREAM-081-002] 断线/刷新后回查同一个 job，禁止重复提交昂贵分析。
         const { currentJobId } = useAnalysisStore.getState()
         if (!currentJobId) return false
         let recoveryPollAttempts = 0
 
-        pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)
+        // [UPSTREAM-081-002-R2] 提示仍然同步发，排在任何收口提示之前；发不发由调用方决定。
+        // 开发模式的 StrictMode 会把挂载副作用执行、清理（中止）、再执行一遍，同一次挂载的第二遍
+        // 执行不再发第二条（见挂载副作用里的 recoveryNotifiedRef）；提交路径的两个调用点照常发。
+        if (notify) pushSystem(`分析流中断，正在回查任务状态：${currentJobId}`)
         setIsConnected(false)
         setIsAnalyzing(true)
         setAnalysisRunState('running')
@@ -259,6 +263,8 @@ export default function ChatCopilotPanel({ onSymbolDetected, onShowReport, initi
 
                     try {
                         const history = await api.getReports(symbol, 0, 10)
+                        // [UPSTREAM-081-002-R2] 卸载恰好落在这段窗口时，不再把运行态写成完成并推入完成提示
+                        if (signal.aborted) return false
                         const matched = history.reports.find((item: Report) => item.trade_date === tradeDate) ?? history.reports[0]
                         if (matched) {
                             setStructuredData({
@@ -270,7 +276,9 @@ export default function ChatCopilotPanel({ onSymbolDetected, onShowReport, initi
                             })
                         }
                     } catch {
-                        // 历史报告回填失败时，至少保留主报告正文
+                        // 历史报告回填失败时，至少保留主报告正文。卸载之后的失败同样到此为止：
+                        // 离开再回来并提交新任务之后，旧任务这次迟到的失败会把新任务的运行态改成完成。
+                        if (signal.aborted) return false
                     }
 
                     pendingAgentMsgIdsRef.current = new Set()
@@ -339,7 +347,10 @@ export default function ChatCopilotPanel({ onSymbolDetected, onShowReport, initi
         if (!currentJobId || analysisRunState !== 'running') return
         const controller = new AbortController()
         recoveryAbortRef.current = controller
-        void recoverInterruptedJob(controller.signal).finally(() => {
+        // [UPSTREAM-081-002-R2] 每次挂载只提示一次（见 recoverInterruptedJob 里的说明）
+        const notify = !recoveryNotifiedRef.current
+        recoveryNotifiedRef.current = true
+        void recoverInterruptedJob(controller.signal, notify).finally(() => {
             if (recoveryAbortRef.current === controller) {
                 recoveryAbortRef.current = null
             }
