@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-006 prototype patch, round 1: tests/conftest.py (+ an isolation test in the c003 file).
+
+usage: python patch_proto_r1.py <copy_root>. Every replacement asserts the old text occurs once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+CF = "tests/conftest.py"
+C003 = "tests/test_c003_short_strategy_filter.py"
+
+
+def rep(rel: str, old: str, new: str) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{rel}: expected 1 occurrence, found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# tests/conftest.py: import pytest, add the autouse fixture at the end
+rep(
+    CF,
+    "import urllib.parse\nfrom pathlib import Path\n",
+    "import urllib.parse\nfrom pathlib import Path\n\nimport pytest\n",
+)
+path = ROOT / CF
+text = path.read_text(encoding="utf-8")
+assert "_isolated_delta_log" not in text
+path.write_text(text.rstrip("\n") + '''
+
+
+@pytest.fixture(autouse=True)
+def _isolated_delta_log(tmp_path, monkeypatch):
+    """[UPSTREAM-1215-006] short_filter_test_isolation: keep the C-005 delta log out of the package tree.
+
+    ``delta_check.DELTA_LOG_DIR`` is resolved from the package directory, so without this every
+    test that runs the risk manager node writes its conclusion next to the real ones — the files
+    the live service reads to detect a flipped conclusion — and the next test reads that back.
+    That is why ``TestRiskManagerStreamNoLeak`` only failed when it ran after another
+    risk-manager test: the C-005 flip warning it then carried mentions a buy. Each test gets an
+    empty log of its own.
+    """
+    monkeypatch.setattr(
+        "tradingagents.agents.utils.delta_check.DELTA_LOG_DIR", str(tmp_path / "delta_log")
+    )
+''', encoding="utf-8")
+
+# the c003 file: imports + a test that pins the isolation next to the test it fixes
+rep(
+    C003,
+    "import asyncio\nfrom unittest.mock import MagicMock, patch\n\nimport pytest\n",
+    "import asyncio\nfrom pathlib import Path\nfrom unittest.mock import MagicMock, patch\n\nimport pytest\n",
+)
+rep(
+    C003,
+    '''class TestRiskManagerStreamNoLeak:
+    """[C-003-R1] Risk Manager must not stream raw short-selling tokens."""
+''',
+    '''class TestDeltaLogIsolation:
+    """[UPSTREAM-1215-006] short_filter_test_isolation.
+
+    The order dependence of the test below came from the C-005 delta log under the package
+    tree: a risk-manager test saved a conclusion for 002837.SZ there and the next one read it
+    back, which added a flip warning (it mentions a buy) to the streamed final message.
+    """
+
+    def test_each_test_gets_its_own_delta_log_outside_the_repo(self, tmp_path):
+        from tradingagents.agents.utils import delta_check
+
+        assert Path(delta_check.DELTA_LOG_DIR) == tmp_path / "delta_log"
+        assert not (tmp_path / "delta_log").resolve().is_relative_to(Path(__file__).resolve().parents[1])
+        assert delta_check.load_last_conclusion("002837.SZ") is None
+
+        delta_check.save_conclusion("002837.SZ", "看多买入", "medium", ["test"])
+
+        assert (tmp_path / "delta_log" / "002837.SZ.json").exists()
+
+
+class TestRiskManagerStreamNoLeak:
+    """[C-003-R1] Risk Manager must not stream raw short-selling tokens."""
+''',
+)
+
+print("1215-006 r1 prototype patch applied to", ROOT)

@@ -35,6 +35,8 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
+import pytest
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROD_DB = (PROJECT_ROOT / "tradingagents.db").resolve()
@@ -126,3 +128,19 @@ def _install_isolated_databases() -> None:
 
 _install_isolated_databases()
 _install_prod_db_guard()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_delta_log(tmp_path, monkeypatch):
+    """[UPSTREAM-1215-006] short_filter_test_isolation: keep the C-005 delta log out of the package tree.
+
+    ``delta_check.DELTA_LOG_DIR`` is resolved from the package directory, so without this every
+    test that runs the risk manager node writes its conclusion next to the real ones — the files
+    the live service reads to detect a flipped conclusion — and the next test reads that back.
+    That is why ``TestRiskManagerStreamNoLeak`` only failed when it ran after another
+    risk-manager test: the C-005 flip warning it then carried mentions a buy. Each test gets an
+    empty log of its own.
+    """
+    monkeypatch.setattr(
+        "tradingagents.agents.utils.delta_check.DELTA_LOG_DIR", str(tmp_path / "delta_log")
+    )

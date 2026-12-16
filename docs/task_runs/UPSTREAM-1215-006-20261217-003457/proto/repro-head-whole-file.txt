@@ -1,0 +1,103 @@
+...................................................F..                   [100%]
+=================================== FAILURES ===================================
+_____ TestRiskManagerStreamNoLeak.test_no_raw_short_token_reaches_tracker ______
+
+self = <tests.test_c003_short_strategy_filter.TestRiskManagerStreamNoLeak object at 0x112ffcb90>
+
+    def test_no_raw_short_token_reaches_tracker(self):
+        from tradingagents.agents.managers.risk_manager import create_risk_manager
+
+        class _Tracker:
+            def __init__(self):
+                self.tokens = []
+                self.messages = []
+
+            def emit_debate_token(self, *, debate, agent, round_num, token):
+                self.tokens.append(token)
+
+            def emit_debate_message(self, *, debate, agent, round_num,
+                                    content, is_verdict=False):
+                self.messages.append(content)
+
+        class _FakeLLM:
+            async def astream(self, _prompt):
+                for piece in ["建议", "做空策略", "，short position", "。"]:
+                    yield MagicMock(content=piece)
+                yield MagicMock(content="假设约25元，建议买入。")
+                yield MagicMock(
+                    content=(
+                        "\n<!-- RISK_JUDGE: {"
+                        "\"verdict\":\"pass\","
+                        "\"hard_constraints\":[],"
+                        "\"soft_constraints\":[],"
+                        "\"execution_preconditions\":[],"
+                        "\"de_risk_triggers\":[],"
+                        "\"revision_reason\":\"\""
+                        "} -->"
+                    )
+                )
+
+        class _Memory:
+            def get_memories(self, _situation, n_matches=2):
+                return []
+
+        state = {
+            "company_of_interest": "002837.SZ",
+            "trade_date": "2026-08-04",
+            "market_report": "技术面", "sentiment_report": "情绪",
+            "news_report": "新闻", "fundamentals_report": "基本面",
+            "investment_plan": "方案", "trader_investment_plan": "交易计划",
+            "user_context": {"current_position": 100},
+            "risk_feedback_state": {"retry_count": 0, "max_retries": 1},
+            "risk_debate_state": {
+                "history": "", "aggressive_history": "",
+                "conservative_history": "", "neutral_history": "",
+                "current_aggressive_response": "",
+                "current_conservative_response": "",
+                "current_neutral_response": "",
+                "count": 0, "claims": [], "focus_claim_ids": [],
+                "open_claim_ids": [], "resolved_claim_ids": [],
+                "unresolved_claim_ids": [], "round_summary": "",
+                "round_goal": "", "claim_counter": 0,
+            },
+        }
+        tracker = _Tracker()
+
+        with patch(
+            "tradingagents.agents.managers.risk_manager.get_config",
+            return_value={"account_capability": {"can_short": False}},
+        ), patch(
+            "tradingagents.agents.managers.risk_manager.current_tracker_var"
+        ) as ct:
+            ct.get.return_value = tracker
+            node = create_risk_manager(_FakeLLM(), _Memory())
+            result = asyncio.run(node(state))
+
+        for tok in tracker.tokens:
+            low = tok.lower()
+            assert "做空" not in tok
+            assert "short" not in low
+        assert tracker.tokens == []
+        assert tracker.messages
+>       assert "建议买入" not in tracker.messages[-1]
+E       AssertionError: assert '建议买入' not in '建议看空信号，回避。假...vel: 0（风险观察）'
+E
+E         '建议买入' is contained here:
+E           回避。假设约25元，建议买入。
+E         ?           ++++
+E
+E           <!-- TA_SYSTEM_DIAGNOSTICS_STA
+E           本版结论：建议看空信号，回避。假设约25元，建议买入。...
+E
+E         ...Full output truncated (95 lines hidden), use '-vv' to show
+
+tests/test_c003_short_strategy_filter.py:697: AssertionError
+------------------------------ Captured log call -------------------------------
+WARNING  tradingagents.agents.managers.risk_manager:risk_manager.py:440 [C-003-R1] risk short_stream_filter applied: ['"做空策略" → "看空信号"', '"short position" → "回避"']
+WARNING  tradingagents.agents.utils.position_validation_gate:position_validation_gate.py:231 [C-001] position_validation_gate: has_position 检测到 1 个违规动作: ['买入']
+WARNING  tradingagents.agents.managers.risk_manager:risk_manager.py:490 [C-005] delta_check: 002837.SZ 结论翻转, possible_noise=True
+WARNING  tradingagents.agents.managers.risk_manager:risk_manager.py:811 [D-002] sanitize_forbidden_strong_actions: ['入场门禁买入动作已降级为「等待基本面证据复核」']
+WARNING  tradingagents.agents.managers.risk_manager:risk_manager.py:819 [G-008] valuation_price_unavailable: ⚠️ [G-008] 当前可执行价格不可用或已过期，无法核验任何估值或交易价位；强动作必须降级。
+=========================== short test summary info ============================
+FAILED tests/test_c003_short_strategy_filter.py::TestRiskManagerStreamNoLeak::test_no_raw_short_token_reaches_tracker
+1 failed, 53 passed in 12.81s

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-006 mutation run, round 2 (main session, temp copy only, never the work tree).
+
+usage: python mutate_r1.py <patched_copy_root>
+
+Each mutant edits one file, runs the card gate (tests/test_c003_short_strategy_filter.py),
+records the outcome and restores the file. The copy must already carry the round-1 patch.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+CF = ROOT / "tests/conftest.py"
+C003 = ROOT / "tests/test_c003_short_strategy_filter.py"
+RS = ROOT / "tradingagents/agents/utils/readiness_score.py"
+PY = "/Users/maybee/TradingAgents-AShare/.venv/bin/python"
+SHARED = Path(tempfile.gettempdir()) / "ta_mut_shared_delta_log"
+IN_REPO = ROOT / "tmp_mut_delta_log"
+
+CF_TEXT = CF.read_text(encoding="utf-8")
+C003_TEXT = C003.read_text(encoding="utf-8")
+RS_TEXT = RS.read_text(encoding="utf-8")
+FIXTURE_HEAD = "\n\n\n@pytest.fixture(autouse=True)\ndef _isolated_delta_log(tmp_path, monkeypatch):\n"
+assert CF_TEXT.count(FIXTURE_HEAD) == 1, "copy is not patched"
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path.name, old[:50], text.count(old))
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def m01():
+    CF.write_text(CF_TEXT[: CF_TEXT.index(FIXTURE_HEAD)] + "\n", encoding="utf-8")
+
+
+def m02():
+    rep(CF, "@pytest.fixture(autouse=True)\ndef _isolated_delta_log", "@pytest.fixture\ndef _isolated_delta_log")
+
+
+def m03():
+    shutil.rmtree(SHARED, ignore_errors=True)
+    rep(CF, 'str(tmp_path / "delta_log")', 'os.path.join(tempfile.gettempdir(), "ta_mut_shared_delta_log")')
+
+
+def m04():
+    rep(CF, 'str(tmp_path / "delta_log")', 'str(Path(__file__).resolve().parents[1] / "tmp_mut_delta_log")')
+
+
+def m05():
+    rep(CF, "delta_check.DELTA_LOG_DIR\",", "delta_check.DELTA_LOG_DIR_MUTANT\",")
+
+
+def m06():
+    rep(
+        RS,
+        "def _sanitize_short_selling_text(text: str) -> tuple:\n",
+        "def _sanitize_short_selling_text(text: str) -> tuple:\n"
+        "    return text, []\n\n\n"
+        "def _sanitize_short_selling_text_orig(text: str) -> tuple:\n",
+    )
+
+
+CF_C003 = C003
+
+def m07():
+    # the offline guard is no longer automatic: its self-tests must notice
+    rep(CF_C003, "@pytest.fixture(autouse=True)\ndef _no_network(monkeypatch):\n", "@pytest.fixture\ndef _no_network(monkeypatch):\n")
+
+
+def m08():
+    # the guard forgets socket.connect: the self-test must notice
+    rep(CF_C003, '    monkeypatch.setattr(socket.socket, "connect", _boom)\n', "")
+
+
+def m09():
+    # a delta log shared through a symlink that still reads as tmp_path/"delta_log"
+    share_symlinked_dir()
+
+
+def m10():
+    # the same, with the isolation class moved to the top of the file: the isolation test passes (documented)
+    share_symlinked_dir()
+    move_isolation_class_to_top()
+
+
+def share_symlinked_dir():
+    rep(ROOT / "tests/conftest.py",
+        '    monkeypatch.setattr(\n        "tradingagents.agents.utils.delta_check.DELTA_LOG_DIR", str(tmp_path / "delta_log")\n    )\n',
+        '    import tempfile as _t\n    shared = Path(_t.gettempdir()) / "ta_mut_symlink_shared"\n    shared.mkdir(parents=True, exist_ok=True)\n'
+        '    link = tmp_path / "delta_log"\n    link.symlink_to(shared)\n    monkeypatch.setattr("tradingagents.agents.utils.delta_check.DELTA_LOG_DIR", str(link))\n')
+
+
+ISOLATION_START = "class TestDeltaLogIsolation:\n"
+ISOLATION_END = "class TestNetworkGuard:\n"
+
+
+def move_isolation_class_to_top():
+    text = C003.read_text(encoding="utf-8")
+    start = text.index(ISOLATION_START)
+    end = text.index(ISOLATION_END)
+    block = text[start:end]
+    text = text[:start] + text[end:]
+    top = text.index("class TestExpandedPatterns:\n")
+    text = text[:top] + block + text[top:]
+    C003.write_text(text, encoding="utf-8")
+
+
+MUTANTS = [
+    ("M01", "conftest.py", "fixture removed", m01),
+    ("M02", "conftest.py", "fixture no longer autouse", m02),
+    ("M03", "conftest.py", "every test shares one directory", m03),
+    ("M04", "conftest.py", "delta log pointed inside the repo", m04),
+    ("M05", "conftest.py", "wrong attribute patched", m05),
+    ("M06", "readiness_score.py", "short-strategy sanitising turned into a no-op", m06),
+    ("M07", "test_c003…py", "offline guard no longer automatic", m07),
+    ("M08", "test_c003…py", "offline guard forgets socket.connect", m08),
+    ("M09", "conftest.py", "delta log shared through a symlink that still reads as tmp_path/delta_log", m09),
+    ("M10", "conftest.py + test_c003…py", "symlinked shared delta log AND the isolation class moved to the top of the file (documented: the isolation test passes, the target test still fails)", m10),
+]
+
+
+SHARED_LINK = Path(tempfile.gettempdir()) / "ta_mut_symlink_shared"
+
+
+def restore() -> None:
+    shutil.rmtree(SHARED_LINK, ignore_errors=True)
+    shutil.rmtree(SHARED_LINK, ignore_errors=True)
+    CF.write_text(CF_TEXT, encoding="utf-8")
+    C003.write_text(C003_TEXT, encoding="utf-8")
+    RS.write_text(RS_TEXT, encoding="utf-8")
+    shutil.rmtree(SHARED, ignore_errors=True)
+    shutil.rmtree(IN_REPO, ignore_errors=True)
+
+
+def run_gate() -> tuple[str, list[str]]:
+    env = dict(os.environ, PYTHON=PY, PYTHONPYCACHEPREFIX=str(ROOT / "pyc-mut"))
+    proc = subprocess.run(
+        ["bash", "scripts/isolated_pytest.sh", "tests/test_c003_short_strategy_filter.py",
+         "-q", "--no-header", "-p", "no:cacheprovider", "-ra"],
+        cwd=ROOT, env=env, capture_output=True, text=True,
+    )
+    lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
+    failed = sorted(ln.split(" - ")[0].replace("FAILED ", "").replace("ERROR ", "").split("::")[-1] for ln in lines if ln.startswith(("FAILED ", "ERROR ")))
+    return (lines[-1] if lines else f"<no output> rc={proc.returncode}"), failed
+
+
+survived = []
+for mid, fname, desc, apply in MUTANTS:
+    apply()
+    try:
+        last, failed = run_gate()
+    finally:
+        restore()
+    killed = bool(failed) or " failed" in last or " error" in last
+    print(f"{mid}\t{fname}\t{desc}\t{'KILLED' if killed else 'SURVIVED'}\t{last}")
+    for name in failed:
+        print(f"    red: {name}")
+    if not killed:
+        survived.append(mid)
+
+print("SURVIVED: " + (", ".join(survived) if survived else "none"))

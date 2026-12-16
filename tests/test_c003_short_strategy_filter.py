@@ -11,6 +11,8 @@ filtered out at generation stage and do not enter the candidate pool.
 """
 
 import asyncio
+import socket
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,6 +24,25 @@ from tradingagents.agents.utils.readiness_score import (
     # [C-003-R1]
     ShortSellingStreamFilter,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """[UPSTREAM-1215-006] The two cases that run the real risk-manager node reach for the trading
+    calendar and the stock list. The answers are swallowed either way, so the outcomes never
+    depended on them — but every run went out through this machine's proxy. Cut the network off.
+
+    socket-level too: with this machine's proxy variables httpx connects through asyncio's
+    non-blocking socket.connect, which never goes through getaddrinfo or create_connection.
+    """
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("network blocked by test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    monkeypatch.setattr(socket, "create_connection", _boom)
+    monkeypatch.setattr(socket.socket, "connect", _boom)
+    monkeypatch.setattr(socket.socket, "connect_ex", _boom)
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -614,6 +635,48 @@ class TestResearchManagerStreamNoLeak:
         plan = result["investment_plan"]
         for kw in ("卖出", "减仓", "止损", "EXIT", "SELL"):
             assert kw in plan, f"legit exit '{kw}' was wrongly filtered"
+
+
+class TestDeltaLogIsolation:
+    """[UPSTREAM-1215-006] short_filter_test_isolation.
+
+    The order dependence of the test below came from the C-005 delta log under the package
+    tree: a risk-manager test saved a conclusion for 002837.SZ there and the next one read it
+    back, which added a flip warning (it mentions a buy) to the streamed final message.
+
+    This class has to stay after ``TestRiskManagerShortFilter``: that case has just saved a
+    conclusion for 002837.SZ, which is what lets the third assertion catch a delta log shared
+    between tests. Moved to the top of the file, it passes under that mutation.
+    """
+
+    def test_each_test_gets_its_own_delta_log_outside_the_repo(self, tmp_path):
+        from tradingagents.agents.utils import delta_check
+
+        assert Path(delta_check.DELTA_LOG_DIR) == tmp_path / "delta_log"
+        assert not (tmp_path / "delta_log").resolve().is_relative_to(Path(__file__).resolve().parents[1])
+        assert delta_check.load_last_conclusion("002837.SZ") is None
+
+        delta_check.save_conclusion("002837.SZ", "看多买入", "medium", ["test"])
+
+        assert (tmp_path / "delta_log" / "002837.SZ.json").exists()
+
+
+class TestNetworkGuard:
+    """[UPSTREAM-1215-006] The guard has to hold on this machine, proxy or not."""
+
+    TARGET = ("127.0.0.1", 1)
+
+    def test_connect_is_stopped(self):
+        with pytest.raises(RuntimeError, match="network blocked by test"):
+            socket.socket().connect(self.TARGET)
+        with pytest.raises(RuntimeError, match="network blocked by test"):
+            socket.socket().connect_ex(self.TARGET)
+
+    def test_name_resolution_and_create_connection_are_stopped(self):
+        with pytest.raises(RuntimeError, match="network blocked by test"):
+            socket.getaddrinfo("example.invalid", 443)
+        with pytest.raises(RuntimeError, match="network blocked by test"):
+            socket.create_connection(self.TARGET)
 
 
 class TestRiskManagerStreamNoLeak:
