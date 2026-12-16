@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-003 main-session probe: positions the new test file does not cover.
+
+usage: python probe_positions.py <copy_root>
+"""
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+from unittest.mock import MagicMock
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
+
+import tests.test_upstream_1215_003_stream_gap_flags as t  # noqa: E402
+from tradingagents.agents.managers.risk_manager import create_risk_manager  # noqa: E402
+from tradingagents.agents.trader.trader import create_trader  # noqa: E402
+from tradingagents.graph.signal_processing import SignalProcessor, _extract_decision_keyword  # noqa: E402
+
+
+def final(body: str, position):
+    state = t._risk_manager_state(position)
+    trader = create_trader(t._llm(body, base_url=t.ZHIPU, model="glm-5.4"), t._Memory())
+    risk = create_risk_manager(t._SingleChunkLLM(), t._Memory())
+
+    async def go():
+        out = dict(state)
+        out.update(await trader(out))
+        out.update(await risk(out))
+        return out
+
+    return asyncio.run(go())
+
+
+def line(text, prefix):
+    hits = [l for l in text.splitlines() if l.startswith(prefix)]
+    return hits[0] if hits else f"<no line {prefix}>"
+
+
+half = t.PLAN[: len(t.PLAN) // 2]
+for position in (0, 100, 1000, None):
+    for label, body in (("cut", t._trader_sse(half, done=False)), ("complete", t._trader_sse(t.PLAN, finish_reason="stop", done=True))):
+        r = final(body, position)
+        f = r["final_trade_decision"]
+        print(f"position={position!r:>6} {label:9} action={line(f, '- 系统动作：')} | level={line(f, '- 报告等级：')[-28:]} "
+              f"| allow={line(f, '- 允许动作：')} | blockers={r['metadata']['trade_quality_check']['do_not_trade_if'][:1]} "
+              f"| keyword={_extract_decision_keyword(f, has_position=bool(position))}")
+
+print("--- parsed signal distinctness (TestNoticeIsInert texts) ---")
+
+
+class NoModel:
+    def invoke(self, *args, **kwargs):
+        raise RuntimeError("no model")
+
+
+parser = SignalProcessor(NoModel())
+_fn = t.TestNoticeIsInert.test_notice_does_not_change_the_parsed_signal
+_marks = [m for m in _fn.pytestmark if m.name == "parametrize"]
+for decision in _marks[1].args[1]:
+    for has_position in (False, True):
+        print(has_position, repr(parser.process_signal(decision, has_position=has_position))[:150])

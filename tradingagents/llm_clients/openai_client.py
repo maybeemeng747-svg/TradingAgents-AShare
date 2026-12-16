@@ -22,6 +22,41 @@ _TRUNCATED_FINISH_REASONS = frozenset({"length", "max_tokens", "token_limit"})
 # 措辞避开报告解析用到的关键词（数据不足、门禁、置信度、买卖方向等）。
 TRUNCATED_NOTICE = "\n\n【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。"
 
+# [UPSTREAM-1215-003] stream_gap_flags 流在结束标记之前干净地断开。
+# 库在连接于 [DONE] 之前关闭时不报错，流里一次 finish_reason 都没出现。两次真实调用的
+# 原始流（docs/task_runs/UPSTREAM-1215-003-20261215-190318/live-stream-samples/）证明下面
+# 两个提供方正常结束时一定在最后一个数据分片上发 finish_reason，所以对它们“流正常结束
+# 却没有 finish_reason”就是连接在模型写完之前断开。没有样本的提供方不标注、只打
+# WARNING。范围按 base_url 判断，不按模型名。措辞同样避开报告解析用到的关键词。
+INTERRUPTED_NOTICE = "\n\n【输出中断】连接在模型写完之前断开，后面没有写完；以上内容不是完整结论。"
+_INTERRUPTION_FLAG_BASE_URLS = (
+    "https://open.bigmodel.cn/api/coding/paas/v4",
+    "https://api.deepseek.com",
+)
+
+
+def _flags_interruption(base_url: Any) -> bool:
+    """Whether a stream that ended without any finish_reason gets INTERRUPTED_NOTICE."""
+    if not isinstance(base_url, str):
+        return False
+    normalized = base_url.strip().lower()
+    return any(
+        normalized == known or normalized.startswith(known + "/")
+        for known in _INTERRUPTION_FLAG_BASE_URLS
+    )
+
+
+def _log_interruption(model: Any, base_url: Any, has_text: bool, marked: bool) -> None:
+    if marked:
+        tail = "已在正文末尾标注"
+    elif not has_text:
+        tail = "未在正文标注（正文为空）"
+    else:
+        tail = "未在正文标注（该地址不在启用范围内）"
+    _logger.warning(
+        f"[LLM Interruption] model={model} base_url={base_url}: 流在出现 finish_reason 之前结束，{tail}"
+    )
+
 
 def _is_truncated(finish_reason: Any) -> bool:
     if not isinstance(finish_reason, str):
@@ -106,7 +141,9 @@ class UnifiedChatOpenAI(ChatOpenAI):
         and truncation flagging have to live as well. A truncated answer that
         wrote some text gets one extra chunk carrying TRUNCATED_NOTICE, which
         the agents append to their report text like any other chunk. One that
-        wrote nothing stays empty (see _mark_truncated).
+        wrote nothing stays empty (see _mark_truncated). An answer whose stream
+        ended without any finish_reason gets INTERRUPTED_NOTICE on the
+        providers listed in _INTERRUPTION_FLAG_BASE_URLS, and a WARNING elsewhere.
         """
         finish_reason = None
         last_metadata: dict = {}
@@ -125,6 +162,15 @@ class UnifiedChatOpenAI(ChatOpenAI):
             if has_text:
                 # Keep the last chunk's metadata: agents read the actual model name off the last chunk.
                 yield AIMessageChunk(content=TRUNCATED_NOTICE, response_metadata=dict(last_metadata))
+        elif finish_reason is None:
+            # [UPSTREAM-1215-003] stream_gap_flags: nothing in the stream said how the
+            # answer ended. The library raises nothing when a provider closes the
+            # connection before [DONE], so a missing finish_reason is the only signal.
+            base_url = self.openai_api_base
+            flagged = has_text and _flags_interruption(base_url)
+            _log_interruption(self.model_name, base_url, has_text, flagged)
+            if flagged:
+                yield AIMessageChunk(content=INTERRUPTED_NOTICE, response_metadata=dict(last_metadata))
 
     @staticmethod
     def _is_reasoning_model(model: str) -> bool:

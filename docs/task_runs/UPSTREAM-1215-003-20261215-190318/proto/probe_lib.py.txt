@@ -1,0 +1,58 @@
+"""Probe the real library's behaviour on stream endings (runs inside the copy)."""
+import asyncio, json, os, sys
+sys.path.insert(0, os.getcwd())
+import httpx
+from langchain_openai import ChatOpenAI
+from importlib.metadata import version
+from tradingagents.llm_clients.openai_client import UnifiedChatOpenAI, TRUNCATED_NOTICE
+
+print("langchain_openai", version("langchain-openai"), "openai", version("openai"))
+fields = ChatOpenAI.model_fields
+print("base fields:", [k for k in fields if "base" in k or k == "base_url"])
+
+def chunk(delta, finish=None, extra=None):
+    c = {"id": "chatcmpl-x", "object": "chat.completion.chunk", "created": 1, "model": "m",
+         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+    if extra:
+        c.update(extra)
+    return c
+
+def sse(*chunks, done=True):
+    body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks)
+    return body + ("data: [DONE]\n\n" if done else "")
+
+def llm(body, base_url="https://open.bigmodel.cn/api/coding/paas/v4"):
+    def handler(request):
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=body)
+    client = UnifiedChatOpenAI(model="glm-5.3-flash", temperature=0, max_retries=0, timeout=300.0,
+                               base_url=base_url, api_key="offline-test-key",
+                               http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                               http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    return client
+
+async def run(client):
+    out = []
+    try:
+        async for c in client.astream("x"):
+            out.append((c.content, {k: v for k, v in (c.response_metadata or {}).items() if k in ("finish_reason", "model_name")}))
+    except Exception as e:
+        return out, f"RAISED {type(e).__name__}: {e}"
+    return out, None
+
+CASES = {
+    "a_clean_close_no_done_no_finish": sse(chunk({"role": "assistant", "content": "前半段"}), chunk({"content": "后半段"}), done=False),
+    "b_done_without_finish": sse(chunk({"content": "前半段"}), chunk({"content": "后半段"})),
+    "c_finish_stop_no_done": sse(chunk({"content": "前半段"}), chunk({}, "stop"), done=False),
+    "d_empty_body": "",
+    "e_done_only": "data: [DONE]\n\n",
+    "f_delta_null_length": sse(chunk({"content": "前半段"}), chunk(None, "length")),
+    "g_delta_empty_length": sse(chunk({"content": "前半段"}), chunk({}, "length")),
+}
+client = llm("")
+print("attr openai_api_base:", getattr(client, "openai_api_base", "MISSING"), "| root base_url:", client.root_client.base_url)
+for name, body in CASES.items():
+    out, err = asyncio.run(run(llm(body)))
+    text = "".join(c for c, _ in out)
+    print(f"{name}: chunks={len(out)} text={text!r} truncated_notice={TRUNCATED_NOTICE in text} err={err}")
+    for c, m in out[-2:]:
+        print("    ", repr(c)[:60], m)

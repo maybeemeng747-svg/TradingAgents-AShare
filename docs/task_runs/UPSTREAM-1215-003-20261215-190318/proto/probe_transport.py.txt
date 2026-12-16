@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-003 main-session probe: a transport-level abrupt close mid-stream.
+
+Does the real client see a clean end (the branch this card adds) or an exception?
+
+usage: python probe_transport.py <copy_root>
+"""
+from __future__ import annotations
+
+import asyncio
+import socket
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
+
+
+def _boom(*args, **kwargs):
+    raise RuntimeError("network blocked by probe")
+
+
+socket.getaddrinfo = _boom
+socket.socket.connect = _boom
+socket.socket.connect_ex = _boom
+
+import httpx  # noqa: E402
+import tests.test_upstream_1215_003_stream_gap_flags as t  # noqa: E402
+from tradingagents.llm_clients import openai_client as oc  # noqa: E402
+
+
+class AbruptStream(httpx.AsyncByteStream):
+    """One SSE event, then the transport dies the way an incomplete chunked read does."""
+
+    def __init__(self, first: bytes, error: Exception):
+        self.first, self.error, self.sent = first, error, False
+
+    async def __aiter__(self):
+        if not self.sent:
+            self.sent = True
+            yield self.first
+        raise self.error
+
+
+class QuietStream(httpx.AsyncByteStream):
+    """One SSE event, then EOF: no [DONE], no finish_reason, no exception."""
+
+    def __init__(self, first: bytes):
+        self.first, self.sent = first, False
+
+    async def __aiter__(self):
+        if not self.sent:
+            self.sent = True
+            yield self.first
+
+
+def llm(stream, base_url=t.ZHIPU):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, stream=stream)
+
+    return oc.UnifiedChatOpenAI(
+        model="glm-5.3-flash", temperature=0, max_retries=0, timeout=300.0, base_url=base_url, api_key="offline-test-key",
+        http_async_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+
+first_event = t._event({"role": "assistant", "content": "前半段"}).encode("utf-8")
+cases = [
+    ("quiet EOF after one event", QuietStream(first_event)),
+    ("httpx.RemoteProtocolError after one event", AbruptStream(first_event, httpx.RemoteProtocolError("peer closed connection without sending complete message body (incomplete chunked read)"))),
+    ("httpx.ReadError after one event", AbruptStream(first_event, httpx.ReadError("read error"))),
+    ("httpx.ReadTimeout after one event", AbruptStream(first_event, httpx.ReadTimeout("timed out"))),
+    ("builtins.ConnectionError after one event", AbruptStream(first_event, ConnectionError("reset"))),
+]
+for name, stream in cases:
+    try:
+        chunks = t._collect(llm(stream).astream("x"))
+        print(f"{name}: NO EXCEPTION, chunks={[c.content for c in chunks]}")
+    except BaseException as exc:  # noqa: BLE001
+        print(f"{name}: raised {type(exc).__module__}.{type(exc).__name__}: {str(exc)[:110]}")

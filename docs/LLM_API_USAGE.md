@@ -49,6 +49,7 @@ python scripts/audit_llm_config.py
 - 需要 live LLM 的测试：必须先说明 provider、base_url、模型名、预计调用次数，并向用户确认。
 - 模型切换：不要擅自把默认模型切到 DeepSeek、OpenAI、Moonshot 等付费端点；如需切换先问用户。
 - 密钥处理：禁止读取、解密、打印、复制、提交任何 API Key 明文。只能使用 `HAS_KEY/NO_KEY` 级别的信息。
+- 流式输出的两种标注（2026-12-16，UPSTREAM-1208-003 与 UPSTREAM-1215-003）：`finish_reason` 是 `length`/`max_tokens`/`token_limit` 时，正文末尾追加“【输出被截断】…”；流正常结束却一次都没出现 `finish_reason`、并且已经吐出过正文时，追加“【输出中断】…”——只对采过真实流样本、证明正常结束一定发 `finish_reason` 的地址启用（智谱 coding 端点 `https://open.bigmodel.cn/api/coding/paas/v4`、DeepSeek `https://api.deepseek.com` 及其下的路径），按 base_url 判断、不按模型名；其余地址只打 WARNING `[LLM Interruption]`，不标注。两种标注都会让带它的交易方案降级为“等待人工复核”。有分片但没有吐出任何正文的流（例如只有推理内容就断开）不标注、只打 WARNING；一个分片都没有的响应（空正文、只有 `[DONE]`）由库直接抛异常、分析失败，这是既有行为，不是标注。新增提供方或更换端点地址时，先向孟说明并征得确认后采一次原始流样本（做法与授权记录见 `docs/task_runs/UPSTREAM-1215-003-20261215-190318/task.md` 第 1 节），证明正常结束一定发 `finish_reason` 再加进启用范围。
 
 ## 推荐默认
 

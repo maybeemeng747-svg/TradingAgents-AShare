@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-003 prototype patch, round 1.
+
+(1) openai_client.py: a stream that ends without ever carrying a finish_reason gets
+    INTERRUPTED_NOTICE appended on the providers whose real stream samples prove a normal
+    end always carries one; elsewhere a WARNING only.
+(3) trade_setup.py: _is_truncated_plan recognises both notices.
+
+Usage: python patch_proto_r1.py <copy_root>. Every replacement asserts the old text occurs once.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OC = "tradingagents/llm_clients/openai_client.py"
+TS = "tradingagents/agents/utils/trade_setup.py"
+
+
+def rep(rel: str, old: str, new: str) -> None:
+    path = ROOT / rel
+    text = path.read_text(encoding="utf-8")
+    found = text.count(old)
+    assert found == 1, f"{rel}: expected 1 occurrence, found {found}:\n{old}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── openai_client.py: the notice, the scope, the log ──
+
+rep(
+    OC,
+    '''TRUNCATED_NOTICE = "\\n\\n【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。"
+''',
+    '''TRUNCATED_NOTICE = "\\n\\n【输出被截断】模型输出达到长度上限，到这里中断，后面没有写完；以上内容不是完整结论。"
+
+# [UPSTREAM-1215-003] stream_gap_flags 流在结束标记之前干净地断开。
+# 库在连接于 [DONE] 之前关闭时不报错，流里一次 finish_reason 都没出现。两次真实调用的
+# 原始流（docs/task_runs/UPSTREAM-1215-003-20261215-190318/live-stream-samples/）证明下面
+# 两个提供方正常结束时一定在最后一个数据分片上发 finish_reason，所以对它们“流正常结束
+# 却没有 finish_reason”就是连接在模型写完之前断开。没有样本的提供方不标注、只打
+# WARNING。范围按 base_url 判断，不按模型名。措辞同样避开报告解析用到的关键词。
+INTERRUPTED_NOTICE = "\\n\\n【输出中断】连接在模型写完之前断开，后面没有写完；以上内容不是完整结论。"
+_INTERRUPTION_FLAG_BASE_URLS = (
+    "https://open.bigmodel.cn/api/coding/paas/v4",
+    "https://api.deepseek.com",
+)
+
+
+def _flags_interruption(base_url: Any) -> bool:
+    \"\"\"Whether a stream that ended without any finish_reason gets INTERRUPTED_NOTICE.\"\"\"
+    if not isinstance(base_url, str):
+        return False
+    normalized = base_url.strip().lower()
+    return any(
+        normalized == known or normalized.startswith(known + "/")
+        for known in _INTERRUPTION_FLAG_BASE_URLS
+    )
+
+
+def _log_interruption(model: Any, base_url: Any, has_text: bool, marked: bool) -> None:
+    if marked:
+        tail = "已在正文末尾标注"
+    elif not has_text:
+        tail = "未在正文标注（正文为空）"
+    else:
+        tail = "未在正文标注（该地址不在启用范围内）"
+    _logger.warning(
+        f"[LLM Interruption] model={model} base_url={base_url}: 流在出现 finish_reason 之前结束，{tail}"
+    )
+''',
+)
+
+rep(
+    OC,
+    '''        Every agent consumes the model through astream, so this is where retry
+        and truncation flagging have to live as well. A truncated answer that
+        wrote some text gets one extra chunk carrying TRUNCATED_NOTICE, which
+        the agents append to their report text like any other chunk. One that
+        wrote nothing stays empty (see _mark_truncated).
+''',
+    '''        Every agent consumes the model through astream, so this is where retry
+        and truncation flagging have to live as well. A truncated answer that
+        wrote some text gets one extra chunk carrying TRUNCATED_NOTICE, which
+        the agents append to their report text like any other chunk. One that
+        wrote nothing stays empty (see _mark_truncated). An answer whose stream
+        ended without any finish_reason gets INTERRUPTED_NOTICE on the
+        providers listed in _INTERRUPTION_FLAG_BASE_URLS, and a WARNING elsewhere.
+''',
+)
+
+rep(
+    OC,
+    '''            if has_text:
+                # Keep the last chunk's metadata: agents read the actual model name off the last chunk.
+                yield AIMessageChunk(content=TRUNCATED_NOTICE, response_metadata=dict(last_metadata))
+''',
+    '''            if has_text:
+                # Keep the last chunk's metadata: agents read the actual model name off the last chunk.
+                yield AIMessageChunk(content=TRUNCATED_NOTICE, response_metadata=dict(last_metadata))
+        elif finish_reason is None:
+            # [UPSTREAM-1215-003] stream_gap_flags: nothing in the stream said how the
+            # answer ended. The library raises nothing when a provider closes the
+            # connection before [DONE], so a missing finish_reason is the only signal.
+            base_url = self.openai_api_base
+            flagged = has_text and _flags_interruption(base_url)
+            _log_interruption(self.model_name, base_url, has_text, flagged)
+            if flagged:
+                yield AIMessageChunk(content=INTERRUPTED_NOTICE, response_metadata=dict(last_metadata))
+''',
+)
+
+# ── trade_setup.py: both notices mean an incomplete plan ──
+
+rep(
+    TS,
+    '''def _is_truncated_plan(text: str) -> bool:
+    """Whether an upstream report carries the truncation notice.
+
+    Compared against the constant the LLM client appends, never by keyword:
+    a model may write about truncation itself without being truncated.
+    """
+    # Imported lazily: this module is a light text utility and must not import the LLM stack.
+    from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE
+
+    # Leading whitespace is not part of the notice: a cleaner that strips a
+    # closed machine-readable block right before it eats those newlines.
+    notice = TRUNCATED_NOTICE.strip()
+    return bool(notice) and notice in text
+''',
+    '''def _is_truncated_plan(text: str) -> bool:
+    """Whether an upstream report carries the truncation or the interruption notice.
+
+    Compared against the constants the LLM client appends, never by keyword:
+    a model may write about truncation itself without being truncated.
+    """
+    # Imported lazily: this module is a light text utility and must not import the LLM stack.
+    from tradingagents.llm_clients.openai_client import INTERRUPTED_NOTICE, TRUNCATED_NOTICE
+
+    # Leading whitespace is not part of the notice: a cleaner that strips a
+    # closed machine-readable block right before it eats those newlines.
+    # [UPSTREAM-1215-003] stream_gap_flags: a plan cut off by a dropped connection is
+    # as incomplete as one cut off by the length limit.
+    return any(
+        bool(notice) and notice.strip() in text
+        for notice in (TRUNCATED_NOTICE, INTERRUPTED_NOTICE)
+    )
+''',
+)
+
+print("1215-003 r1 prototype patch applied to", ROOT)

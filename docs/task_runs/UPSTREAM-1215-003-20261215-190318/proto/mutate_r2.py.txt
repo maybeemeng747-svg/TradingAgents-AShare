@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-003 prototype: mutation check of the new test file.
+
+usage: python mutate_1215_003.py <copy_root> <report_path>
+
+For each mutant: apply one text substitution to one file in the copy, run the new test file
+through the isolated runner, record which tests fail, restore the file. A mutant no test fails
+on is reported as SURVIVED.
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+REPORT = Path(sys.argv[2])
+PY = "/Users/maybee/TradingAgents-AShare/.venv/bin/python"
+TEST = "tests/test_upstream_1215_003_stream_gap_flags.py"
+PREFIX = "tests/test_upstream_1215_003_stream_gap_flags.py::"
+OC = "tradingagents/llm_clients/openai_client.py"
+TS = "tradingagents/agents/utils/trade_setup.py"
+ENV = {**os.environ, "PYTHON": PY, "PYTHONPYCACHEPREFIX": "/tmp/ta-stage/u003/pyc-mut2"}
+
+M = [
+    ("M01", OC, "branch removed", "        elif finish_reason is None:\n", "        elif False:\n"),
+    ("M02", OC, "flag without has_text", "            flagged = has_text and _flags_interruption(base_url)\n",
+     "            flagged = _flags_interruption(base_url)\n"),
+    ("M03", OC, "scope ignored", '    return any(\n        normalized == known or normalized.startswith(known + "/")\n'
+     "        for known in _INTERRUPTION_FLAG_BASE_URLS\n    )\n", "    return True\n"),
+    ("M04", OC, "prefix without path boundary", 'normalized.startswith(known + "/")', "normalized.startswith(known)"),
+    ("M05", OC, "exact match only", 'normalized == known or normalized.startswith(known + "/")', "normalized == known"),
+    ("M06", OC, "no whitespace strip", "base_url.strip().lower()", "base_url.lower()"),
+    ("M07", OC, "no case folding", "base_url.strip().lower()", "base_url.strip()"),
+    ("M09", OC, "empty-text log tail wrong", '        tail = "未在正文标注（正文为空）"\n', '        tail = "未在正文标注（该地址不在启用范围内）"\n'),
+    ("M10", OC, "log at info", '    _logger.warning(\n        f"[LLM Interruption]', '    _logger.info(\n        f"[LLM Interruption]'),
+    ("M11", OC, "notice without metadata", "yield AIMessageChunk(content=INTERRUPTED_NOTICE, response_metadata=dict(last_metadata))",
+     "yield AIMessageChunk(content=INTERRUPTED_NOTICE)"),
+    ("M12", OC, "wrong notice", "content=INTERRUPTED_NOTICE, response_metadata", "content=TRUNCATED_NOTICE, response_metadata"),
+    ("M13", OC, "marked/unmarked log inverted", '    if marked:\n        tail = "已在正文末尾标注"\n    elif not has_text:',
+     '    if not marked:\n        tail = "已在正文末尾标注"\n    elif not has_text:'),
+    ("M14", OC, "condition on last_metadata", "        elif finish_reason is None:\n", "        elif not last_metadata:\n"),
+    ("M15", OC, "log only when flagged", "            _log_interruption(self.model_name, base_url, has_text, flagged)\n            if flagged:\n",
+     "            if flagged:\n                _log_interruption(self.model_name, base_url, has_text, flagged)\n"),
+    ("M16", TS, "only the truncation notice", "for notice in (TRUNCATED_NOTICE, INTERRUPTED_NOTICE)", "for notice in (TRUNCATED_NOTICE,)"),
+    ("M17", TS, "only the interruption notice", "for notice in (TRUNCATED_NOTICE, INTERRUPTED_NOTICE)", "for notice in (INTERRUPTED_NOTICE,)"),
+    ("M18", TS, "notice not stripped", "notice.strip() in text", "notice in text"),
+    ("M19", TS, "keyword match", "    return any(\n        bool(notice) and notice.strip() in text\n        for notice in (TRUNCATED_NOTICE, INTERRUPTED_NOTICE)\n    )\n",
+     '    return "中断" in text or "截断" in text\n'),
+    ("M21", OC, "has_text only for string content", '            if getattr(chunk, "content", None):\n                has_text = True\n',
+     '            if isinstance(getattr(chunk, "content", None), str) and getattr(chunk, "content", None):\n                has_text = True\n'),
+    ("M22", OC, "scope widened to userinfo lookalikes", 'normalized == known or normalized.startswith(known + "/")',
+     'normalized == known or normalized.startswith(known + "/") or normalized.endswith("@api.deepseek.com/v1")'),
+    ("M23", OC, "log level raised to error", '    _logger.warning(\n        f"[LLM Interruption]', '    _logger.error(\n        f"[LLM Interruption]'),
+    ("M24", OC, "notice wording changed", 'INTERRUPTED_NOTICE = "\\n\\n【输出中断】连接在模型写完之前断开，', 'INTERRUPTED_NOTICE = "\\n\\n【输出中断】链路在模型写完之前断开，'),
+    ("M25", OC, "notice without leading newlines", 'INTERRUPTED_NOTICE = "\\n\\n【输出中断】', 'INTERRUPTED_NOTICE = "【输出中断】'),
+    ("M26", TEST, "delta log isolation removed (test side)", '    monkeypatch.setattr(\n        "tradingagents.agents.utils.delta_check.DELTA_LOG_DIR", str(tmp_path / "delta_log")\n    )\n', ''),
+    ("M20", TS, "import error (notice constant renamed)", "from tradingagents.llm_clients.openai_client import INTERRUPTED_NOTICE, TRUNCATED_NOTICE",
+     "from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE"),
+]
+
+
+def run() -> tuple[int, list[str], str]:
+    proc = subprocess.run(
+        ["bash", "scripts/isolated_pytest.sh", TEST, "-q", "--no-header", "-p", "no:cacheprovider"],
+        cwd=ROOT, capture_output=True, text=True, env=ENV,
+    )
+    text = proc.stdout + proc.stderr
+    failed = re.findall(r"^FAILED (\S+)", text, flags=re.M)
+    summary = [line for line in text.splitlines() if re.search(r"\d+ (passed|failed)", line) or " error" in line]
+    return proc.returncode, failed, (summary[-1] if summary else text[-300:].replace("\n", " "))
+
+
+out = []
+rc, failed, summary = run()
+out.append(f"baseline: rc={rc} {summary}")
+survived = []
+for mid, rel, what, old, new in M:
+    path = ROOT / rel
+    original = path.read_text(encoding="utf-8")
+    found = original.count(old)
+    if found != 1:
+        out.append(f"{mid}\t{what}\tANCHOR_NOT_FOUND({found})")
+        survived.append(mid)
+        continue
+    path.write_text(original.replace(old, new), encoding="utf-8")
+    started = time.time()
+    try:
+        rc, failed, summary = run()
+    finally:
+        path.write_text(original, encoding="utf-8")
+    status = "KILLED" if failed else ("SURVIVED" if rc == 0 else "ERROR")
+    if status != "KILLED":
+        survived.append(mid)
+    out.append(f"{mid}\t{rel}\t{what}\t{status}\t{time.time() - started:.1f}s\t{summary}")
+    for name in failed[:3]:
+        out.append(f"\t\t\t\tfirst failures: {name[len(PREFIX):]}")
+
+# The copy must be back to the un-mutated state: the new test file passes again.
+rc, failed, summary = run()
+out.append(f"restored: rc={rc} {summary}")
+out.append("SURVIVED: " + (", ".join(survived) or "none"))
+REPORT.write_text("\n".join(out) + "\n", encoding="utf-8")
+print("\n".join(out))

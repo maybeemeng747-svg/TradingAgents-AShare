@@ -921,18 +921,22 @@ TRUNCATED_PLAN_BLOCKER = "交易方案被截断，结论不完整，需人工复
 
 
 def _is_truncated_plan(text: str) -> bool:
-    """Whether an upstream report carries the truncation notice.
+    """Whether an upstream report carries the truncation or the interruption notice.
 
-    Compared against the constant the LLM client appends, never by keyword:
+    Compared against the constants the LLM client appends, never by keyword:
     a model may write about truncation itself without being truncated.
     """
     # Imported lazily: this module is a light text utility and must not import the LLM stack.
-    from tradingagents.llm_clients.openai_client import TRUNCATED_NOTICE
+    from tradingagents.llm_clients.openai_client import INTERRUPTED_NOTICE, TRUNCATED_NOTICE
 
     # Leading whitespace is not part of the notice: a cleaner that strips a
     # closed machine-readable block right before it eats those newlines.
-    notice = TRUNCATED_NOTICE.strip()
-    return bool(notice) and notice in text
+    # [UPSTREAM-1215-003] stream_gap_flags: a plan cut off by a dropped connection is
+    # as incomplete as one cut off by the length limit.
+    return any(
+        bool(notice) and notice.strip() in text
+        for notice in (TRUNCATED_NOTICE, INTERRUPTED_NOTICE)
+    )
 
 
 def build_trade_quality_check(
