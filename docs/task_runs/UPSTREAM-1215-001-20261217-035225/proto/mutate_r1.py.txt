@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""UPSTREAM-1215-001 mutation run (main session, temp copy only).
+
+usage: python mutate_r1.py <patched_copy_root>
+Each mutant edits one source or test file, runs the card's gate, records the outcome, restores.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+OC = ROOT / "tradingagents/llm_clients/openai_client.py"
+RL = ROOT / "tradingagents/llm_clients/rate_limiter.py"
+OLD_TEST = ROOT / "tests/test_upstream_1208_003_llm_resilience.py"
+NEW_TEST = ROOT / "tests/test_upstream_1215_001_llm_resilience_followup.py"
+PY = "/Users/maybee/TradingAgents-AShare/.venv/bin/python"
+FILES = {
+    OC: OC.read_text(encoding="utf-8"),
+    RL: RL.read_text(encoding="utf-8"),
+    OLD_TEST: OLD_TEST.read_text(encoding="utf-8"),
+}
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path.name, old[:70], text.count(old))
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def restore() -> None:
+    for path, text in FILES.items():
+        path.write_text(text, encoding="utf-8")
+
+
+def notice_leaks_into_an_empty_answer() -> None:
+    rep(OC, "            _log_truncation(self.model_name, finish_reason, has_text)\n            if has_text:\n",
+        "            _log_truncation(self.model_name, finish_reason, has_text)\n            if True:\n")
+
+
+def drop_report_assertion() -> None:
+    rep(OLD_TEST, '        report = asyncio.run(node(_analyst_state()))["market_report"]\n        assert report == ""\n',
+        '        report = asyncio.run(node(_analyst_state()))["market_report"]\n')
+
+
+def drop_consensus_assertion() -> None:
+    rep(OLD_TEST, '        assert _build_consensus_block({"market_report": report, **others}) == _build_consensus_block(dict(others))\n', "")
+
+
+MUTANTS = [
+    ("M01", "notice leaks into an empty streamed answer (astream: if has_text -> if True)", notice_leaks_into_an_empty_answer),
+    ("M02", "M01 + the test without `assert report == \"\"`", lambda: (notice_leaks_into_an_empty_answer(), drop_report_assertion())),
+    ("M03", "M01 + the test without the consensus assertion", lambda: (notice_leaks_into_an_empty_answer(), drop_consensus_assertion())),
+    ("M04", "async semaphore: lock removed",
+     lambda: rep(RL, "        with _semaphore_lock:\n            if _async_semaphore is None:\n", "        if True:\n            if _async_semaphore is None:\n")),
+    ("M05", "async semaphore: write-back removed",
+     lambda: rep(RL, "                _async_semaphore = asyncio.Semaphore(_max_concurrent)\n", "                asyncio.Semaphore(_max_concurrent)\n")),
+    ("M06", "async semaphore: inner re-check removed",
+     lambda: rep(RL, "            if _async_semaphore is None:\n                # [UPSTREAM-1208-003]", "            if True:\n                # [UPSTREAM-1208-003]")),
+    ("M07", "invoke flags a block-list body too",
+     lambda: rep(OC, "    marked = isinstance(content, str) and bool(content)\n", "    marked = bool(content)\n")),
+    ("M08", "astream stops counting whitespace as written text",
+     lambda: rep(OC, '            if getattr(chunk, "content", None):\n                has_text = True\n',
+                  '            if str(getattr(chunk, "content", None) or "").strip():\n                has_text = True\n')),
+    ("M09", "thread semaphore: lock removed in configure_semaphore",
+     lambda: rep(RL, "    with _semaphore_lock:\n        if _thread_semaphore is None:\n            _max_concurrent = max_concurrent\n",
+                 "    if True:\n        if _thread_semaphore is None:\n            _max_concurrent = max_concurrent\n")),
+    ("M10", "thread semaphore: inner re-check removed in configure_semaphore",
+     lambda: rep(RL, "    with _semaphore_lock:\n        if _thread_semaphore is None:\n            _max_concurrent = max_concurrent\n",
+                 "    with _semaphore_lock:\n        if True:\n            _max_concurrent = max_concurrent\n")),
+]
+
+
+def run(files):
+    env = dict(os.environ, PYTHON=PY, PYTHONPYCACHEPREFIX=str(ROOT / "pyc-mut"))
+    proc = subprocess.run(["bash", "scripts/isolated_pytest.sh", *files, "-q", "--no-header", "-p", "no:cacheprovider", "-rfE"],
+                          cwd=ROOT, env=env, capture_output=True, text=True)
+    out = proc.stdout + proc.stderr
+    failed = sorted({line.split(" - ")[0].replace("FAILED ", "").replace("ERROR ", "").split("::")[-1] for line in out.splitlines()
+                     if line.startswith(("FAILED ", "ERROR "))})
+    summary = [line.strip() for line in out.splitlines() if line.strip().startswith("Terminal") or " passed" in line or " failed" in line or " error" in line]
+    return (summary[-1][:90] if summary else f"<no summary> rc={proc.returncode}"), failed
+
+
+survived = []
+for mid, desc, apply in MUTANTS:
+    files = ["tests/test_upstream_1208_003_llm_resilience.py"] if mid in ("M01", "M02", "M03") else ["tests/test_upstream_1215_001_llm_resilience_followup.py"]
+    if mid in ("M04", "M05", "M06", "M09", "M10"):
+        files = ["tests/test_upstream_1215_001_llm_resilience_followup.py", "tests/test_upstream_1208_003_llm_resilience.py"]
+    apply()
+    try:
+        last, failed = run(files)
+    finally:
+        restore()
+    print(f"{mid}\t{desc}\t{'KILLED' if failed else 'SURVIVED'}\t{last}")
+    for name in failed[:12]:
+        print(f"    red: {name}")
+    if len(failed) > 12:
+        print(f"    … and {len(failed) - 12} more")
+    if not failed:
+        survived.append(mid)
+print("SURVIVED: " + (", ".join(survived) if survived else "none"))

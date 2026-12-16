@@ -281,10 +281,22 @@ class TestTruncatedEmptyAnswer:
         report = asyncio.run(node(_analyst_state()))["market_report"]
         assert report == ""
 
-        others = {name: "正文" for name in (
-            "sentiment_report", "news_report", "fundamentals_report", "macro_report",
-            "smart_money_report", "volume_price_report",
-        )}
+        # [UPSTREAM-1215-001] Six other reports: three bullish, two bearish, one neutral. That is a
+        # consensus. One more neutral vote — which is what a notice left in the empty report would
+        # be — makes it three against two and the consensus disappears. So the equality below only
+        # holds while the empty report is skipped.
+        bull = '<!-- VERDICT: {"direction": "偏多", "reason": "测试"} -->\n正文'
+        bear = '<!-- VERDICT: {"direction": "偏空", "reason": "测试"} -->\n正文'
+        others = {
+            "sentiment_report": bull,
+            "news_report": bull,
+            "smart_money_report": bull,
+            "volume_price_report": bear,
+            "game_theory_report": bear,
+            "fundamentals_report": "正文",
+        }
+        assert _build_consensus_block(dict(others)) is not None
+        assert _build_consensus_block({"market_report": "正文", **others}) is None
         # An empty report is skipped; it must not show up as a direction of its own.
         assert _build_consensus_block({"market_report": report, **others}) == _build_consensus_block(dict(others))
 
