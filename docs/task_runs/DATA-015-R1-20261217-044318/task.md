@@ -161,4 +161,5 @@
 
 ### 文档提交记录
 
-- 待入库提交完成后补。
+- 入库提交 `e64dddd`（2026-12-18 19:12，本地，未 push；HEAD 比 `myfork/local/tradingagents-custom` 多 19 个提交）。88 个路径：五个代码文件（指纹与 `round4/target-sha256.txt` 相同）、第 3、4 轮复审报告、运行档案（去掉了 `round1/`、`round2/` 的整文件副本共 10 个文件，新增第 3、4 轮的说明与指纹、白天核对与全量对照的原始输出、四轮的守卫快照与派发说明；`proto/daytime-check-20261218.log` 改名加了 `.txt` 后缀，避开 `.gitignore` 的 `*.log`）、`docs/TASKS.md`（本卡的状态与记录、新立的 `DATA-015-R2`、`UPSTREAM-1211-001` 的描述与状态）、`docs/DEVLOG.md`。
+- 入库后只读核对（19:13）：HEAD `e64dddd`，暂存区为空，工作树里只有两个别人留下的未跟踪文件与本档案的状态快照（`status-after-landing.txt`）；HEAD 里五个代码文件的指纹与 `round4/target-sha256.txt` 相同；`task_dependency_resolver.py dry-run`（在临时副本上跑）375 张卡、无元数据问题，pick order 里下一个是 `UPSTREAM-1208-005`；受保护文件与复审后相同。后端没有重启（重启后才加载新代码）。
