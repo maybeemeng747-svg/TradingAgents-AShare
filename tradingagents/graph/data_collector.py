@@ -1216,6 +1216,12 @@ class DataCollector:
                 return "FAILED"
             if "MARGIN_HAS_DATA" in val:
                 return "HAS_DATA"
+            if "ZT_POOL_NORMAL_NO_DATA" in val:
+                return "NORMAL_NO_DATA"
+            if "ZT_POOL_FAILED" in val:
+                return "FAILED"
+            if "ZT_POOL_HAS_DATA" in val:
+                return "HAS_DATA"
             if "[G-007] LHB_NOT_QUERIED" in val or "查询未触发" in val:
                 return "NOT_QUERIED"
             if "[G-007] LHB_NORMAL_NO_DATA" in val or "无龙虎榜数据" in val:
@@ -1430,6 +1436,10 @@ class DataCollector:
                 if actual_vendor:
                     entry["vendor"] = actual_vendor
                 entry["unit"] = "结构化行情"
+            elif key == "zt_pool":  # [DATA-015-R1] raw evidence names the vendor that answered
+                actual_vendor = _vendor_for(key) if has_current_provider_result else None
+                if actual_vendor:
+                    entry["vendor"] = actual_vendor
             elif key == "announcements":  # [DATA-P0-603629] astock_source_fallback
                 actual_vendor = _vendor_for(key) if has_current_provider_result else None
                 if actual_vendor:

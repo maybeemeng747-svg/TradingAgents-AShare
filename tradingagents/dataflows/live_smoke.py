@@ -253,7 +253,7 @@ def _smoke_single_endpoint(
             return result
 
         if isinstance(raw, str):
-            if "LHB_NORMAL_NO_DATA" in raw:
+            if "LHB_NORMAL_NO_DATA" in raw or "ZT_POOL_NORMAL_NO_DATA" in raw:  # [DATA-015-R1]
                 result.status = _STATUS_NORMAL_NO_DATA
                 result.has_data = False
                 result.unit = _detect_unit(raw)

@@ -1,0 +1,63 @@
+#!/bin/bash
+# DATA-015-R1 白天核对：只对东财公开数据端点发 GET，直连（--noproxy '*'），不调用任何模型。
+# usage: run_checks.sh <bodies_dir> <log_file>
+set -u
+B="$1"
+LOG="$2"
+UA='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+REF='https://quote.eastmoney.com/'
+FULLUT='7eea3edcaed734bea9cbfc24409ed989'
+OLDUT='7eea3edcaed734bea9tele'
+P2='https://push2ex.eastmoney.com/getTopicZTPool'
+DC='https://datacenter-web.eastmoney.com/api/data/v1/get'
+PAGE='Pageindex=0&pagesize=10000&sort=fbt:asc'
+
+# req <label> <curl args...>：响应体存 <label>.body，元信息存 <label>.meta，日志追加进 LOG
+req() {
+  local label="$1"; shift
+  local out="$B/$label.body" meta="$B/$label.meta" err="$B/$label.err"
+  local t0 rc
+  t0=$(date '+%Y-%m-%d %H:%M:%S %z')
+  curl --noproxy '*' -sS -m 25 -o "$out" -w 'http_code=%{http_code} time_total=%{time_total} size=%{size_download} remote_ip=%{remote_ip}\n' "$@" > "$meta" 2> "$err"
+  rc=$?
+  {
+    echo "### $label  ($t0)  curl_exit=$rc"
+    echo "cmd: curl --noproxy '*' -sS -m 25 $*"
+    echo "meta: $(cat "$meta")"
+    if [ -s "$err" ]; then echo "stderr:"; sed 's/^/  /' "$err"; fi
+    echo
+  } >> "$LOG"
+  sleep 1.5
+  return $rc
+}
+
+: > "$LOG"
+echo "# DATA-015-R1 白天核对 —— $(date '+%Y-%m-%d %H:%M:%S %z') —— 东财公开数据端点 GET，直连" >> "$LOG"
+echo "# UA: $UA" >> "$LOG"
+echo >> "$LOG"
+
+# A. datacenter 报表（HEAD 里 get_zt_pool 的首选路径，_eastmoney_datacenter 的参数形状）
+for d in 2026-12-18 2026-12-17; do
+  req "A-dc-$d" -G "$DC" -H "User-Agent: $UA" \
+    --data-urlencode 'reportName=RPTA_WEB_ZTZS_ZTPOOL' --data-urlencode 'columns=ALL' \
+    --data-urlencode "filter=(TRADE_DATE='$d')" --data-urlencode 'pageNumber=1' \
+    --data-urlencode 'pageSize=200' --data-urlencode 'sortColumns=CHANGE_RATE' \
+    --data-urlencode 'sortTypes=-1' --data-urlencode 'source=WEB' --data-urlencode 'client=WEB'
+done
+
+# B. push2ex，HEAD 里兜底路径的原参数与两种“只补一样”
+D=20261218
+req B1-old-params   "$P2?ut=$OLDUT&dpt=wz.ztzt&Ession=$D&date=$D" -H "User-Agent: $UA" -H "Referer: $REF"
+req B2-full-ut-only "$P2?ut=$FULLUT&dpt=wz.ztzt&Ession=$D&date=$D" -H "User-Agent: $UA" -H "Referer: $REF"
+req B3-paging-only  "$P2?ut=$OLDUT&dpt=wz.ztzt&Ession=$D&date=$D&$PAGE" -H "User-Agent: $UA" -H "Referer: $REF"
+req B4-both         "$P2?ut=$FULLUT&dpt=wz.ztzt&Ession=$D&date=$D&$PAGE" -H "User-Agent: $UA" -H "Referer: $REF"
+
+# C. 候选代码的请求形状（与 requests 发出的一致：sort 的冒号编成 %3A），按日期逐个请求
+for d in 20261218 20261217 20261216 20261215 20261214 20261213 20261212 20261211 \
+         20261204 20261120 20261118 20261117 20261116 20261113 20261016 \
+         20261221 20261225 20270101; do
+  req "C-full-$d" "$P2?ut=$FULLUT&dpt=wz.ztzt&Pageindex=0&pagesize=10000&sort=fbt%3Aasc&date=$d" \
+      -H "User-Agent: $UA" -H "Referer: $REF"
+done
+
+echo "# 结束 $(date '+%Y-%m-%d %H:%M:%S %z')" >> "$LOG"

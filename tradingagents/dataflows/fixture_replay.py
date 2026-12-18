@@ -1545,9 +1545,9 @@ def _build_zt_pool_akshare_fail_fallback_fixture() -> FixtureEntry:
     today = datetime.now().strftime("%Y-%m-%d")
     raw_evidence = {
         "zt_pool": {
-            "raw": f"{today} [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney datacenter，共 28 只）：\n"
-                   "- 601678 SH 拓普集团 | 涨停 | 涨跌 10.0%\n"
-                   "- 300750 SZ 宁德时代 | 涨停 | 涨跌 20.0%",
+            "raw": f"{today} [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney push2ex，共 28 只，数据日 {today}）：\n"
+                   "- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1\n"
+                   "- 300750 宁德时代 | 涨跌幅 20.0% | 连板 2",
             "field": "zt_pool",
             "unit": "条",
             "vendor": "cn_astock",
@@ -1580,7 +1580,7 @@ def _build_zt_pool_failed_fixture() -> FixtureEntry:
     today = datetime.now().strftime("%Y-%m-%d")
     raw_evidence = {
         "zt_pool": {
-            "raw": f"{today} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney）：ConnectionError",
+            "raw": f"{today} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex）：ConnectionError",
             "field": "zt_pool",
             "unit": None,
             "vendor": "cn_astock",
@@ -1613,7 +1613,7 @@ def _build_zt_pool_normal_no_data_fixture() -> FixtureEntry:
     today = datetime.now().strftime("%Y-%m-%d")
     raw_evidence = {
         "zt_pool": {
-            "raw": f"{today} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日无涨停股票（非交易日或盘后未更新）。",
+            "raw": f"{today} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 接口对这个日期返回空池，没有涨停池数据（可能是非交易日、早于接口保留范围的日期，或当日确实没有涨停股；响应分不出是哪一种）。",
             "field": "zt_pool",
             "unit": "条",
             "vendor": "cn_akshare",
@@ -1631,7 +1631,7 @@ def _build_zt_pool_normal_no_data_fixture() -> FixtureEntry:
     }
     return FixtureEntry(
         fixture_id=FIXTURE_ZT_POOL_NORMAL_NO_DATA,
-        description="涨停池空池——非交易日或盘后未更新（status=OK, count=0）",
+        description="涨停池空池——接口对这个日期返回空池（status=OK, count=0）",
         data_type="zt_pool",
         vendor="cn_akshare",
         endpoint="stock_zt_pool_em",

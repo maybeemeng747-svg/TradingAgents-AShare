@@ -159,6 +159,18 @@ def _cninfo_profile(code: str) -> dict:
         return {}
 
 
+def _zt_pool_day(value):
+    """Read the day in a push2ex response (``YYYYMMDD`` or ``YYYY-MM-DD``, optionally followed by a
+    clock time); None when there is no day to read."""
+    match = re.match(r"\s*(\d{4})-?(\d{2})-?(\d{2})(?!\d)", str(value or ""))
+    if not match:
+        return None
+    try:
+        return datetime.strptime("".join(match.groups()), "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
 class CnAstockProvider(BaseMarketDataProvider):
     """A-share provider backed by direct HTTP APIs (腾讯/东财/新浪/同花顺/财联社)."""
 
@@ -1485,60 +1497,86 @@ class CnAstockProvider(BaseMarketDataProvider):
             return f"{symbol} [DATA-010] MARGIN_FAILED: 融资融券数据获取失败（Eastmoney datacenter）：{type(exc).__name__}: {exc}"
 
     def get_zt_pool(self, date: str) -> str:
-        """涨停池 — 东财 datacenter 直连 fallback.  # [DATA-015] limit_up_pool_fallback"""
+        """涨停池 — 东财 push2ex 直连 fallback.  # [DATA-015] limit_up_pool_fallback
+
+        [DATA-015-R1] Goes straight to push2ex with the request shape AKShare 1.18.30 sends; the
+        datacenter report this used to try first has been retired. The response's ``qdate`` is
+        the endpoint's newest day whatever day was asked for, and the ``pool`` is the day that
+        was asked for (measured 2026-12-18: fourteen earlier trading days each answered a
+        different pool). Asked for a day newer than ``qdate``, the endpoint answers with its
+        newest pool, which is reported as "not updated yet" instead of being passed off as that
+        day's data. An empty pool was seen for weekends and for days before 2026-11-30 (measured
+        once, on 2026-12-18, when 2026-11-30 was the oldest day still answering a pool, fifteen
+        trading days back); the response does not say why a pool is empty, so the text names the
+        possibilities without claiming one. A response whose ``qdate`` cannot be read, whose
+        ``pool`` is not a list of objects, or whose items carry no six-digit stock code is a
+        failure — never a guess.
+        """
+        failed = f"{date} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex）"
+        asked = _zt_pool_day(date)
+        if asked is None or asked.strftime("%Y%m%d") != str(date or "").strip().replace("-", ""):
+            return f"{failed}：请求日期认不出（{date!r}）。"
         try:
-            _rate_limit("em_zt_pool")
-            zt_filter = (
-                f"(TRADE_DATE='{'-'.join([date[:4], date[4:6], date[6:8]]) if len(date) == 8 else date}')"
-            )
-            data = _eastmoney_datacenter(
-                "RPTA_WEB_ZTZS_ZTPOOL",
-                filter_str=zt_filter,
-                page_size=200,
-                sort_columns="CHANGE_RATE",
-                sort_types="-1",
-            )
+            _rate_limit("em_zt_pool_push2")
+            url = "https://push2ex.eastmoney.com/getTopicZTPool"
+            params = {
+                "ut": "7eea3edcaed734bea9cbfc24409ed989",
+                "dpt": "wz.ztzt",
+                "Pageindex": "0",
+                "pagesize": "10000",
+                "sort": "fbt:asc",
+                "date": asked.strftime("%Y%m%d"),
+            }
+            headers = {"User-Agent": UA, "Referer": "https://quote.eastmoney.com/"}
+            r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
+            d = r.json()
+            rc = d.get("rc") if isinstance(d, dict) else None
+            data = d.get("data") if isinstance(d, dict) else None
+            if str(rc) != "0" or not isinstance(data, dict):
+                return (
+                    f"{date} [DATA-015] ZT_POOL_FAILED: "
+                    f"涨停池数据获取失败（Eastmoney push2ex，rc={rc}）。"
+                )
 
-            if not data:
-                try:
-                    _rate_limit("em_zt_pool_push2")
-                    url = "https://push2ex.eastmoney.com/getTopicZTPool"
-                    params = {
-                        "ut": "7eea3edcaed734bea9tele",
-                        "dpt": "wz.ztzt",
-                        "Ession": date.replace("-", ""),
-                        "date": date.replace("-", ""),
-                    }
-                    headers = {"User-Agent": UA, "Referer": "https://quote.eastmoney.com/"}
-                    r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
-                    d = r.json()
-                    pool = d.get("data", {}).get("pool", [])
-                    if not pool:
-                        return f"{date} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日无涨停股票（非交易日或盘后未更新）。"
-                    count = len(pool)
-                    lines = [f"{date} [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney push2ex，共 {count} 只）："]
-                    for item in pool[:30]:
-                        code = item.get("c", "")
-                        name = item.get("n", "")
-                        pct = item.get("zdp", "")
-                        lb = item.get("lbc", "")
-                        lines.append(f"- {code} {name} | 涨跌幅 {pct}% | 连板 {lb}")
-                    return "\n".join(lines)
-                except Exception as inner_exc:
-                    return f"{date} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex fallback）：{type(inner_exc).__name__}: {inner_exc}"
+            latest = _zt_pool_day(data.get("qdate"))
+            if latest is None:
+                return f"{failed}：响应里没有可识别的数据日（qdate={data.get('qdate')!r}）。"
+            pool = data.get("pool")
+            if not isinstance(pool, list):
+                return f"{failed}：响应里的 pool 不是列表（{type(pool).__name__}）。"
+            if any(not isinstance(item, dict) for item in pool):
+                return f"{failed}：响应里的 pool 有不是对象的项。"
+            # An item whose code does not read as six digits (missing, blank, renamed field)
+            # would print as a blank row under a header that counts it: that is a failure.
+            if any(not re.fullmatch(r"\d{6}", str(item.get("c", "") or "").strip()) for item in pool):
+                return f"{failed}：响应里的 pool 有读不出代码的项。"
 
-            count = len(data)
-            lines = [f"{date} [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney datacenter，共 {count} 只）："]
-            for row in data[:30]:
-                code = row.get("SECURITY_CODE", "")
-                name = row.get("SECURITY_NAME_ABBR", "")
-                reason = row.get("EXPLANATION", "")
-                change_pct = round(float(row.get("CHANGE_RATE") or 0), 2)
-                lines.append(f"- {code} {name} | {reason} | 涨跌 {change_pct}%")
+            latest_text = latest.isoformat()
+            if asked > latest:
+                return (
+                    f"{date} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日数据未更新"
+                    f"（接口最新可用日是 {latest_text}，返回的是那一天的池子，不当作 {date} 的数据）。"
+                )
+            if not pool:
+                # Seen for weekends and for days before what the endpoint keeps (2026-12-18); the
+                # response does not say why a pool is empty, so no reason is claimed.
+                return f"{date} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 接口对这个日期返回空池，没有涨停池数据（可能是非交易日、早于接口保留范围的日期，或当日确实没有涨停股；响应分不出是哪一种）。"
+
+            # qdate is the endpoint's newest day whatever day was asked for; the pool is the day
+            # that was asked for, so it is labelled with that day.
+            lines = [
+                f"{date} [DATA-015] ZT_POOL_HAS_DATA: "
+                f"涨停池（Eastmoney push2ex，共 {len(pool)} 只，数据日 {asked.isoformat()}）："
+            ]
+            for item in pool[:30]:
+                lines.append(
+                    f"- {item.get('c', '')} {item.get('n', '')} | "
+                    f"涨跌幅 {item.get('zdp', '')}% | 连板 {item.get('lbc', '')}"
+                )
             return "\n".join(lines)
 
         except Exception as exc:
-            return f"{date} [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney）：{type(exc).__name__}: {exc}"
+            return f"{failed}：{type(exc).__name__}: {exc}"
 
     def get_buybacks(self, symbol: str) -> str:
         """个股回购计划/进展 — 东财 datacenter.  # [DATA-013] buyback_raw_evidence"""

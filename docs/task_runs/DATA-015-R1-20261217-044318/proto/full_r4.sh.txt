@@ -1,0 +1,43 @@
+#!/bin/bash
+# DATA-015-R1 第 4 轮候选的全量对照：仓库外副本（HEAD 干净导出加五个候选文件），
+# 两层断网——pytest 插件 nonet_plugin（主进程）加系统 sandbox-exec 禁网（连子解释器一起管）。不碰工作树。
+set -u
+REPO=/Users/maybee/TradingAgents-AShare
+OUT="$1"
+COPY=$(mktemp -d)
+echo "$COPY" > /tmp/ta-stage/data-015-r1/daytime/copy-full-r4.txt
+cd "$REPO" || exit 2
+HEAD_SHORT=$(git rev-parse --short HEAD)
+git archive HEAD | tar -x -C "$COPY"
+for p in tradingagents/dataflows/providers/cn_astock_provider.py tradingagents/graph/data_collector.py \
+         tradingagents/dataflows/live_smoke.py tradingagents/dataflows/fixture_replay.py tests/test_data015_zt_pool.py; do
+  cp "$REPO/$p" "$COPY/$p" || exit 2
+done
+cd "$COPY" || exit 2
+echo '(version 1)(allow default)(deny network*)' > "$COPY/nonet.sb"
+{
+  echo "== 全量，两层断网（-p nonet_plugin 加 sandbox-exec 禁网；不带 sitecustomize）；HEAD $HEAD_SHORT 加 DATA-015-R1 第 4 轮候选；副本 $(basename "$COPY")；开始 $(date '+%F %T %z')"
+  echo "== 沙箱自检：对 127.0.0.1:8000 建连应当被拒"
+  /Users/maybee/TradingAgents-AShare/.venv/bin/python -c '
+import socket
+try:
+    socket.create_connection(("127.0.0.1", 8000), timeout=2).close()
+    print("SANDBOX-NOT-EFFECTIVE: connected")
+except Exception as exc:
+    print("sandbox ok:", type(exc).__name__, exc)
+' 2>&1
+  /usr/bin/sandbox-exec -f "$COPY/nonet.sb" /Users/maybee/TradingAgents-AShare/.venv/bin/python -c '
+import socket
+try:
+    socket.create_connection(("127.0.0.1", 8000), timeout=2).close()
+    print("SANDBOX-NOT-EFFECTIVE: connected")
+except Exception as exc:
+    print("sandbox ok:", type(exc).__name__, exc)
+' 2>&1
+  echo "== 全量"
+  PYTHON=/Users/maybee/TradingAgents-AShare/.venv/bin/python PYTHONPYCACHEPREFIX="$COPY/pyc" \
+    /usr/bin/sandbox-exec -f "$COPY/nonet.sb" /bin/bash -c \
+    'PYTHONPATH=docs/task_runs/DATA-015-R1-20261217-044318/guard bash scripts/isolated_pytest.sh tests -q --no-header -p no:cacheprovider -p nonet_plugin -rf' 2>&1
+  echo "== 结束 $(date '+%F %T %z')"
+} > "$OUT" 2>&1
+tail -3 "$OUT"

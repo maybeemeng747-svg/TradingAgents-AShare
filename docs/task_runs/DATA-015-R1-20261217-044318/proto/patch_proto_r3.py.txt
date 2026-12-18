@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""DATA-015-R1 round-3 prototype patch (main session; temp copy only, never the work tree).
+
+usage: python patch_proto_r3.py <copy_root>
+
+The copy must already carry the round-2 candidate (HEAD export plus the five candidate files).
+Round 3 follows the daytime check of 2026-12-18: push2ex answers ``qdate`` = its newest day for
+every requested day, and ``pool`` = the pool of the day that was asked for. So an earlier day's
+pool is that day's data (not a failure), and the retention constant goes: an empty pool cannot be
+attributed to a reason, so the text lists the three possibilities without claiming one.
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PROVIDER = ROOT / "tradingagents/dataflows/providers/cn_astock_provider.py"
+TESTS = ROOT / "tests/test_data015_zt_pool.py"
+FIXTURES = ROOT / "tradingagents/dataflows/fixture_replay.py"
+
+EMPTY_POOL_TEXT = (
+    "[DATA-015] ZT_POOL_NORMAL_NO_DATA: 接口对这个日期返回空池，没有涨停池数据"
+    "（非交易日、早于接口保留范围的日期、当日确实没有涨停股，接口都返回空池）。"
+)
+
+
+def rep(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path.name, old[:70], text.count(old))
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── provider ──────────────────────────────────────────────────────────────────
+assert "请求日期认不出" in PROVIDER.read_text(encoding="utf-8"), "copy does not carry the round-2 patch"
+
+rep(
+    PROVIDER,
+    "# [DATA-015-R1] limit_up_pool_fallback: push2ex keeps about a month of pools.\n"
+    "_ZT_POOL_RETENTION_DAYS = 31\n\n\n",
+    "",
+)
+
+rep(
+    PROVIDER,
+    "        datacenter report this used to try first has been retired. The pool is passed on only\n"
+    "        when the response's ``qdate`` is the day that was asked for. Asked for a newer day, the\n"
+    "        endpoint answers with its newest pool, which is reported as \"not updated yet\" instead of\n"
+    "        being passed off as that day's data. A response whose data day cannot be read, whose\n"
+    "        ``pool`` is not a list of objects, or whose data day is some other day while the pool is\n"
+    "        not empty, is a failure — never a guess.\n",
+    "        datacenter report this used to try first has been retired. The response's ``qdate`` is\n"
+    "        the endpoint's newest day whatever day was asked for, and the ``pool`` is the day that\n"
+    "        was asked for (measured 2026-12-18: fourteen earlier trading days each answered a\n"
+    "        different pool). Asked for a day newer than ``qdate``, the endpoint answers with its\n"
+    "        newest pool, which is reported as \"not updated yet\" instead of being passed off as that\n"
+    "        day's data. An empty pool is all the endpoint says for a non-trading day, for a day older\n"
+    "        than the two to three weeks of trading days it keeps, and for a day without a limit-up\n"
+    "        stock, so it is reported without a reason. A response whose ``qdate`` cannot be read or\n"
+    "        whose ``pool`` is not a list of objects is a failure — never a guess.\n",
+)
+
+rep(
+    PROVIDER,
+    "            if asked < latest:\n"
+    "                if pool:\n"
+    "                    return (\n"
+    "                        f\"{failed}：接口返回的数据日（{latest_text}）与请求日期（{asked.isoformat()}）\"\n"
+    "                        f\"不一致，不当作 {date} 的数据。\"\n"
+    "                    )\n"
+    "                if (latest - asked).days > _ZT_POOL_RETENTION_DAYS:\n"
+    "                    return (\n"
+    "                        f\"{date} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 该日期早于接口的保留窗口\"\n"
+    "                        f\"（接口只保留约一个月，最新可用日是 {latest_text}），没有数据。\"\n"
+    "                    )\n"
+    "            if not pool:\n"
+    "                return f\"{date} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日无涨停股票（非交易日或盘后未更新）。\"\n"
+    "\n"
+    "            lines = [\n"
+    "                f\"{date} [DATA-015] ZT_POOL_HAS_DATA: \"\n"
+    "                f\"涨停池（Eastmoney push2ex，共 {len(pool)} 只，数据日 {latest_text}）：\"\n"
+    "            ]\n",
+    "            if not pool:\n"
+    "                # An empty pool is all the endpoint says for a non-trading day, for a day older\n"
+    "                # than what it keeps, and for a day without a limit-up stock: no reason to claim.\n"
+    "                return f\"{date} " + EMPTY_POOL_TEXT + "\"\n"
+    "\n"
+    "            # qdate is the endpoint's newest day whatever day was asked for; the pool is the day\n"
+    "            # that was asked for, so it is labelled with that day.\n"
+    "            lines = [\n"
+    "                f\"{date} [DATA-015] ZT_POOL_HAS_DATA: \"\n"
+    "                f\"涨停池（Eastmoney push2ex，共 {len(pool)} 只，数据日 {asked.isoformat()}）：\"\n"
+    "            ]\n",
+)
+
+# ── tests ─────────────────────────────────────────────────────────────────────
+rep(
+    TESTS,
+    "    def test_normal_response_is_labelled_with_the_day_the_endpoint_reported(self):\n",
+    "    def test_normal_response_is_labelled_with_the_day_that_was_asked_for(self):\n",
+)
+
+rep(
+    TESTS,
+    "        assert \"ZT_POOL_NORMAL_NO_DATA\" in result and \"当日无涨停股票\" in result\n"
+    "        assert self._status(result) == \"NORMAL_NO_DATA\"\n"
+    "\n"
+    "    def test_day_newer_than_qdate_is_not_updated_and_not_the_latest_pool(self):\n",
+    "        assert result == \"2026-12-13 " + EMPTY_POOL_TEXT + "\"\n"
+    "        assert self._status(result) == \"NORMAL_NO_DATA\"\n"
+    "\n"
+    "    def test_day_newer_than_qdate_is_not_updated_and_not_the_latest_pool(self):\n",
+)
+
+rep(
+    TESTS,
+    "    def test_day_older_than_the_retention_window_is_reported_as_no_data(self):\n"
+    "        result, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": []}}, date=\"2026-10-01\")\n"
+    "        assert \"ZT_POOL_NORMAL_NO_DATA\" in result and \"保留窗口\" in result\n"
+    "        assert self._status(result) == \"NORMAL_NO_DATA\"\n",
+    "    def test_empty_pool_on_an_old_day_is_no_data_and_no_reason_is_claimed(self):\n"
+    "        # 2026-10-01 is long before what the endpoint keeps; an empty pool is all it says, the\n"
+    "        # same as for a non-trading day or a day without a limit-up stock.\n"
+    "        result, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": []}}, date=\"2026-10-01\")\n"
+    "        assert result == \"2026-10-01 " + EMPTY_POOL_TEXT + "\"\n"
+    "        assert self._status(result) == \"NORMAL_NO_DATA\"\n",
+)
+
+rep(
+    TESTS,
+    "        assert \"ZT_POOL_FAILED\" in result and \"pool 不是列表\" in result\n"
+    "        assert \"当日无涨停股票\" not in result\n",
+    "        assert \"ZT_POOL_FAILED\" in result and \"pool 不是列表\" in result\n"
+    "        assert \"ZT_POOL_NORMAL_NO_DATA\" not in result and \"空池\" not in result\n",
+)
+
+rep(
+    TESTS,
+    "    def test_another_days_pool_is_not_passed_off_as_the_requested_day(self):\n"
+    "        # qdate names 2026-12-16 while 2026-12-15 was asked for: the pool may be the newer\n"
+    "        # day's, so it is neither shown nor called this day's data.\n"
+    "        result, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": self.POOL}}, date=\"2026-12-15\")\n"
+    "        assert \"ZT_POOL_FAILED\" in result and \"不一致\" in result\n"
+    "        assert \"2026-12-16\" in result and \"2026-12-15\" in result\n"
+    "        assert \"拓普集团\" not in result\n"
+    "        assert self._status(result) == \"FAILED\"\n"
+    "\n"
+    "    def test_empty_pool_on_an_earlier_covered_day_is_no_data(self):\n"
+    "        result, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": []}}, date=\"2026-12-15\")\n"
+    "        assert \"ZT_POOL_NORMAL_NO_DATA\" in result and \"当日无涨停股票\" in result\n"
+    "        assert self._status(result) == \"NORMAL_NO_DATA\"\n"
+    "\n"
+    "    def test_retention_window_edge(self):\n"
+    "        # 31 days back is still inside the window, 32 days back is outside: pins the constant.\n"
+    "        inside, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": []}}, date=\"2026-11-15\")\n"
+    "        assert \"当日无涨停股票\" in inside and \"保留窗口\" not in inside\n"
+    "        outside, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": []}}, date=\"2026-11-14\")\n"
+    "        assert \"保留窗口\" in outside and \"当日无涨停股票\" not in outside\n",
+    "    def test_pool_for_an_earlier_trading_day_is_shown_as_that_day(self):\n"
+    "        # Measured 2026-12-18: qdate is the endpoint's newest day whatever day was asked for,\n"
+    "        # and the pool is the day that was asked for. So an earlier day's pool is that day's data.\n"
+    "        result, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": self.POOL}}, date=\"2026-12-15\")\n"
+    "        assert result.startswith(\"2026-12-15 [DATA-015] ZT_POOL_HAS_DATA: \")\n"
+    "        assert \"共 2 只，数据日 2026-12-15\" in result\n"
+    "        assert \"数据日 2026-12-16\" not in result\n"
+    "        assert \"- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1\" in result\n"
+    "        assert \"ZT_POOL_FAILED\" not in result\n"
+    "        assert self._status(result) == \"HAS_DATA\"\n"
+    "\n"
+    "    def test_empty_pool_on_an_earlier_trading_day_is_no_data(self):\n"
+    "        result, _, _ = self._call({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": []}}, date=\"2026-12-15\")\n"
+    "        assert result == \"2026-12-15 " + EMPTY_POOL_TEXT + "\"\n"
+    "        assert self._status(result) == \"NORMAL_NO_DATA\"\n",
+)
+
+rep(
+    TESTS,
+    "            ({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": POOL}}, \"2026-12-17\", (\"NORMAL_NO_DATA\", \"ZT_POOL_NORMAL_NO_DATA\", False)),\n",
+    "            ({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": POOL}}, \"2026-12-15\", (\"HAS_DATA\", \"ZT_POOL_HAS_DATA\", False)),\n"
+    "            ({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": []}}, \"2026-12-15\", (\"NORMAL_NO_DATA\", \"ZT_POOL_NORMAL_NO_DATA\", False)),\n"
+    "            ({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": POOL}}, \"2026-12-17\", (\"NORMAL_NO_DATA\", \"ZT_POOL_NORMAL_NO_DATA\", False)),\n",
+)
+
+rep(
+    TESTS,
+    "            (\"2026-12-16 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日无涨停股票（非交易日或盘后未更新）。\", \"NORMAL_NO_DATA\", False, 0),\n",
+    "            (\"2026-12-16 " + EMPTY_POOL_TEXT + "\", \"NORMAL_NO_DATA\", False, 0),\n",
+)
+
+# ── fixtures ──────────────────────────────────────────────────────────────────
+rep(
+    FIXTURES,
+    "            \"raw\": f\"{today} [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日无涨停股票（非交易日或盘后未更新）。\",\n",
+    "            \"raw\": f\"{today} " + EMPTY_POOL_TEXT + "\",\n",
+)
+rep(
+    FIXTURES,
+    "        description=\"涨停池空池——非交易日或盘后未更新（status=OK, count=0）\",\n",
+    "        description=\"涨停池空池——接口对这个日期返回空池（status=OK, count=0）\",\n",
+)
+
+print("round-3 patch applied to", ROOT)

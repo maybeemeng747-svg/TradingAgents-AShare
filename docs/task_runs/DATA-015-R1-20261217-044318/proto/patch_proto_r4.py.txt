@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""DATA-015-R1 round-4 prototype patch (main session; temp copy only, never the work tree).
+
+usage: python patch_proto_r4.py <copy_root>
+
+The copy must already carry the round-3 candidate. Round 4 answers the round-3 review:
+  P2  no test used qdate as the JSON number the endpoint sends  -> tests with an integer qdate
+  P3  header total / 30-row cap untested                        -> a 35-row pool test
+  P3  docstring stated unobserved things as facts               -> only what was measured
+  r2  advisory: items without a readable code were "has data"   -> a failure, with tests
+The empty-pool text is reworded to name possibilities instead of asserting the endpoint's
+behaviour for a case that was never observed.
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PROVIDER = ROOT / "tradingagents/dataflows/providers/cn_astock_provider.py"
+TESTS = ROOT / "tests/test_data015_zt_pool.py"
+FIXTURES = ROOT / "tradingagents/dataflows/fixture_replay.py"
+
+OLD_EMPTY = "接口对这个日期返回空池，没有涨停池数据（非交易日、早于接口保留范围的日期、当日确实没有涨停股，接口都返回空池）。"
+NEW_EMPTY = "接口对这个日期返回空池，没有涨停池数据（可能是非交易日、早于接口保留范围的日期，或当日确实没有涨停股；响应分不出是哪一种）。"
+
+
+def rep(path: Path, old: str, new: str, count: int = 1) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == count, (path.name, old[:60], text.count(old), count)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+# ── provider ──────────────────────────────────────────────────────────────────
+assert "接口对这个日期返回空池" in PROVIDER.read_text(encoding="utf-8"), "copy does not carry the round-3 patch"
+
+rep(
+    PROVIDER,
+    "        day's data. An empty pool is all the endpoint says for a non-trading day, for a day older\n"
+    "        than the two to three weeks of trading days it keeps, and for a day without a limit-up\n"
+    "        stock, so it is reported without a reason. A response whose ``qdate`` cannot be read or\n"
+    "        whose ``pool`` is not a list of objects is a failure — never a guess.\n",
+    "        day's data. An empty pool was seen for weekends and for days before 2026-11-30 (measured\n"
+    "        once, on 2026-12-18, when 2026-11-30 was the oldest day still answering a pool, fifteen\n"
+    "        trading days back); the response does not say why a pool is empty, so the text names the\n"
+    "        possibilities without claiming one. A response whose ``qdate`` cannot be read, whose\n"
+    "        ``pool`` is not a list of objects, or whose items carry no six-digit stock code is a\n"
+    "        failure — never a guess.\n",
+)
+
+rep(
+    PROVIDER,
+    "            if any(not isinstance(item, dict) for item in pool):\n"
+    '                return f"{failed}：响应里的 pool 有不是对象的项。"\n',
+    "            if any(not isinstance(item, dict) for item in pool):\n"
+    '                return f"{failed}：响应里的 pool 有不是对象的项。"\n'
+    "            # An item whose code does not read as six digits (missing, blank, renamed field)\n"
+    "            # would print as a blank row under a header that counts it: that is a failure.\n"
+    '            if any(not re.fullmatch(r"\\d{6}", str(item.get("c", "") or "").strip()) for item in pool):\n'
+    '                return f"{failed}：响应里的 pool 有读不出代码的项。"\n',
+)
+
+rep(
+    PROVIDER,
+    "                # An empty pool is all the endpoint says for a non-trading day, for a day older\n"
+    "                # than what it keeps, and for a day without a limit-up stock: no reason to claim.\n",
+    "                # Seen for weekends and for days before what the endpoint keeps (2026-12-18); the\n"
+    "                # response does not say why a pool is empty, so no reason is claimed.\n",
+)
+rep(PROVIDER, OLD_EMPTY, NEW_EMPTY)
+
+# ── fixtures ──────────────────────────────────────────────────────────────────
+rep(FIXTURES, OLD_EMPTY, NEW_EMPTY)
+
+# ── tests ─────────────────────────────────────────────────────────────────────
+rep(TESTS, OLD_EMPTY, NEW_EMPTY, count=4)
+
+rep(
+    TESTS,
+    '    """[DATA-015-R1] push2ex request shape, the five response kinds and how each one is classified."""\n',
+    '    """[DATA-015-R1] push2ex request shape, the five response kinds and how each one is classified.\n'
+    "\n"
+    "    Answers are exercised with ``qdate`` both as a string and as the JSON number the endpoint\n"
+    "    sends, and with an item shaped like a real one (archived answers of 2026-12-18).\n"
+    '    """\n',
+)
+
+rep(
+    TESTS,
+    "            ({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": POOL}}, \"2026-12-17\", (\"NORMAL_NO_DATA\", \"ZT_POOL_NORMAL_NO_DATA\", False)),\n",
+    "            ({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": POOL}}, \"2026-12-17\", (\"NORMAL_NO_DATA\", \"ZT_POOL_NORMAL_NO_DATA\", False)),\n"
+    "            ({\"rc\": 0, \"data\": {\"qdate\": 20261216, \"pool\": POOL}}, \"2026-12-16\", (\"HAS_DATA\", \"ZT_POOL_HAS_DATA\", False)),\n"
+    "            ({\"rc\": 0, \"data\": {\"qdate\": \"20261216\", \"pool\": [{}]}}, \"2026-12-16\", (\"FAILED\", \"ZT_POOL_FAILED\", True)),\n",
+)
+
+NEW_TESTS = '''
+    @pytest.mark.parametrize(
+        "payload, date, marker",
+        [
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": POOL}}, "2026-12-16", "ZT_POOL_HAS_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261218, "pool": POOL}}, "2026-12-17", "ZT_POOL_HAS_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": POOL}}, "2026-12-17", "ZT_POOL_NORMAL_NO_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261218, "pool": []}}, "2026-12-17", "ZT_POOL_NORMAL_NO_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": []}}, "2026-12-16", "ZT_POOL_NORMAL_NO_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": [{}]}}, "2026-12-16", "ZT_POOL_FAILED"),
+        ],
+    )
+    def test_qdate_as_a_json_number_is_read(self, payload, date, marker):
+        # Every archived answer of 2026-12-18 has qdate as a JSON number, not a string.
+        result, _, _ = self._call(payload, date=date)
+        assert result.startswith(f"{date} [DATA-015] {marker}: ")
+
+    def test_zt_pool_day_reads_the_number_the_endpoint_sends(self):
+        from datetime import date
+
+        from tradingagents.dataflows.providers.cn_astock_provider import _zt_pool_day
+
+        assert _zt_pool_day(20261218) == date(2026, 12, 18)
+
+    def test_item_shaped_like_the_real_answer_is_listed(self):
+        # The first item of the archived answer for 2026-12-18 (16 keys, numbers not strings,
+        # one nested object): the row shows code, name, change and consecutive boards.
+        item = {
+            "c": "002045", "m": 0, "n": "国光电器", "p": 13460, "zdp": 9.967320442199707,
+            "amount": 445881968, "ltsz": 7562270591.72, "tshare": 7571023010.56,
+            "hs": 5.896138668060303, "lbc": 3, "fbt": 92500, "lbt": 92500, "fund": 360521442,
+            "zbc": 0, "hybk": "消费电子", "zttj": {"days": 9, "ct": 5},
+        }
+        result, _, _ = self._call(
+            {"rc": 0, "data": {"tc": 42, "qdate": 20261218, "pool": [item]}}, date="2026-12-18"
+        )
+        lines = result.splitlines()
+        assert lines[0] == "2026-12-18 [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney push2ex，共 1 只，数据日 2026-12-18）："
+        assert lines[1] == "- 002045 国光电器 | 涨跌幅 9.967320442199707% | 连板 3"
+        assert len(lines) == 2
+        assert self._status(result) == "HAS_DATA"
+
+    def test_header_counts_the_whole_pool_and_rows_stop_at_thirty(self):
+        # Most real pools are longer than 30 rows (13 of the 15 trading days archived on
+        # 2026-12-18): the header counts the whole pool, the rows stop at thirty.
+        pool = [{"c": f"{600000 + i:06d}", "n": f"股票{i}", "zdp": "10.0", "lbc": "1"} for i in range(35)]
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": 20261216, "pool": pool}})
+        assert "共 35 只，数据日 2026-12-16" in result
+        rows = [line for line in result.splitlines() if line.startswith("- ")]
+        assert len(rows) == 30
+        assert rows[0].startswith("- 600000 ") and rows[-1].startswith("- 600029 ")
+        assert "600030" not in result
+        assert self._status(result) == "HAS_DATA"
+
+    @pytest.mark.parametrize(
+        "item",
+        [{}, {"n": "没有代码"}, {"c": ""}, {"c": "   "}, {"c": None}, {"c": "ABC"}, {"c": "601678.SH"}, {"c": ["601678"]}],
+    )
+    def test_pool_item_without_a_readable_code_is_a_failure(self, item):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": [item]}})
+        assert result.startswith("2026-12-16 [DATA-015] ZT_POOL_FAILED: ")
+        assert "读不出代码" in result
+        assert "ZT_POOL_HAS_DATA" not in result and "ZT_POOL_NORMAL_NO_DATA" not in result
+        assert self._status(result) == "FAILED"
+
+    def test_one_item_without_a_code_fails_the_whole_pool(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": self.POOL + [{}]}}, date="2026-12-16")
+        assert "ZT_POOL_FAILED" in result and "读不出代码" in result
+        assert "拓普集团" not in result
+        assert self._status(result) == "FAILED"
+
+    def test_a_code_sent_as_a_number_is_accepted(self):
+        pool = [dict(self.POOL[0], c=int(self.POOL[0]["c"]))]
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": 20261216, "pool": pool}})
+        assert "- 601678 拓普集团" in result
+        assert self._status(result) == "HAS_DATA"
+
+'''
+
+rep(
+    TESTS,
+    "        assert self._status(result) == status\n"
+    "        assert _is_failure_result(result) is is_failure\n"
+    "\n"
+    "\n"
+    "class TestRawEvidenceNamesTheVendorThatAnswered:\n",
+    "        assert self._status(result) == status\n"
+    "        assert _is_failure_result(result) is is_failure\n"
+    + NEW_TESTS +
+    "\n"
+    "class TestRawEvidenceNamesTheVendorThatAnswered:\n",
+)
+
+print("round-4 patch applied to", ROOT)

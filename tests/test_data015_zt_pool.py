@@ -193,70 +193,335 @@ class TestInterfaceZtPool:
 
 
 class TestProviderZtPool:
+    """[DATA-015-R1] push2ex request shape, the five response kinds and how each one is classified.
+
+    Answers are exercised with ``qdate`` both as a string and as the JSON number the endpoint
+    sends, and with an item shaped like a real one (archived answers of 2026-12-18).
+    """
+
+    URL = "https://push2ex.eastmoney.com/getTopicZTPool"
+    PARAMS = {
+        "ut": "7eea3edcaed734bea9cbfc24409ed989",
+        "dpt": "wz.ztzt",
+        "Pageindex": "0",
+        "pagesize": "10000",
+        "sort": "fbt:asc",
+        "date": "20261216",
+    }
+    POOL = [
+        {"c": "601678", "n": "拓普集团", "zdp": "10.0", "lbc": "1"},
+        {"c": "300750", "n": "宁德时代", "zdp": "20.0", "lbc": "2"},
+    ]
+
+    def _call(self, payload=None, date="2026-12-16", json_error=None, request_error=None):
+        from tradingagents.dataflows.providers.cn_astock_provider import CnAstockProvider
+        with patch(
+            "tradingagents.dataflows.providers.cn_astock_provider.requests.get"
+        ) as mock_get, patch(
+            "tradingagents.dataflows.providers.cn_astock_provider._eastmoney_datacenter"
+        ) as mock_dc:
+            mock_resp = MagicMock()
+            if json_error is not None:
+                mock_resp.json.side_effect = json_error
+            else:
+                mock_resp.json.return_value = payload
+            mock_get.return_value = mock_resp
+            if request_error is not None:
+                mock_get.side_effect = request_error
+            result = CnAstockProvider().get_zt_pool(date)
+        return result, mock_get, mock_dc
+
+    @staticmethod
+    def _status(text):
+        from tradingagents.graph.data_collector import DataCollector
+        return DataCollector._infer_source_status(text)
+
     def test_astock_has_get_zt_pool(self):
         from tradingagents.dataflows.providers.cn_astock_provider import CnAstockProvider
         provider = CnAstockProvider()
         assert hasattr(provider, "get_zt_pool")
 
-    @patch("tradingagents.dataflows.providers.cn_astock_provider._eastmoney_datacenter")
-    def test_astock_zt_pool_has_data(self, mock_dc):
-        mock_dc.return_value = [
-            {"SECURITY_CODE": "601678", "SECURITY_NAME_ABBR": "拓普集团",
-             "EXPLANATION": "涨停", "CHANGE_RATE": 10.0},
-        ]
-        from tradingagents.dataflows.providers.cn_astock_provider import CnAstockProvider
-        provider = CnAstockProvider()
-        result = provider.get_zt_pool("2026-06-08")
-        assert "ZT_POOL_HAS_DATA" in result
+    def test_request_has_the_shape_the_endpoint_accepts(self):
+        _, mock_get, mock_dc = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": self.POOL}})
+        args, kwargs = mock_get.call_args
+        assert args[0] == self.URL
+        assert kwargs["params"] == self.PARAMS
+        assert kwargs["timeout"] == 15
+        # NO_PROXY is one module-level dict, and requests merges the environment's proxy settings
+        # into the dict it is handed (in place) whenever an unmocked call goes out — some other
+        # test file does that. Pin what it is for, not its whole contents.
+        assert kwargs["proxies"]["http"] is None and kwargs["proxies"]["https"] is None
+        assert kwargs["headers"]["Referer"] == "https://quote.eastmoney.com/"
+        assert kwargs["headers"]["User-Agent"]
+        mock_dc.assert_not_called()  # the retired datacenter report is no longer tried
 
-    @patch("tradingagents.dataflows.providers.cn_astock_provider._eastmoney_datacenter")
-    def test_astock_zt_pool_no_data(self, mock_dc):
-        mock_dc.return_value = []
-        with patch("tradingagents.dataflows.providers.cn_astock_provider.requests.get") as mock_get:
-            mock_resp = MagicMock()
-            mock_resp.json.return_value = {"data": {"pool": []}}
-            mock_get.return_value = mock_resp
-            from tradingagents.dataflows.providers.cn_astock_provider import CnAstockProvider
-            provider = CnAstockProvider()
-            result = provider.get_zt_pool("2026-06-08")
-            assert "ZT_POOL_NORMAL_NO_DATA" in result
+    def test_date_is_sent_without_dashes_in_both_spellings(self):
+        for date in ("2026-12-16", "20261216"):
+            _, mock_get, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": self.POOL}}, date=date)
+            assert mock_get.call_args.kwargs["params"]["date"] == "20261216"
 
-    @patch("tradingagents.dataflows.providers.cn_astock_provider._eastmoney_datacenter")
-    def test_astock_zt_pool_failed(self, mock_dc):
-        mock_dc.side_effect = Exception("ConnectionError")
-        from tradingagents.dataflows.providers.cn_astock_provider import CnAstockProvider
-        provider = CnAstockProvider()
-        result = provider.get_zt_pool("2026-06-08")
-        assert "ZT_POOL_FAILED" in result
+    def test_normal_response_is_labelled_with_the_day_that_was_asked_for(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261215", "pool": self.POOL}}, date="2026-12-15")
+        assert result.startswith("2026-12-15 [DATA-015] ZT_POOL_HAS_DATA: ")
+        assert "共 2 只，数据日 2026-12-15" in result
+        assert "- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1" in result
+        assert "- 300750 宁德时代 | 涨跌幅 20.0% | 连板 2" in result
+        assert self._status(result) == "HAS_DATA"
 
-    @patch("tradingagents.dataflows.providers.cn_astock_provider._eastmoney_datacenter")
-    def test_astock_zt_pool_fallback_has_data(self, mock_dc):
-        mock_dc.return_value = []
-        with patch("tradingagents.dataflows.providers.cn_astock_provider.requests.get") as mock_get:
-            mock_resp = MagicMock()
-            mock_resp.json.return_value = {
-                "data": {
-                    "pool": [
-                        {"c": "601678", "n": "拓普集团", "zdp": "10.0", "lbc": "1"},
-                        {"c": "300750", "n": "宁德时代", "zdp": "20.0", "lbc": "2"},
-                    ]
-                }
-            }
-            mock_get.return_value = mock_resp
-            from tradingagents.dataflows.providers.cn_astock_provider import CnAstockProvider
-            provider = CnAstockProvider()
-            result = provider.get_zt_pool("2026-06-08")
-            assert "ZT_POOL_HAS_DATA" in result
+    def test_data_null_is_a_failure_that_names_rc(self):
+        result, _, _ = self._call({"rc": 0, "data": None})
+        assert "ZT_POOL_FAILED" in result and "rc=0" in result
+        assert self._status(result) == "FAILED"
 
-    @patch("tradingagents.dataflows.providers.cn_astock_provider._eastmoney_datacenter")
-    def test_astock_zt_pool_push2_fallback_failed(self, mock_dc):
-        mock_dc.return_value = []
-        with patch("tradingagents.dataflows.providers.cn_astock_provider.requests.get") as mock_get:
-            mock_get.side_effect = Exception("ConnectionError")
-            from tradingagents.dataflows.providers.cn_astock_provider import CnAstockProvider
-            provider = CnAstockProvider()
-            result = provider.get_zt_pool("2026-06-08")
-            assert "ZT_POOL_FAILED" in result
+    def test_nonzero_rc_is_a_failure_that_names_rc(self):
+        result, _, _ = self._call({"rc": 102, "data": None})
+        assert "ZT_POOL_FAILED" in result and "rc=102" in result
+        assert self._status(result) == "FAILED"
+
+    def test_body_that_is_not_a_dict_is_a_failure(self):
+        result, _, _ = self._call([1, 2])
+        assert "ZT_POOL_FAILED" in result and "rc=None" in result
+
+    def test_empty_pool_on_a_covered_day_is_no_data(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261213", "pool": []}}, date="2026-12-13")
+        assert result == "2026-12-13 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 接口对这个日期返回空池，没有涨停池数据（可能是非交易日、早于接口保留范围的日期，或当日确实没有涨停股；响应分不出是哪一种）。"
+        assert self._status(result) == "NORMAL_NO_DATA"
+
+    def test_day_newer_than_qdate_is_not_updated_and_not_the_latest_pool(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": self.POOL}}, date="2026-12-17")
+        assert "ZT_POOL_NORMAL_NO_DATA" in result and "当日数据未更新" in result
+        assert "2026-12-16" in result
+        assert "ZT_POOL_HAS_DATA" not in result
+        assert "拓普集团" not in result  # the other day's pool is not passed off as this day's
+        assert self._status(result) == "NORMAL_NO_DATA"
+
+    def test_empty_pool_on_an_old_day_is_no_data_and_no_reason_is_claimed(self):
+        # 2026-10-01 is long before what the endpoint keeps; an empty pool is all it says, the
+        # same as for a non-trading day or a day without a limit-up stock.
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": []}}, date="2026-10-01")
+        assert result == "2026-10-01 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 接口对这个日期返回空池，没有涨停池数据（可能是非交易日、早于接口保留范围的日期，或当日确实没有涨停股；响应分不出是哪一种）。"
+        assert self._status(result) == "NORMAL_NO_DATA"
+
+    def test_qdate_spelled_with_dashes_is_understood(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "2026-12-16", "pool": self.POOL}}, date="2026-12-17")
+        assert "当日数据未更新" in result and "2026-12-16" in result
+
+    def test_nonzero_rc_is_a_failure_even_when_the_data_looks_usable(self):
+        result, _, _ = self._call({"rc": 102, "data": {"qdate": "20261216", "pool": self.POOL}})
+        assert "ZT_POOL_FAILED" in result and "rc=102" in result
+        assert "拓普集团" not in result
+        assert self._status(result) == "FAILED"
+
+    @pytest.mark.parametrize("qdate", [None, "", "not-a-day", "20261399"])
+    def test_qdate_that_cannot_be_read_is_a_failure(self, qdate):
+        data = {"pool": self.POOL} if qdate is None else {"qdate": qdate, "pool": self.POOL}
+        result, _, _ = self._call({"rc": 0, "data": data})
+        assert "ZT_POOL_FAILED" in result and "没有可识别的数据日" in result
+        assert "拓普集团" not in result
+        assert self._status(result) == "FAILED"
+
+    def test_qdate_followed_by_a_clock_time_is_read(self):
+        result, _, _ = self._call(
+            {"rc": 0, "data": {"qdate": "20261216 00:00:00", "pool": self.POOL}}, date="2026-12-17"
+        )
+        assert "当日数据未更新" in result and "2026-12-16" in result
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            {"qdate": "20261216"},
+            {"qdate": "20261216", "pool": None},
+            {"qdate": "20261216", "pool": {"c": "601678"}},
+            {"qdate": "20261216", "pool": "601678"},
+        ],
+    )
+    def test_pool_that_is_not_a_list_is_a_failure(self, data):
+        result, _, _ = self._call({"rc": 0, "data": data})
+        assert "ZT_POOL_FAILED" in result and "pool 不是列表" in result
+        assert "ZT_POOL_NORMAL_NO_DATA" not in result and "空池" not in result
+        assert self._status(result) == "FAILED"
+
+    def test_pool_item_that_is_not_an_object_is_a_failure(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": ["601678"]}})
+        assert "ZT_POOL_FAILED" in result and "不是对象的项" in result
+        assert self._status(result) == "FAILED"
+
+    @pytest.mark.parametrize("date", [None, "", "abc", "2026-13-01", "20261216abc"])
+    def test_request_date_that_is_not_a_day_fails_before_any_request(self, date):
+        result, mock_get, _ = self._call(
+            {"rc": 0, "data": {"qdate": "20261216", "pool": self.POOL}}, date=date
+        )
+        assert mock_get.call_count == 0
+        assert "ZT_POOL_FAILED" in result and "请求日期认不出" in result
+        assert self._status(result) == "FAILED"
+
+    def test_pool_for_an_earlier_trading_day_is_shown_as_that_day(self):
+        # Measured 2026-12-18: qdate is the endpoint's newest day whatever day was asked for,
+        # and the pool is the day that was asked for. So an earlier day's pool is that day's data.
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": self.POOL}}, date="2026-12-15")
+        assert result.startswith("2026-12-15 [DATA-015] ZT_POOL_HAS_DATA: ")
+        assert "共 2 只，数据日 2026-12-15" in result
+        assert "数据日 2026-12-16" not in result
+        assert "- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1" in result
+        assert "ZT_POOL_FAILED" not in result
+        assert self._status(result) == "HAS_DATA"
+
+    def test_empty_pool_on_an_earlier_trading_day_is_no_data(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": []}}, date="2026-12-15")
+        assert result == "2026-12-15 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 接口对这个日期返回空池，没有涨停池数据（可能是非交易日、早于接口保留范围的日期，或当日确实没有涨停股；响应分不出是哪一种）。"
+        assert self._status(result) == "NORMAL_NO_DATA"
+
+    def test_request_exception_is_a_failure_text(self):
+        result, _, _ = self._call(request_error=Exception("ConnectionError"))
+        assert "ZT_POOL_FAILED" in result and "ConnectionError" in result
+        assert self._status(result) == "FAILED"
+
+    def test_non_json_body_is_a_failure_text(self):
+        result, _, _ = self._call(json_error=ValueError("not json"))
+        assert "ZT_POOL_FAILED" in result and "ValueError" in result
+        assert self._status(result) == "FAILED"
+
+    @pytest.mark.parametrize(
+        "payload, date, expected",
+        [
+            ({"rc": 0, "data": {"qdate": "20261216", "pool": POOL}}, "2026-12-16", ("HAS_DATA", "ZT_POOL_HAS_DATA", False)),
+            ({"rc": 0, "data": None}, "2026-12-16", ("FAILED", "ZT_POOL_FAILED", True)),
+            ({"rc": 205, "data": None}, "2026-12-16", ("FAILED", "ZT_POOL_FAILED", True)),
+            ({"rc": 0, "data": {"pool": POOL}}, "2026-12-16", ("FAILED", "ZT_POOL_FAILED", True)),
+            ({"rc": 0, "data": {"qdate": "20261216", "pool": None}}, "2026-12-16", ("FAILED", "ZT_POOL_FAILED", True)),
+            ({"rc": 0, "data": {"qdate": "20261216", "pool": []}}, "2026-12-16", ("NORMAL_NO_DATA", "ZT_POOL_NORMAL_NO_DATA", False)),
+            ({"rc": 0, "data": {"qdate": "20261216", "pool": POOL}}, "2026-12-15", ("HAS_DATA", "ZT_POOL_HAS_DATA", False)),
+            ({"rc": 0, "data": {"qdate": "20261216", "pool": []}}, "2026-12-15", ("NORMAL_NO_DATA", "ZT_POOL_NORMAL_NO_DATA", False)),
+            ({"rc": 0, "data": {"qdate": "20261216", "pool": POOL}}, "2026-12-17", ("NORMAL_NO_DATA", "ZT_POOL_NORMAL_NO_DATA", False)),
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": POOL}}, "2026-12-16", ("HAS_DATA", "ZT_POOL_HAS_DATA", False)),
+            ({"rc": 0, "data": {"qdate": "20261216", "pool": [{}]}}, "2026-12-16", ("FAILED", "ZT_POOL_FAILED", True)),
+        ],
+    )
+    def test_each_response_kind_has_its_text_and_classification(self, payload, date, expected):
+        from tradingagents.dataflows.interface import _is_failure_result
+        result, _, _ = self._call(payload, date=date)
+        status, marker, is_failure = expected
+        assert result.startswith(f"{date} [DATA-015] {marker}: ")
+        assert self._status(result) == status
+        assert _is_failure_result(result) is is_failure
+
+    @pytest.mark.parametrize(
+        "payload, date, marker",
+        [
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": POOL}}, "2026-12-16", "ZT_POOL_HAS_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261218, "pool": POOL}}, "2026-12-17", "ZT_POOL_HAS_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": POOL}}, "2026-12-17", "ZT_POOL_NORMAL_NO_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261218, "pool": []}}, "2026-12-17", "ZT_POOL_NORMAL_NO_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": []}}, "2026-12-16", "ZT_POOL_NORMAL_NO_DATA"),
+            ({"rc": 0, "data": {"qdate": 20261216, "pool": [{}]}}, "2026-12-16", "ZT_POOL_FAILED"),
+        ],
+    )
+    def test_qdate_as_a_json_number_is_read(self, payload, date, marker):
+        # Every archived answer of 2026-12-18 has qdate as a JSON number, not a string.
+        result, _, _ = self._call(payload, date=date)
+        assert result.startswith(f"{date} [DATA-015] {marker}: ")
+
+    def test_zt_pool_day_reads_the_number_the_endpoint_sends(self):
+        from datetime import date
+
+        from tradingagents.dataflows.providers.cn_astock_provider import _zt_pool_day
+
+        assert _zt_pool_day(20261218) == date(2026, 12, 18)
+
+    def test_item_shaped_like_the_real_answer_is_listed(self):
+        # The first item of the archived answer for 2026-12-18 (16 keys, numbers not strings,
+        # one nested object): the row shows code, name, change and consecutive boards.
+        item = {
+            "c": "002045", "m": 0, "n": "国光电器", "p": 13460, "zdp": 9.967320442199707,
+            "amount": 445881968, "ltsz": 7562270591.72, "tshare": 7571023010.56,
+            "hs": 5.896138668060303, "lbc": 3, "fbt": 92500, "lbt": 92500, "fund": 360521442,
+            "zbc": 0, "hybk": "消费电子", "zttj": {"days": 9, "ct": 5},
+        }
+        result, _, _ = self._call(
+            {"rc": 0, "data": {"tc": 42, "qdate": 20261218, "pool": [item]}}, date="2026-12-18"
+        )
+        lines = result.splitlines()
+        assert lines[0] == "2026-12-18 [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney push2ex，共 1 只，数据日 2026-12-18）："
+        assert lines[1] == "- 002045 国光电器 | 涨跌幅 9.967320442199707% | 连板 3"
+        assert len(lines) == 2
+        assert self._status(result) == "HAS_DATA"
+
+    def test_header_counts_the_whole_pool_and_rows_stop_at_thirty(self):
+        # Most real pools are longer than 30 rows (13 of the 15 trading days archived on
+        # 2026-12-18): the header counts the whole pool, the rows stop at thirty.
+        pool = [{"c": f"{600000 + i:06d}", "n": f"股票{i}", "zdp": "10.0", "lbc": "1"} for i in range(35)]
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": 20261216, "pool": pool}})
+        assert "共 35 只，数据日 2026-12-16" in result
+        rows = [line for line in result.splitlines() if line.startswith("- ")]
+        assert len(rows) == 30
+        assert rows[0].startswith("- 600000 ") and rows[-1].startswith("- 600029 ")
+        assert "600030" not in result
+        assert self._status(result) == "HAS_DATA"
+
+    @pytest.mark.parametrize(
+        "item",
+        [{}, {"n": "没有代码"}, {"c": ""}, {"c": "   "}, {"c": None}, {"c": "ABC"}, {"c": "601678.SH"}, {"c": ["601678"]}],
+    )
+    def test_pool_item_without_a_readable_code_is_a_failure(self, item):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": [item]}})
+        assert result.startswith("2026-12-16 [DATA-015] ZT_POOL_FAILED: ")
+        assert "读不出代码" in result
+        assert "ZT_POOL_HAS_DATA" not in result and "ZT_POOL_NORMAL_NO_DATA" not in result
+        assert self._status(result) == "FAILED"
+
+    def test_one_item_without_a_code_fails_the_whole_pool(self):
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": "20261216", "pool": self.POOL + [{}]}}, date="2026-12-16")
+        assert "ZT_POOL_FAILED" in result and "读不出代码" in result
+        assert "拓普集团" not in result
+        assert self._status(result) == "FAILED"
+
+    def test_a_code_sent_as_a_number_is_accepted(self):
+        pool = [dict(self.POOL[0], c=int(self.POOL[0]["c"]))]
+        result, _, _ = self._call({"rc": 0, "data": {"qdate": 20261216, "pool": pool}})
+        assert "- 601678 拓普集团" in result
+        assert self._status(result) == "HAS_DATA"
+
+
+class TestRawEvidenceNamesTheVendorThatAnswered:
+    """[DATA-015-R1] When the cn_astock fallback serves zt_pool, the raw evidence says so."""
+
+    POOL_TEXT = (
+        "2026-12-16 [DATA-015] ZT_POOL_HAS_DATA: "
+        "涨停池（Eastmoney push2ex，共 1 只，数据日 2026-12-16）：\n"
+        "- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1"
+    )
+
+    @staticmethod
+    def _evidence(raw, hit_vendor):
+        from unittest.mock import patch
+
+        from tradingagents.graph.data_collector import DataCollector
+
+        collector = DataCollector()
+        pool = {"zt_pool": raw, "_provider_hits": {"zt_pool": hit_vendor}}
+        with patch("tradingagents.graph.data_collector._fetch_all", return_value=pool):
+            collector.collect("601678.SH", "2026-12-16")
+        return collector.build_raw_evidence("601678.SH", "2026-12-16")["zt_pool"]
+
+    def test_fallback_hit_is_labelled_cn_astock(self):
+        ev = self._evidence(self.POOL_TEXT, "cn_astock")
+        assert ev["status"] == "HAS_DATA"
+        assert ev["vendor"] == "cn_astock"
+        assert ev["fallback_from"] == "cn_akshare"
+        assert ev["endpoint"] == "push2ex.eastmoney.com/getTopicZTPool"
+
+    def test_not_updated_text_from_the_fallback_is_labelled_cn_astock(self):
+        ev = self._evidence(
+            "2026-12-17 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日数据未更新"
+            "（接口最新可用日是 2026-12-16，返回的是那一天的池子，不当作 2026-12-17 的数据）。",
+            "cn_astock",
+        )
+        assert ev["status"] == "NORMAL_NO_DATA" and ev["vendor"] == "cn_astock"
+
+    def test_primary_hit_stays_akshare(self):
+        ev = self._evidence("2026-12-16 涨停池（AKShare）", "cn_akshare")
+        assert ev["status"] == "HAS_DATA" and ev["vendor"] == "cn_akshare"
+        assert ev["fallback_from"] is None
 
 
 class TestZtPoolFixtures:
@@ -374,6 +639,30 @@ class TestZtPoolFixtureReplay:
 
 
 class TestLiveSmokeZtPool:
+    def test_each_text_is_reported_with_its_own_status(self):
+        # [DATA-015-R1] "no data" used to be reported as OK with data; the failure text must stay a failure
+        from tradingagents.dataflows.live_smoke import _make_endpoint_definitions, _smoke_single_endpoint
+
+        ep_def = [d for d in _make_endpoint_definitions() if "zt_pool" in d["endpoint"]][0]
+        cases = [
+            ("2026-12-17 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 当日数据未更新（接口最新可用日是 2026-12-16）。", "NORMAL_NO_DATA", False, 0),
+            ("2026-12-16 [DATA-015] ZT_POOL_NORMAL_NO_DATA: 接口对这个日期返回空池，没有涨停池数据（可能是非交易日、早于接口保留范围的日期，或当日确实没有涨停股；响应分不出是哪一种）。", "NORMAL_NO_DATA", False, 0),
+            ("2026-12-16 [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex，rc=205）。", "FAILED", False, 0),
+            (
+                "2026-12-16 [DATA-015] ZT_POOL_HAS_DATA: 涨停池（Eastmoney push2ex，共 2 只，数据日 2026-12-16）：\n"
+                "- 601678 拓普集团 | 涨跌幅 10.0% | 连板 1\n"
+                "- 300750 宁德时代 | 涨跌幅 20.0% | 连板 2",
+                "OK",
+                True,
+                2,
+            ),
+        ]
+        for text, status, has_data, field_count in cases:
+            provider = MagicMock()
+            provider.get_zt_pool.return_value = text
+            result = _smoke_single_endpoint(provider, ep_def, "600519.SH", "2026-12-17")
+            assert (result.status, result.has_data, result.field_count) == (status, has_data, field_count), text
+
     def test_endpoint_definitions_include_zt_pool(self):
         from tradingagents.dataflows.live_smoke import _make_endpoint_definitions
         defs = _make_endpoint_definitions()

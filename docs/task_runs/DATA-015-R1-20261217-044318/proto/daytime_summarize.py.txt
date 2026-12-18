@@ -1,0 +1,72 @@
+"""Summarize the bodies saved by run_checks.sh. Run with -I; pass the bodies dir.
+
+Prints, per body: rc (repr + type), qdate (repr + type), type(data), pool length, the first item,
+and sha256 of the raw body. Then compares pool code sets across the C-full-* dates.
+"""
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+
+def load(path):
+    raw = path.read_bytes()
+    try:
+        return json.loads(raw.decode("utf-8")), raw
+    except Exception as exc:  # not JSON
+        return None, raw
+
+
+def main():
+    bodies = Path(sys.argv[1])
+    rows = []
+    for path in sorted(bodies.glob("*.body")):
+        obj, raw = load(path)
+        digest = hashlib.sha256(raw).hexdigest()
+        label = path.name[: -len(".body")]
+        if obj is None:
+            print(f"{label}: NOT JSON ({len(raw)} bytes) sha256={digest}")
+            print("   head:", raw[:300])
+            continue
+        if label.startswith("A-"):
+            print(f"{label}: bytes={len(raw)} sha256={digest}")
+            print("   body:", raw[:400].decode("utf-8", "replace"))
+            continue
+        rc = obj.get("rc") if isinstance(obj, dict) else None
+        data = obj.get("data") if isinstance(obj, dict) else None
+        qdate = data.get("qdate") if isinstance(data, dict) else None
+        pool = data.get("pool") if isinstance(data, dict) else None
+        pool_len = len(pool) if isinstance(pool, list) else None
+        print(
+            f"{label}: bytes={len(raw)} sha256={digest[:16]} rc={rc!r}({type(rc).__name__}) "
+            f"qdate={qdate!r}({type(qdate).__name__}) data={type(data).__name__} pool_len={pool_len}"
+        )
+        if isinstance(obj, dict):
+            print("   top keys:", list(obj.keys()))
+        if isinstance(data, dict):
+            print("   data keys:", list(data.keys()))
+        if isinstance(pool, list) and pool:
+            first = pool[0]
+            print("   item keys:", list(first.keys()) if isinstance(first, dict) else type(first).__name__)
+            print("   first item:", json.dumps(first, ensure_ascii=False)[:400])
+            codes = [str(item.get("c", "")) for item in pool if isinstance(item, dict)]
+            print(f"   codes ({len(codes)}): {codes}")
+            rows.append((label, qdate, codes))
+        elif isinstance(pool, list):
+            rows.append((label, qdate, []))
+
+    print()
+    print("== pool comparison across C-full-* (label: qdate, n, codes) ==")
+    for label, qdate, codes in rows:
+        print(f"{label}: qdate={qdate!r} n={len(codes)}")
+    print()
+    base = next((r for r in rows if r[0] == "C-full-20261218"), None)
+    if base:
+        for label, qdate, codes in rows:
+            same = codes == base[2]
+            overlap = len(set(codes) & set(base[2]))
+            print(f"{label}: same_as_today={same} overlap_with_today={overlap}/{len(codes)}")
+
+
+if __name__ == "__main__":
+    main()
