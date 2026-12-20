@@ -1,0 +1,29 @@
+#!/bin/bash
+# UPSTREAM-1208-005 prototype gates, run on a copy (candidate or clean HEAD), all with the socket guard.
+# usage: gates_proto.sh <copy_root> <out_dir> <label> [gate|related|provider]
+set -u
+COPY="$1"; OUT="$2"; LABEL="$3"; WHAT="${4:-gate}"
+REPO=/Users/maybee/TradingAgents-AShare
+G="$REPO/docs/task_runs/DATA-015-R1-20261217-044318/guard"
+mkdir -p "$OUT"
+export PYTHON="$REPO/.venv/bin/python" PYTHONPYCACHEPREFIX="$COPY/pyc"
+cd "$COPY" || exit 2
+ls "$G/nonet_plugin.py" > /dev/null || { echo "guard missing"; exit 2; }
+NEW=tests/test_upstream_1208_005_em_throttle.py
+PROVIDER_FILES="tests/test_cn_astock_provider.py tests/test_data010_margin_trading.py tests/test_data011_research_report.py tests/test_data012_ratings.py tests/test_data013_buyback.py tests/test_data015_zt_pool.py tests/test_data016_hot_stocks.py tests/test_data_collection_completion.py tests/test_data_p0_603629.py tests/test_data_p0_fund_route.py tests/test_fund001_instrument_identity.py tests/test_fund002_financial_periods.py tests/test_upstream1208_002_providers.py"
+GATE="$NEW $PROVIDER_FILES tests/test_data_p1_astock_live_smoke.py"
+RELATED=$(ls tests/test_data*.py tests/test_cn_*.py tests/test_hk*.py tests/test_fund*.py tests/test_upstream1208*.py tests/test_tushare*.py tests/test_price_intent_contract.py 2>/dev/null | sort -u | tr '\n' ' ')
+case "$WHAT" in
+  gate) FILES="$GATE"; NAME=gate ;;
+  provider) FILES="$PROVIDER_FILES"; NAME=provider ;;
+  related) FILES="$RELATED"; NAME=related ;;
+  *) echo "unknown what: $WHAT"; exit 2 ;;
+esac
+{
+  echo "== $NAME ($LABEL) — 带离线护栏 -p nonet_plugin；副本 $(basename "$COPY")；开始 $(date '+%F %T %z')"
+  echo "files: $FILES" | cut -c1-4000
+  PYTHONPATH="$G" bash scripts/isolated_pytest.sh $FILES -q --no-header -p no:cacheprovider -p nonet_plugin -rf 2>&1 \
+    | grep -E 'TA_NONET_GUARD|passed|failed|error|FAILED|ERROR'
+  echo "== 结束 $(date '+%F %T %z')"
+} > "$OUT/$NAME-$LABEL.txt" 2>&1
+grep -E 'TA_NONET_GUARD|passed|failed' "$OUT/$NAME-$LABEL.txt" | cut -c1-200

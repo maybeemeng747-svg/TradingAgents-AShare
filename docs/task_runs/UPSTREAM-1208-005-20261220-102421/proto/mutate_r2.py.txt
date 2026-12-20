@@ -1,0 +1,146 @@
+#!/usr/bin/env python
+"""[UPSTREAM-1208-005] round-2 mutation spot-check: every mutation of the candidate must
+turn the new test file red. Run on a copy that already holds the round-2 candidate; the
+files are restored after each one.
+
+usage: mutate_r2.py <copy_root> <out_file> <conftest fixture file of round 1c>
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+COPY = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+FIXTURE_R1C = Path(sys.argv[3]).read_text(encoding="utf-8")
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+PY = REPO / ".venv/bin/python"
+GUARD = REPO / "docs/task_runs/DATA-015-R1-20261217-044318/guard"
+PROVIDER = COPY / "tradingagents/dataflows/providers/cn_astock_provider.py"
+CONFTEST = COPY / "tests/conftest.py"
+
+
+def rep(old, new):
+    def apply(src):
+        assert src.count(old) == 1, f"expected one match, found {src.count(old)}: {old[:60]!r}"
+        return src.replace(old, new)
+
+    return apply
+
+
+GRANT = "_em_next_at = now + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)"
+SEND = "response = (requests.get if session is None else session.get)(url, **kwargs)"
+LOCKED = (
+    "        with _em_lock:\n"
+    "            wait = _em_next_at - now\n"
+    "            if wait <= 0:\n"
+    "                " + GRANT + "\n"
+    "                return\n"
+    "        _em_sleep(wait)\n"
+)
+APPEND = "\n\ndef _sneaky(url):\n    {}\n"
+MUTATIONS = [
+    ("M01 去掉锁", "provider", rep(
+        LOCKED,
+        "        wait = _em_next_at - now\n        if wait <= 0:\n            " + GRANT + "\n            return\n        _em_sleep(wait)\n")),
+    ("M02 抖动范围改成 0 到 0.1", "provider", rep("_EM_JITTER = (0.1, 0.5)", "_EM_JITTER = (0.0, 0.1)")),
+    ("M03 最小间隔改成 0.5", "provider", rep("_EM_MIN_INTERVAL = 1.0", "_EM_MIN_INTERVAL = 0.5")),
+    ("M04 不重试", "provider", rep("_EM_BACKOFF_SECONDS = (2.0, 4.0)", "_EM_BACKOFF_SECONDS = ()")),
+    ("M05 只认 429", "provider", rep("_EM_LIMITED_STATUS = (429, 403)", "_EM_LIMITED_STATUS = (429,)")),
+    ("M06 数据中心那一处改回直连", "provider", rep(
+        "r = _em_get(DATACENTER_URL, params=params,", "r = requests.get(DATACENTER_URL, params=params,")),
+    ("M07 丢掉 proxies 参数", "provider", rep(
+        SEND, "response = (requests.get if session is None else session.get)(url, **{k: v for k, v in kwargs.items() if k != 'proxies'})")),
+    ("M08 重试不再过间隔", "provider", rep(
+        "    for attempt in range(attempts):\n        _em_wait()\n        " + SEND,
+        "    _em_wait()\n    for attempt in range(attempts):\n        " + SEND)),
+    ("M09 等待不看队列", "provider", rep("            wait = _em_next_at - now\n", "            wait = 0\n")),
+    ("M10 睡前一次性分配槽位、睡醒不复查（第 1 轮的写法）", "provider", rep(
+        LOCKED,
+        "        start = max(now, _em_next_at)\n"
+        "        _em_next_at = start + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)\n"
+        "        if start > now:\n            _em_sleep(start - now)\n        return\n")),
+    ("M11 持锁睡", "provider", rep("                return\n        _em_sleep(wait)\n", "                return\n            _em_sleep(wait)\n")),
+    ("M12 传输异常也重试", "provider", rep(
+        "        " + SEND + "\n",
+        "        try:\n            " + SEND + "\n        except Exception:\n"
+        "            if attempt >= attempts - 1:\n                raise\n"
+        "            _em_sleep(_EM_BACKOFF_SECONDS[attempt])\n            attempt += 1\n            continue\n")),
+    ("M13 严格读状态码", "provider", rep(
+        'status = getattr(response, "status_code", None)', "status = response.status_code")),
+    ("M14 无视会话", "provider", rep(SEND, "response = requests.get(url, **kwargs)")),
+    ("M15 抖动写死", "provider", rep(GRANT, "_em_next_at = now + _EM_MIN_INTERVAL + 0.3")),
+    ("M16 去掉 global 声明", "provider", rep(
+        "    global _em_next_at  # assigned below; without this the name would be read as a local\n", "")),
+    ("M17 退避顺序颠倒", "provider", rep("_EM_BACKOFF_SECONDS = (2.0, 4.0)", "_EM_BACKOFF_SECONDS = (4.0, 2.0)")),
+    ("M18 下一次时间从上一次的下一个时间累加（不按当前时钟）", "provider", rep(GRANT, "_em_next_at = _em_next_at + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)")),
+    ("M19 睡眠出厂就接成 time.monotonic", "provider", rep("_em_sleep = time.sleep\n", "_em_sleep = time.monotonic\n")),
+    ("M20 抖动出厂就接成 random.random", "provider", rep("_em_uniform = random.uniform\n", "_em_uniform = random.random\n")),
+    ("M21 拒绝到底也把响应原样交回去（第 1 轮的写法）", "provider", rep(
+        '    raise requests.HTTPError(f"Eastmoney answered {status} {attempts} times in a row: {url}", response=response)\n',
+        "    return response\n")),
+    ("M22 第一次被拒就抛", "provider", rep("        if attempt < attempts - 1:\n", "        if False:\n")),
+    ("M28 新增函数用 getattr(requests, \"get\") 直连东财", "provider", lambda src: src + APPEND.format("return getattr(requests, 'get')(url)")),
+    ("M29 新增函数用 urllib.request.urlopen 直连东财", "provider", lambda src: src + APPEND.format("return urllib.request.urlopen(url)")),
+    ("M30 新增函数用 requests.request 直连东财", "provider", lambda src: src + APPEND.format("return requests.request('GET', url)")),
+    ("M31 新增函数用 requests.Session().get 直连东财", "provider", lambda src: src + APPEND.format("return requests.Session().get(url)")),
+    ("M33 新增函数用 from requests import get 的 get 直连东财", "provider", lambda src: src + "\n\nfrom requests import get as _get\n\n\ndef _sneaky(url):\n    return _get(url)\n"),
+    ("M34 新增函数调 AKShare 的东财接口", "provider", lambda src: src + APPEND.format("return ak.stock_zt_pool_em(date='20261218')")),
+    ("M35 研报那一处改回 session.get", "provider", rep(
+        "                r = _em_get(\n                    \"https://reportapi.eastmoney.com/report/list\",\n                    session=session, params=params, timeout=30,\n                )\n                d = r.json()\n                rows = d.get(\"data\") or []\n                if not rows:\n                    break\n                all_records.extend(rows)\n                if page >= (d.get(\"TotalPage\", 1) or 1):\n                    break\n                time.sleep(0.3)\n\n            if not all_records:\n                return f\"{symbol} [DATA-011]",
+        "                r = session.get(\n                    \"https://reportapi.eastmoney.com/report/list\",\n                    params=params, timeout=30,\n                )\n                d = r.json()\n                rows = d.get(\"data\") or []\n                if not rows:\n                    break\n                all_records.extend(rows)\n                if page >= (d.get(\"TotalPage\", 1) or 1):\n                    break\n                time.sleep(0.3)\n\n            if not all_records:\n                return f\"{symbol} [DATA-011]")),
+    ("M36 热门股那一处背后加一行 getattr 直连", "provider", rep(
+        "            resp = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)\n",
+        "            resp = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)\n"
+        "            _again = getattr(requests, 'get')(url)\n")),
+    ("M26 去掉测试总装里的夹具", "conftest", lambda src: src[:src.index("\n\n@pytest.fixture(autouse=True)\ndef _em_throttle_does_not_wait(")] + "\n"),
+    ("M27 夹具换回第 1c 轮的“不睡”（真时钟加空睡）", "conftest", lambda src: src[:src.index("\n\n@pytest.fixture(autouse=True)\ndef _em_throttle_does_not_wait(")] + FIXTURE_R1C),
+]
+
+
+def run_tests():
+    env = dict(os.environ, PYTHON=str(PY), PYTHONPYCACHEPREFIX=str(COPY / "pyc"), PYTHONPATH=str(GUARD))
+    try:
+        done = subprocess.run(
+            ["bash", "scripts/isolated_pytest.sh", "tests/test_upstream_1208_005_em_throttle.py",
+             "-q", "--no-header", "-p", "no:cacheprovider", "-p", "nonet_plugin"],
+            cwd=COPY, env=env, capture_output=True, text=True, timeout=240,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, "(timed out after 240 s)", [], []
+    lines = (done.stdout + done.stderr).splitlines()
+    summary = [line for line in lines if " passed" in line or " failed" in line or " error" in line]
+    failed = sorted(line.split("::", 1)[1].split(" ")[0] for line in lines if line.startswith("FAILED "))
+    guard = [line for line in lines if line.startswith("TA_NONET_GUARD")]
+    return done.returncode, summary[-1] if summary else "(no summary)", failed, guard
+
+
+original_provider = PROVIDER.read_text(encoding="utf-8")
+original_conftest = CONFTEST.read_text(encoding="utf-8")
+report = [f"== UPSTREAM-1208-005 第 2 轮变异抽查，副本 {COPY.name}；每个变异后只跑新测试文件（带离线护栏）"]
+code, summary, failed, guard = run_tests()
+report.append(f"-- 未变异：exit={code} {summary}；护栏：{' | '.join(guard)}")
+assert code == 0 and not failed, "the unmutated candidate must be green first"
+red = 0
+for name, target, apply in MUTATIONS:
+    try:
+        if target == "provider":
+            PROVIDER.write_text(apply(original_provider), encoding="utf-8")
+        else:
+            CONFTEST.write_text(apply(original_conftest), encoding="utf-8")
+    except AssertionError as exc:
+        report.append(f"-- {name}：没有应用上（{exc}）")
+        continue
+    code, summary, failed, guard = run_tests()
+    PROVIDER.write_text(original_provider, encoding="utf-8")
+    CONFTEST.write_text(original_conftest, encoding="utf-8")
+    verdict = "变红" if code != 0 and failed else "没有变红"
+    red += verdict == "变红"
+    report.append(f"-- {name}：{verdict}；exit={code} {summary}；红的用例 {len(failed)} 条，前五条：")
+    report.extend(f"     {item}" for item in failed[:5])
+report.append(f"== 结果：{red}/{len(MUTATIONS)} 个变异变红")
+code, summary, failed, guard = run_tests()
+report.append(f"-- 还原后：exit={code} {summary}")
+assert code == 0 and not failed, "restored candidate must be green"
+OUT.write_text("\n".join(report) + "\n", encoding="utf-8")
+print("\n".join(report))

@@ -1,0 +1,110 @@
+#!/usr/bin/env python
+"""[UPSTREAM-1208-005] mutation spot-check: every mutation of the candidate must turn the new
+test file red. Run on a copy that already holds the candidate; the files are restored after.
+
+usage: mutate_r1.py <copy_root> <out_file>
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+COPY = Path(sys.argv[1]).resolve()
+OUT = Path(sys.argv[2])
+REPO = Path("/Users/maybee/TradingAgents-AShare")
+PY = REPO / ".venv/bin/python"
+GUARD = REPO / "docs/task_runs/DATA-015-R1-20261217-044318/guard"
+PROVIDER = COPY / "tradingagents/dataflows/providers/cn_astock_provider.py"
+CONFTEST = COPY / "tests/conftest.py"
+
+
+def rep(old, new):
+    def apply(src):
+        assert src.count(old) == 1, f"expected one match, found {src.count(old)}: {old[:60]!r}"
+        return src.replace(old, new)
+
+    return apply
+
+
+RESERVE = "_em_next_at = start + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)"
+SEND = "response = (requests.get if session is None else session.get)(url, **kwargs)"
+MUTATIONS = [
+    ("M01 去掉锁", "provider", rep(
+        "    with _em_lock:\n        start = max(now, _em_next_at)\n        " + RESERVE + "\n",
+        "    start = max(now, _em_next_at)\n    " + RESERVE + "\n")),
+    ("M02 抖动范围改成 0 到 0.1", "provider", rep("_EM_JITTER = (0.1, 0.5)", "_EM_JITTER = (0.0, 0.1)")),
+    ("M03 最小间隔改成 0.5", "provider", rep("_EM_MIN_INTERVAL = 1.0", "_EM_MIN_INTERVAL = 0.5")),
+    ("M04 不重试", "provider", rep("_EM_BACKOFF_SECONDS = (2.0, 4.0)", "_EM_BACKOFF_SECONDS = ()")),
+    ("M05 只认 429", "provider", rep("_EM_LIMITED_STATUS = (429, 403)", "_EM_LIMITED_STATUS = (429,)")),
+    ("M06 数据中心那一处改回直连", "provider", rep(
+        "r = _em_get(DATACENTER_URL, params=params,",
+        "r = requests.get(DATACENTER_URL, params=params,")),
+    ("M07 丢掉 proxies 参数", "provider", rep(
+        SEND, "response = (requests.get if session is None else session.get)(url, **{k: v for k, v in kwargs.items() if k != 'proxies'})")),
+    ("M08 重试不再过间隔", "provider", rep(
+        "    while True:\n        _em_wait()\n        " + SEND,
+        "    _em_wait()\n    while True:\n        " + SEND)),
+    ("M09 下一次开始时间按当前时钟算", "provider", rep(RESERVE, "_em_next_at = now + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)")),
+    ("M11 传输异常也重试", "provider", rep(
+        "        " + SEND + "\n",
+        "        try:\n            " + SEND + "\n        except Exception:\n"
+        "            if attempt >= len(_EM_BACKOFF_SECONDS):\n                raise\n"
+        "            _em_sleep(_EM_BACKOFF_SECONDS[attempt])\n            attempt += 1\n            continue\n")),
+    ("M12 严格读状态码", "provider", rep(
+        'getattr(response, "status_code", None) not in _EM_LIMITED_STATUS',
+        "response.status_code not in _EM_LIMITED_STATUS")),
+    ("M13 无视会话", "provider", rep(SEND, "response = requests.get(url, **kwargs)")),
+    ("M14 抖动写死", "provider", rep(RESERVE, "_em_next_at = start + _EM_MIN_INTERVAL + 0.3")),
+    ("M15 去掉 global 声明", "provider", rep(
+        "    global _em_next_at  # assigned below; without this the name would be read as a local\n", "")),
+    ("M16 退避顺序颠倒", "provider", rep("_EM_BACKOFF_SECONDS = (2.0, 4.0)", "_EM_BACKOFF_SECONDS = (4.0, 2.0)")),
+    ("M18 第一次也调一次睡 0 秒", "provider", rep("    if start > now:\n", "    if start >= now:\n")),
+    ("M19 睡眠出厂就接成 time.monotonic", "provider", rep("_em_sleep = time.sleep\n", "_em_sleep = time.monotonic\n")),
+    ("M20 抖动出厂就接成 random.random", "provider", rep("_em_uniform = random.uniform\n", "_em_uniform = random.random\n")),
+    ("M10 去掉测试总装里的夹具", "conftest", lambda src: src[:src.index("\n\n@pytest.fixture(autouse=True)\ndef _em_throttle_does_not_wait(")] + "\n"),
+]
+
+
+def run_tests():
+    env = dict(os.environ, PYTHON=str(PY), PYTHONPYCACHEPREFIX=str(COPY / "pyc"), PYTHONPATH=str(GUARD))
+    done = subprocess.run(
+        ["bash", "scripts/isolated_pytest.sh", "tests/test_upstream_1208_005_em_throttle.py",
+         "-q", "--no-header", "-p", "no:cacheprovider", "-p", "nonet_plugin"],
+        cwd=COPY, env=env, capture_output=True, text=True,
+    )
+    lines = (done.stdout + done.stderr).splitlines()
+    summary = [line for line in lines if " passed" in line or " failed" in line or " error" in line]
+    failed = sorted(line.split("::", 1)[1].split(" ")[0] for line in lines if line.startswith("FAILED "))
+    guard = [line for line in lines if line.startswith("TA_NONET_GUARD")]
+    return done.returncode, summary[-1] if summary else "(no summary)", failed, guard
+
+
+original_provider = PROVIDER.read_text(encoding="utf-8")
+original_conftest = CONFTEST.read_text(encoding="utf-8")
+report = [f"== UPSTREAM-1208-005 变异抽查，副本 {COPY.name}；每个变异后只跑新测试文件（带离线护栏）"]
+code, summary, failed, guard = run_tests()
+report.append(f"-- 未变异：exit={code} {summary}；护栏：{' | '.join(guard)}")
+assert code == 0 and not failed, "the unmutated candidate must be green first"
+red = 0
+for name, target, apply in MUTATIONS:
+    try:
+        if target == "provider":
+            PROVIDER.write_text(apply(original_provider), encoding="utf-8")
+        else:
+            CONFTEST.write_text(apply(original_conftest), encoding="utf-8")
+    except AssertionError as exc:
+        report.append(f"-- {name}：没有应用上（{exc}）")
+        continue
+    code, summary, failed, guard = run_tests()
+    PROVIDER.write_text(original_provider, encoding="utf-8")
+    CONFTEST.write_text(original_conftest, encoding="utf-8")
+    verdict = "变红" if code != 0 and failed else "没有变红"
+    red += verdict == "变红"
+    report.append(f"-- {name}：{verdict}；exit={code} {summary}；红的用例：")
+    report.extend(f"     {item}" for item in failed)
+report.append(f"== 结果：{red}/{len(MUTATIONS)} 个变异变红")
+code, summary, failed, guard = run_tests()
+report.append(f"-- 还原后：exit={code} {summary}")
+assert code == 0 and not failed, "restored candidate must be green"
+OUT.write_text("\n".join(report) + "\n", encoding="utf-8")
+print("\n".join(report))

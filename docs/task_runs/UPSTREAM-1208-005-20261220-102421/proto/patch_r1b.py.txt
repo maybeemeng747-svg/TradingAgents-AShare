@@ -1,0 +1,94 @@
+#!/usr/bin/env python
+"""[UPSTREAM-1208-005] round 1b: two wording fixes in the provider (the worker's reading notes:
+the entry's docstring left out that a retry also takes its turn in the pace; one comment said
+"tests" where it means the pacing tests), plus the one test that runs on the clock and sleep
+the module ships with (every other test replaces them).
+
+usage: patch_r1b.py <repo_root>
+Every replacement is anchored and asserted to match exactly once; nothing is written unless
+all of them match.
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PROVIDER = ROOT / "tradingagents" / "dataflows" / "providers" / "cn_astock_provider.py"
+TESTS = ROOT / "tests" / "test_upstream_1208_005_em_throttle.py"
+
+
+def once(text, old, new):
+    assert text.count(old) == 1, f"expected exactly one match, found {text.count(old)}: {old[:60]!r}"
+    return text.replace(old, new)
+
+
+# ── provider: wording only ──
+src = PROVIDER.read_text(encoding="utf-8")
+src = once(
+    src,
+    '    """Send one Eastmoney request: ``requests.get`` without a session, that session\'s ``get``\n'
+    '    with one. Keyword arguments reach the transport untouched. A 429 or a 403 is asked again\n'
+    '    after ``_EM_BACKOFF_SECONDS``; the response is returned as received — the last one if\n'
+    '    Eastmoney kept refusing — so callers see what they saw before, only later.\n'
+    '    """\n',
+    '    """Send one Eastmoney request: ``requests.get`` without a session, that session\'s ``get``\n'
+    '    with one. Keyword arguments reach the transport untouched. A 429 or a 403 is answered by\n'
+    '    waiting the next of ``_EM_BACKOFF_SECONDS`` and asking again — the ask takes its turn in\n'
+    '    the pace — until the waits run out; the response is returned as received, the last one\n'
+    '    if Eastmoney kept refusing, so callers see what they saw before, only later.\n'
+    '    """\n',
+)
+src = once(
+    src,
+    "_em_clock = time.monotonic  # tests replace the three names below\n",
+    "_em_clock = time.monotonic  # the pacing tests stand in for the three names below\n",
+)
+
+# ── tests: the module's own clock and sleep ──
+tests = TESTS.read_text(encoding="utf-8")
+tests = once(
+    tests,
+    "PROVIDER_FILE = Path(provider.__file__)\n",
+    "PROVIDER_FILE = Path(provider.__file__)\n"
+    "# The module's own clock, sleep and jitter draw, read while this file is collected — before\n"
+    "# conftest has replaced the sleep for any test.\n"
+    "MODULE_CLOCK, MODULE_SLEEP, MODULE_UNIFORM = provider._em_clock, provider._em_sleep, provider._em_uniform\n",
+)
+REAL = '''# ── the clock and sleep the module ships with ──
+
+
+class TestTheRealClock:
+    def test_the_module_waits_on_the_clock_and_sleep_it_ships_with(self, monkeypatch):
+        """Every test above replaces the clock, the sleep or both, so none of them would
+        notice the module being wired to the wrong function. This one uses the names read
+        off the module before conftest touched anything, with the interval cut to 200 ms and
+        the bound set at half of it: what is measured is the time between the pacing decision
+        and the request, which a busy machine can stretch by more than a few milliseconds."""
+        assert MODULE_CLOCK is time.monotonic
+        assert MODULE_SLEEP is time.sleep
+        assert MODULE_UNIFORM is random.uniform
+        monkeypatch.setattr(provider, "_em_clock", MODULE_CLOCK)
+        monkeypatch.setattr(provider, "_em_sleep", MODULE_SLEEP)
+        monkeypatch.setattr(provider, "_em_uniform", MODULE_UNIFORM)
+        monkeypatch.setattr(provider, "_EM_MIN_INTERVAL", 0.2)
+        monkeypatch.setattr(provider, "_EM_JITTER", (0.0, 0.0))
+        starts = []
+        monkeypatch.setattr(
+            provider.requests, "get",
+            lambda url, **kwargs: starts.append(MODULE_CLOCK()) or _response(200),
+        )
+
+        for _ in range(3):
+            provider._em_get(URL)
+
+        gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+        assert len(gaps) == 2
+        assert min(gaps) >= 0.1  # a module that never sleeps lands near zero
+        assert max(gaps) < 5.0
+
+
+'''
+tests = once(tests, "# ── every Eastmoney request goes through the entry ──\n", REAL + "# ── every Eastmoney request goes through the entry ──\n")
+
+PROVIDER.write_text(src, encoding="utf-8")
+TESTS.write_text(tests, encoding="utf-8")
+print(f"patched {PROVIDER.name} ({len(src.splitlines())} lines) and {TESTS.name} ({len(tests.splitlines())} lines)")

@@ -1,0 +1,71 @@
+通过
+
+**修改文件**（两个补丁脚本落盘 + 新测试文件整文件替换，未手改任何内容）：
+- `/Users/maybee/TradingAgents-AShare/tradingagents/dataflows/providers/cn_astock_provider.py`（经 `patch_r2.py` 整块替换节流部分）
+- `/Users/maybee/TradingAgents-AShare/tests/conftest.py`（经 `patch_r2_conftest.py` 把夹具换成虚拟时钟版，既有内容不动）
+- `/Users/maybee/TradingAgents-AShare/tests/test_upstream_1208_005_em_throttle.py`（整文件替换为 84 条的第 2 轮版本）
+
+**第 0 步 `git status --short` 原文**（恰为说明预告的 9 行，HEAD `1b52baa`）
+```
+ M docs/DEVLOG.md
+ M docs/TASKS.md
+ M tests/conftest.py
+ M tradingagents/dataflows/providers/cn_astock_provider.py
+?? docs/reviews/UPSTREAM-1208-005-20261220-r1-independent-review.md
+?? docs/reviews/session-archive-20261207-knowledge-tushare-hairui-status-check.md
+?? docs/reviews/session-archive-20261207-score005a-auto009.md
+?? docs/task_runs/UPSTREAM-1208-005-20261220-102421/
+?? tests/test_upstream_1208_005_em_throttle.py
+```
+
+**第 4 步 `git status --short` 原文**（相对第 0 步无新增路径，同上九行）；`git diff --check` → rc=0、无输出。
+
+**两组 sha256 原文**
+
+四份源文件（mktemp 目录内，与 `round2/patch-sha256.txt` 逐行一致）：
+- `e5d80536faf28743015082dc77aa04dbd31cdf7387a0db5890b27e9319e9d454  patch_r2.py`
+- `b60e140a63513457f33ae93c4f6ef506753aa0b44b8d354fb71ea10ea88a554d  patch_r2_conftest.py`
+- `0399cbcf4dd3a1a7d66f54a169897c9d2f704e6cbbae31c8c18add230fca5f5c  conftest_fixture_r2.py.txt`
+- `94d0af70561ead5089121271036cbddda05accaa91c72d47ac88416bdc681cba  test_r2.py`
+
+三个落盘文件（与 `round2/target-sha256.txt` 逐行一致）：
+- `90be5e2f986e4e1ce84c6274fcb3875eb5b0eb43f78b5cd2314ea4b87229ffd7  tradingagents/dataflows/providers/cn_astock_provider.py`
+- `d7835dfc800bc93ba3814bb0da6a2af638f9ff619f40f2833b7f1517e1149289  tests/conftest.py`
+- `94d0af70561ead5089121271036cbddda05accaa91c72d47ac88416bdc681cba  tests/test_upstream_1208_005_em_throttle.py`
+
+**三批测试的退出码、护栏两行与汇总行原文**
+
+1. 新测试文件：`PYTHONPATH="$G" bash scripts/isolated_pytest.sh tests/test_upstream_1208_005_em_throttle.py -q --no-header -p no:cacheprovider -p nonet_plugin` → rc=0。
+   `TA_NONET_GUARD: effective (connect, connect_ex, create_connection, getaddrinfo replaced)`（第 1 行）
+   `84 passed in 4.41s`
+   `TA_NONET_GUARD: blocked attempts = 0`
+2. 卡的门禁（15 个文件经 xargs）：`xargs env PYTHONPATH="$G" bash scripts/isolated_pytest.sh -q --no-header -p no:cacheprovider -p nonet_plugin -rf < "$RUN/gate-files.txt"` → rc=0。
+   `TA_NONET_GUARD: effective (connect, connect_ex, create_connection, getaddrinfo replaced)`（第 1 行）
+   `884 passed, 2 skipped in 43.25s`
+   `TA_NONET_GUARD: blocked attempts = 28`
+3. 相关回归（58 个文件经 xargs）：`xargs env PYTHONPATH="$G" bash scripts/isolated_pytest.sh -q --no-header -p no:cacheprovider -p nonet_plugin -rf < "$RUN/related-files.txt"` → rc=1（因两条既有失败）。汇总行原文：`2 failed, 3064 passed, 2 skipped in 98.76s (0:01:38)`。护栏两行：
+   `TA_NONET_GUARD: effective (connect, connect_ex, create_connection, getaddrinfo replaced)`（第 1 行）
+   `TA_NONET_GUARD: blocked attempts = 63`（第 444 行）
+   失败清单原文（恰为两条既有用例）：
+   `FAILED tests/test_data025_research_report_sources.py::TestCLI::test_cli_fixture_dry_run`
+   `FAILED tests/test_data027_research_source_smoke.py::TestCLI::test_cli_fixture_dry_run`
+
+**protected 前后原文**：`cmp` → `PROTECTED_IDENTICAL`（逐字节相同，25 行，DIGEST `c3d1ee44545f5f6789e8ad66741f603548760e99e0b9b37fa1f9dd903b824554`，LOGS digest `5f8f9eb4a73e0fa77554b8d6906fb1b8e5d6263a4d0174a95e18aab16f93d2a5`）。
+
+**`git diff --stat` 原文**
+```
+ docs/DEVLOG.md                                     | 15 ++++
+ docs/TASKS.md                                      | 5 +-
+ tests/conftest.py                                  | 22 +++++
+ .../dataflows/providers/cn_astock_provider.py      | 93 +++++++++++++++++++---
+ 4 files changed, 120 insertions(+), 15 deletions(-)
+```
+（`DEVLOG.md`/`TASKS.md` 是第 0 步就存在的主会话改动，非我产物。）已读 provider 的节流块 diff 与两个补丁脚本全文：`_em_wait` 改为循环——锁内重读时钟、`wait <= 0` 才放行并预约下一槽、否则锁外睡 `wait` 后重来；`_em_get` 用 `attempts = len(_EM_BACKOFF_SECONDS) + 1` 的 for 循环，退避用尽后 `raise requests.HTTPError(..., response=response)`；conftest 夹具换成虚拟时钟（睡眠只推进假时钟），conftest 补丁以“夹具标记恰好一次、其前必须是 delta-log 夹具的收尾”双断言截断再拼接。`test_r2.py` 84 条全过（batch 1 实测）。
+
+**读 diff 的疑点清单**：
+1. `_em_get` 现在在拒绝持续时抛 `requests.HTTPError`，`CnAstockProvider` 各方法的 `except Exception` 会把它转成各自的 `*_FAILED` 文案（新用例逐方法钉住）——但 `_eastmoney_datacenter` 这个模块级函数自身没有 try/except，其调用方（融资融券、回购、股东户数等）各自包 except；58 文件回归 3064 passed 说明现状无遗漏。若未来有新调用方忘包 except，异常会向上抛而不是变成失败文案——属未来调用方的约定，非本轮问题。
+2. `_em_wait` 的 docstring 明确写了“放行时刻被节流、放行后发送方自己延迟时，下一发可以跟得比间隔更近”（这是设计取舍并如实写出）；零抖动 `_EM_JITTER=(0,0)` 下 `test_qdate…` 之外无影响。以上均为如实描述，未见逻辑或边界错误。
+
+**未做/未验证/风险**：未跑全量 `tests/`（按说明）；批 3 的 rc=1 是两条预告的既有失败所致；临时目录与 `/tmp` 记录文件已删。
+
+**需要主会话决定**：无。

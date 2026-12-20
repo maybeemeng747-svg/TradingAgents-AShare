@@ -1,0 +1,417 @@
+"""[UPSTREAM-1208-005] em_throttle — every Eastmoney request of cn_astock_provider goes
+through ``_em_get``, which starts them 1.1–1.5 s apart and backs off on a 429 or a 403.
+
+The clock, the sleep and the jitter draw are replaced with fakes here (conftest has already
+made the sleep a no-op for the rest of the suite). No test opens a connection: the
+transport is replaced at ``requests.get``, the seam the provider tests already use.
+"""
+from __future__ import annotations
+
+import ast
+import random
+import time
+from pathlib import Path
+from unittest.mock import MagicMock, call
+
+import pytest
+
+import tradingagents.dataflows.providers.cn_astock_provider as provider
+
+URL = "https://push2.eastmoney.com/api/qt/stock/get"
+REPORTS_URL = "https://reportapi.eastmoney.com/report/list"
+PROVIDER_FILE = Path(provider.__file__)
+
+
+class _Clock:
+    """A clock the test moves: sleeping advances it and records the wait."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.waits: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+def _response(status: int) -> MagicMock:
+    response = MagicMock(name=f"response_{status}")
+    response.status_code = status
+    return response
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    clock = _Clock()
+    monkeypatch.setattr(provider, "_em_next_at", 0.0)
+    monkeypatch.setattr(provider, "_em_clock", clock.monotonic)
+    monkeypatch.setattr(provider, "_em_sleep", clock.sleep)
+    return clock
+
+
+def _transport(monkeypatch, clock: _Clock, answers, calls: list) -> None:
+    """Replace ``requests.get``; ``answers`` is one response or one per call, an Exception
+    being raised. Each call is recorded as (clock time, url, kwargs)."""
+
+    def get(url, **kwargs):
+        calls.append((clock.now, url, kwargs))
+        answer = answers[len(calls) - 1] if isinstance(answers, list) else answers
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(provider.requests, "get", get)
+
+
+# ── the pace ──
+
+
+class TestPace:
+    def test_the_first_request_waits_for_nothing(self, clock, monkeypatch):
+        calls = []
+        _transport(monkeypatch, clock, _response(200), calls)
+
+        provider._em_get(URL)
+
+        assert clock.waits == []
+        assert len(calls) == 1
+
+    @pytest.mark.parametrize("draw", [0.1, 0.3, 0.5])
+    def test_back_to_back_requests_start_one_interval_plus_the_jitter_apart(self, clock, monkeypatch, draw):
+        monkeypatch.setattr(provider, "_em_uniform", lambda low, high: draw)
+        calls = []
+        _transport(monkeypatch, clock, _response(200), calls)
+
+        for _ in range(3):
+            provider._em_get(URL)
+
+        starts = [c[0] for c in calls]
+        gap = 1.0 + draw
+        assert starts == pytest.approx([0.0, gap, 2 * gap])
+        assert clock.waits == pytest.approx([gap, gap])
+
+    def test_every_gap_falls_between_1_1_and_1_5_seconds(self, clock, monkeypatch):
+        monkeypatch.setattr(provider, "_em_uniform", random.uniform)
+        calls = []
+        _transport(monkeypatch, clock, _response(200), calls)
+
+        for _ in range(60):
+            provider._em_get(URL)
+
+        starts = [c[0] for c in calls]
+        gaps = [later - earlier for earlier, later in zip(starts, starts[1:])]
+        assert len(gaps) == 59
+        assert min(gaps) >= 1.1 - 1e-9
+        assert max(gaps) <= 1.5 + 1e-9
+        assert len({round(gap, 6) for gap in gaps}) > 1  # the jitter does vary
+
+    def test_the_jitter_is_drawn_from_the_stated_range(self, clock, monkeypatch):
+        seen = []
+        monkeypatch.setattr(provider, "_em_uniform", lambda low, high: seen.append((low, high)) or 0.3)
+        calls = []
+        _transport(monkeypatch, clock, _response(200), calls)
+
+        provider._em_get(URL)
+
+        assert seen == [(0.1, 0.5)]
+        assert provider._EM_MIN_INTERVAL == 1.0
+        assert provider._EM_JITTER == (0.1, 0.5)
+
+    def test_a_request_that_comes_later_waits_for_nothing(self, clock, monkeypatch):
+        calls = []
+        _transport(monkeypatch, clock, _response(200), calls)
+        provider._em_get(URL)
+        clock.now += 10.0
+
+        provider._em_get(URL)
+
+        assert [c[0] for c in calls] == [0.0, 10.0]
+        assert clock.waits == []
+
+
+# ── threads ──
+
+
+class TestStartsAreHandedOutUnderTheLock:
+    def test_asks_at_the_same_instant_are_given_different_starts(self, monkeypatch):
+        """The clock stands still, so three asks happen at one instant and must still get
+        starts 0.0, 1.3, 2.6: the next start is reckoned from the start just handed out,
+        not from the clock. That is what lets threads that ask together queue instead of
+        colliding."""
+        waits = []
+        monkeypatch.setattr(provider, "_em_next_at", 0.0)
+        monkeypatch.setattr(provider, "_em_clock", lambda: 0.0)
+        monkeypatch.setattr(provider, "_em_sleep", waits.append)
+        monkeypatch.setattr(provider, "_em_uniform", lambda low, high: 0.3)
+
+        for _ in range(3):
+            provider._em_wait()
+
+        assert waits == pytest.approx([1.3, 2.6])
+
+    def test_a_start_is_reserved_with_the_lock_held(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(provider, "_em_next_at", 0.0)
+        monkeypatch.setattr(provider, "_em_clock", lambda: 0.0)
+        monkeypatch.setattr(provider, "_em_sleep", lambda seconds: None)
+
+        def uniform(low, high):
+            seen.append(provider._em_lock.locked())
+            return 0.3
+
+        monkeypatch.setattr(provider, "_em_uniform", uniform)
+        provider._em_wait()
+
+        assert seen == [True]
+
+
+# ── a 429 or a 403 ──
+
+
+class TestBackoff:
+    @pytest.mark.parametrize("status", [429, 403])
+    def test_a_limited_answer_is_asked_again_after_a_backoff(self, clock, monkeypatch, status):
+        refused, answered = _response(status), _response(200)
+        calls = []
+        _transport(monkeypatch, clock, [refused, answered], calls)
+
+        assert provider._em_get(URL) is answered
+
+        assert len(calls) == 2
+        assert clock.waits == pytest.approx([2.0])
+
+    def test_the_backoff_grows_and_the_last_answer_is_returned(self, clock, monkeypatch):
+        answers = [_response(429), _response(429), _response(429)]
+        calls = []
+        _transport(monkeypatch, clock, answers, calls)
+
+        assert provider._em_get(URL) is answers[-1]
+
+        assert len(calls) == 3
+        assert clock.waits == pytest.approx(list(provider._EM_BACKOFF_SECONDS))
+        assert list(provider._EM_BACKOFF_SECONDS) == [2.0, 4.0]
+
+    def test_a_retry_keeps_the_pace_too(self, clock, monkeypatch):
+        monkeypatch.setattr(provider, "_EM_BACKOFF_SECONDS", (0.5,))
+        monkeypatch.setattr(provider, "_em_uniform", lambda low, high: 0.3)
+        calls = []
+        _transport(monkeypatch, clock, [_response(429), _response(200)], calls)
+
+        provider._em_get(URL)
+
+        # first start at 0.0, back-off 0.5 s, and the retry still waits for its 1.3 s slot
+        assert [c[0] for c in calls] == pytest.approx([0.0, 1.3])
+        assert clock.waits == pytest.approx([0.5, 0.8])
+
+    @pytest.mark.parametrize("status", [200, 404, 500, 503])
+    def test_every_other_answer_is_returned_without_asking_again(self, clock, monkeypatch, status):
+        calls = []
+        _transport(monkeypatch, clock, _response(status), calls)
+
+        assert provider._em_get(URL).status_code == status
+
+        assert len(calls) == 1
+        assert clock.waits == []
+
+    def test_an_answer_without_a_status_is_returned_as_received(self, clock, monkeypatch):
+        bare = object()
+        calls = []
+        _transport(monkeypatch, clock, bare, calls)
+
+        assert provider._em_get(URL) is bare
+
+        assert len(calls) == 1
+        assert clock.waits == []
+
+    def test_a_transport_error_is_raised_at_once_and_not_asked_again(self, clock, monkeypatch):
+        calls = []
+        _transport(monkeypatch, clock, ConnectionError("refused"), calls)
+
+        with pytest.raises(ConnectionError, match="refused"):
+            provider._em_get(URL)
+
+        assert len(calls) == 1
+        assert clock.waits == []
+
+
+# ── sessions and arguments ──
+
+
+class TestSessionAndArguments:
+    def test_a_session_request_is_sent_by_that_session_and_paced_the_same(self, clock, monkeypatch):
+        session = MagicMock()
+        session.get.return_value = _response(200)
+        monkeypatch.setattr(provider.requests, "get", MagicMock(side_effect=AssertionError("requests.get used")))
+
+        provider._em_get(REPORTS_URL, session=session, params={"pageNo": "1"}, timeout=30)
+        provider._em_get(REPORTS_URL, session=session, params={"pageNo": "1"}, timeout=30)
+
+        expected = call(REPORTS_URL, params={"pageNo": "1"}, timeout=30)
+        assert session.get.call_args_list == [expected, expected]
+        assert len(clock.waits) == 1
+        assert 1.1 <= clock.waits[0] <= 1.5
+
+    def test_a_session_shown_a_429_is_asked_again_too(self, clock, monkeypatch):
+        session = MagicMock()
+        refused, answered = _response(429), _response(200)
+        session.get.side_effect = [refused, answered]
+        monkeypatch.setattr(provider.requests, "get", MagicMock(side_effect=AssertionError("requests.get used")))
+
+        assert provider._em_get(REPORTS_URL, session=session, timeout=30) is answered
+
+        assert session.get.call_count == 2
+        assert clock.waits == pytest.approx([2.0])
+
+    def test_arguments_reach_the_transport_untouched(self, clock, monkeypatch):
+        calls = []
+        _transport(monkeypatch, clock, _response(200), calls)
+        kwargs = {
+            "params": {"ut": "x"},
+            "headers": {"User-Agent": "ua"},
+            "timeout": 15,
+            "proxies": {"http": None, "https": None},
+        }
+        url = "https://push2ex.eastmoney.com/getTopicZTPool"
+
+        provider._em_get(url, **kwargs)
+
+        assert len(calls) == 1
+        assert calls[0][1] == url
+        assert calls[0][2] == kwargs
+
+
+# ── the provider's own methods ──
+
+
+class TestProviderMethodsGoThroughTheEntry:
+    def test_two_provider_calls_in_a_row_are_paced(self, clock, monkeypatch):
+        calls = []
+        _transport(monkeypatch, clock, _response(200), calls)
+
+        provider.CnAstockProvider().get_zt_pool("2026-12-18")
+        provider.CnAstockProvider().get_hot_stocks()
+
+        assert len(calls) == 2
+        assert len(clock.waits) == 1
+        assert 1.1 <= clock.waits[0] <= 1.5
+
+    def test_a_429_answered_to_a_provider_call_is_asked_again_then_reported_as_before(self, clock, monkeypatch):
+        refused = _response(429)
+        refused.json.side_effect = ValueError("not json")
+        calls = []
+        _transport(monkeypatch, clock, [refused, refused, refused], calls)
+
+        result = provider.CnAstockProvider().get_hot_stocks()
+
+        assert len(calls) == 3
+        assert "HOT_STOCKS_FAILED" in result
+
+
+# ── the rest of the suite ──
+
+
+class TestTheRestOfTheSuiteDoesNotWait:
+    def test_without_a_clock_the_entry_does_not_sleep_for_real(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(provider.requests, "get", lambda url, **kwargs: calls.append(url) or _response(200))
+
+        started = time.monotonic()
+        for _ in range(5):
+            provider._em_get(URL)
+        elapsed = time.monotonic() - started
+
+        assert len(calls) == 5
+        assert elapsed < 1.0  # five paced starts would take at least 4.4 s
+
+
+# ── every Eastmoney request goes through the entry ──
+
+# The one request each of these functions sends straight to the transport, and where it
+# goes: 百度股市通、新浪、财联社、同花顺 — none of them Eastmoney.
+DIRECT_GETS = {
+    "_fetch_kline_baidu": "https://finance.pae.baidu.com/selfselect/getstockquotation",
+    "_sina_financial_report": "https://quotes.sina.cn/cn/api/openapi.php/CompanyFinanceService.getFinanceReport2022",
+    "get_global_news": "https://www.cls.cn/nodeapi/telegraphList",
+    "get_north_flow": "https://data.hexin.cn/market/hsgtApi/method/dayChart/",
+}
+# Every function that asks Eastmoney, and how many requests it sends through the entry.
+ENTRY_CALLS = {
+    "_eastmoney_datacenter": 1,  # 龙虎榜、融资融券、回购、股东户数……都走它
+    "_fetch_kline_em": 1,
+    "_eastmoney_stock_info": 1,
+    "get_news": 1,
+    "get_global_news": 1,
+    "get_individual_fund_flow": 1,
+    "get_board_fund_flow": 1,
+    "get_research_report": 1,
+    "get_ratings": 1,
+    "get_zt_pool": 1,
+    "get_hot_stocks": 1,
+}
+
+
+def _requests_by_function() -> tuple[dict[tuple[str, str], int], dict[str, int]]:
+    """Read the provider file's syntax tree: ({(function, url): requests.get / session.get
+    calls outside the entry}, {function: _em_get calls}). A call's url is the constant it is
+    given, or the constant last assigned to that name above the call (in the function, or at
+    module level); None when neither is found."""
+    tree = ast.parse(PROVIDER_FILE.read_text(encoding="utf-8"))
+    constants: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    direct: dict[tuple[str, str], int] = {}
+    entry: dict[str, int] = {}
+
+    def constant(node, function):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            assigned = constants.get((function, node.id)) or constants.get(("<module>", node.id)) or []
+            above = [value for line, value in assigned if line < node.lineno]
+            if above:
+                return above[-1]
+        return None
+
+    def visit(node, function):
+        if isinstance(node, ast.FunctionDef):
+            function = node.name
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    constants.setdefault((function, target.id), []).append((node.lineno, node.value.value))
+        if isinstance(node, ast.Call):
+            target = node.func
+            sends = (
+                isinstance(target, ast.Attribute) and target.attr == "get"
+                and isinstance(target.value, ast.Name) and target.value.id in {"requests", "session"}
+            )
+            if sends and function != "_em_get":  # inside the entry the transport is called, as it should be
+                url = constant(node.args[0], function) if node.args else None
+                direct[(function, url)] = direct.get((function, url), 0) + 1
+            if isinstance(target, ast.Name) and target.id == "_em_get":
+                entry[function] = entry.get(function, 0) + 1
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(tree, "<module>")
+    return direct, entry
+
+
+def test_the_reader_sees_the_functions_it_makes_claims_about():
+    direct, entry = _requests_by_function()
+
+    assert set(DIRECT_GETS.items()) <= set(direct)
+    assert set(ENTRY_CALLS) <= set(entry)
+
+
+def test_the_only_requests_sent_straight_to_the_transport_are_the_four_listed_ones():
+    direct, _ = _requests_by_function()
+
+    assert direct == {(name, url): 1 for name, url in DIRECT_GETS.items()}
+
+
+def test_every_eastmoney_function_sends_through_the_entry():
+    _, entry = _requests_by_function()
+
+    assert entry == ENTRY_CALLS

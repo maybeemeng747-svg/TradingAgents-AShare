@@ -12,7 +12,9 @@ Data sources (zero third-party data wrapper dependencies):
 
 import json
 import logging
+import random
 import re
+import threading
 import time
 import uuid
 import urllib.request
@@ -61,6 +63,71 @@ def _rate_limit(endpoint_key: str) -> None:
     if wait > 0:
         time.sleep(wait)
     _last_call[endpoint_key] = time.monotonic()
+
+
+# ── Eastmoney pacing ──
+
+# [UPSTREAM-1208-005] em_throttle
+# One pace for every Eastmoney request in this file, whatever the endpoint. The
+# ``_rate_limit`` above only sleeps when the same endpoint is asked twice in a row, so a
+# round of fallbacks walks a dozen endpoints back to back; the figures simonlin v0.2.11
+# cites from the community are a few requests per second. Letting one request through every
+# 1.1–1.5 s stays under them however many threads ask — what that does and does not
+# promise is written on ``_em_wait``.
+_EM_MIN_INTERVAL = 1.0
+_EM_JITTER = (0.1, 0.5)
+# A 429 or a 403 is answered by waiting and asking again, this many times at most.
+_EM_BACKOFF_SECONDS = (2.0, 4.0)
+_EM_LIMITED_STATUS = (429, 403)
+_em_lock = threading.Lock()  # the fetch pool asks from several threads at once
+_em_next_at = 0.0  # monotonic time the next Eastmoney request may be let through
+_em_clock = time.monotonic  # the pacing tests stand in for the three names below
+_em_sleep = time.sleep
+_em_uniform = random.uniform
+
+
+def _em_wait() -> None:
+    """Wait until an Eastmoney request may be let through, and take that moment.
+
+    A request is let through ``_EM_MIN_INTERVAL`` plus a random ``_EM_JITTER`` seconds
+    after the previous one was; one that comes later than that waits for nothing. The
+    clock is read again after every sleep, under the lock, so a thread that wakes early —
+    or finds that others were let through while it slept — waits out the rest instead of
+    joining them. What this spaces is the moment each caller is let through: a thread
+    that is then delayed before it sends sends late, and the next request may follow it
+    sooner than the interval. The lock is held neither while sleeping nor while a request
+    is in flight.
+    """
+    global _em_next_at  # assigned below; without this the name would be read as a local
+    while True:
+        now = _em_clock()
+        with _em_lock:
+            wait = _em_next_at - now
+            if wait <= 0:
+                _em_next_at = now + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)
+                return
+        _em_sleep(wait)
+
+
+def _em_get(url: str, *, session=None, **kwargs) -> "requests.Response":
+    """Send one Eastmoney request: ``requests.get`` without a session, that session's ``get``
+    with one. Keyword arguments reach the transport untouched. A 429 or a 403 is answered by
+    waiting the next of ``_EM_BACKOFF_SECONDS`` and asking again — the ask takes its turn
+    in the pace — until the waits run out. A refusal that persists is raised as
+    ``requests.HTTPError`` with the response attached: callers read the body without
+    looking at the status, and a refusal whose body happens to be JSON would otherwise be
+    reported as "no data". An error from the transport is raised as received, unasked again.
+    """
+    attempts = len(_EM_BACKOFF_SECONDS) + 1
+    for attempt in range(attempts):
+        _em_wait()
+        response = (requests.get if session is None else session.get)(url, **kwargs)
+        status = getattr(response, "status_code", None)
+        if status not in _EM_LIMITED_STATUS:
+            return response
+        if attempt < attempts - 1:
+            _em_sleep(_EM_BACKOFF_SECONDS[attempt])
+    raise requests.HTTPError(f"Eastmoney answered {status} {attempts} times in a row: {url}", response=response)
 
 
 # ── Ticker normalization ──
@@ -118,7 +185,7 @@ def _eastmoney_datacenter(
         "source": "WEB",
         "client": "WEB",
     }
-    r = requests.get(DATACENTER_URL, params=params, headers={"User-Agent": UA}, timeout=15, proxies=NO_PROXY)
+    r = _em_get(DATACENTER_URL, params=params, headers={"User-Agent": UA}, timeout=15, proxies=NO_PROXY)
     d = r.json()
     if d.get("result") and d["result"].get("data"):
         return d["result"]["data"]
@@ -273,7 +340,7 @@ class CnAstockProvider(BaseMarketDataProvider):
             "end": end_date.replace("-", ""),
         }
         headers = {"User-Agent": UA, "Referer": "https://quote.eastmoney.com/"}
-        r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
+        r = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
         d = r.json()
         klines = d.get("data", {}).get("klines", [])
         if not klines:
@@ -519,7 +586,7 @@ class CnAstockProvider(BaseMarketDataProvider):
             "secid": f"{market_code}.{code}",
         }
         headers = {"User-Agent": UA}
-        r = requests.get(url, params=params, headers=headers, timeout=10, proxies=NO_PROXY)
+        r = _em_get(url, params=params, headers=headers, timeout=10, proxies=NO_PROXY)
         d = r.json().get("data", {})
         if not d:
             return {}
@@ -818,7 +885,7 @@ class CnAstockProvider(BaseMarketDataProvider):
             }, separators=(",", ":"))
             params = {"cb": cb, "param": inner_params}
             headers = {"User-Agent": UA, "Referer": "https://so.eastmoney.com/"}
-            r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
+            r = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
 
             text = r.text
             json_str = text[text.index("(") + 1:text.rindex(")")]
@@ -916,7 +983,7 @@ class CnAstockProvider(BaseMarketDataProvider):
                 "req_trace": str(uuid.uuid4()),
             }
             headers = {"User-Agent": UA, "Referer": "https://kuaixun.eastmoney.com/"}
-            r = requests.get(url, params=params, headers=headers, timeout=10, proxies=NO_PROXY)
+            r = _em_get(url, params=params, headers=headers, timeout=10, proxies=NO_PROXY)
             d = r.json()
             for item in d.get("data", {}).get("fastNewsList", []):
                 all_news.append({
@@ -1037,7 +1104,7 @@ class CnAstockProvider(BaseMarketDataProvider):
                 "klt": "101",
             }
             headers = {"User-Agent": UA, "Referer": "https://quote.eastmoney.com/"}
-            r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
+            r = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
             d = r.json()
             klines = d.get("data", {}).get("klines", [])
             if not klines:
@@ -1084,7 +1151,7 @@ class CnAstockProvider(BaseMarketDataProvider):
                 "fields": "f12,f14,f2,f3,f62,f184,f66,f69,f72,f75,f78,f81,f164,f174",
             }
             headers = {"User-Agent": UA, "Referer": "https://quote.eastmoney.com/"}
-            r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
+            r = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
             d = r.json()
             items = d.get("data", {}).get("diff", [])
             if not items:
@@ -1233,9 +1300,9 @@ class CnAstockProvider(BaseMarketDataProvider):
                     "orgCode": "", "code": code, "rcode": "",
                     "p": str(page), "pageNum": str(page), "pageNumber": str(page),
                 }
-                r = session.get(
+                r = _em_get(
                     "https://reportapi.eastmoney.com/report/list",
-                    params=params, timeout=30,
+                    session=session, params=params, timeout=30,
                 )
                 d = r.json()
                 rows = d.get("data") or []
@@ -1296,9 +1363,9 @@ class CnAstockProvider(BaseMarketDataProvider):
                     "orgCode": "", "code": code, "rcode": "",
                     "p": str(page), "pageNum": str(page), "pageNumber": str(page),
                 }
-                r = session.get(
+                r = _em_get(
                     "https://reportapi.eastmoney.com/report/list",
-                    params=params, timeout=30,
+                    session=session, params=params, timeout=30,
                 )
                 d = r.json()
                 rows = d.get("data") or []
@@ -1528,7 +1595,7 @@ class CnAstockProvider(BaseMarketDataProvider):
                 "date": asked.strftime("%Y%m%d"),
             }
             headers = {"User-Agent": UA, "Referer": "https://quote.eastmoney.com/"}
-            r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
+            r = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
             d = r.json()
             rc = d.get("rc") if isinstance(d, dict) else None
             data = d.get("data") if isinstance(d, dict) else None
@@ -1636,7 +1703,7 @@ class CnAstockProvider(BaseMarketDataProvider):
                 "ut": "b339539b309c025e262b08e3f6d85183",
             }
             headers = {"User-Agent": UA, "Referer": "https://quote.eastmoney.com/"}
-            resp = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
+            resp = _em_get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)
             body = resp.json()
             items = body.get("data", {}).get("diff", [])
             if not items:

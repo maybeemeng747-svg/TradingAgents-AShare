@@ -1,0 +1,30 @@
+#!/bin/bash
+# UPSTREAM-1208-005 入库前的暂存与核对（独立复审 PASS 之后才跑）。只暂存、不提交。
+# usage: land_r2.sh <review report round tag, e.g. r2>
+set -eu
+cd /Users/maybee/TradingAgents-AShare
+TAG="$1"
+RUN=docs/task_runs/UPSTREAM-1208-005-20261220-102421
+CODE="tradingagents/dataflows/providers/cn_astock_provider.py tests/conftest.py tests/test_upstream_1208_005_em_throttle.py"
+R1=docs/reviews/UPSTREAM-1208-005-20261220-r1-independent-review.md
+R2="docs/reviews/UPSTREAM-1208-005-20261220-$TAG-independent-review.md"
+
+echo "HEAD=$(git rev-parse --short HEAD)"
+test "$(git diff --cached --name-only | wc -l | tr -d ' ')" = 0 || { echo "staging area is not empty"; exit 2; }
+.venv/bin/python scripts/subagent_guard.py protected > "$RUN/protected-before-landing.txt" 2>&1
+cmp "$RUN/protected-before-review-r2.txt" "$RUN/protected-before-landing.txt" && echo "protected unchanged since review"
+.venv/bin/python scripts/subagent_guard.py scope --against "$RUN/scope-before-review-r2.txt" -- $CODE | tail -1
+
+git add -- $CODE docs/TASKS.md docs/DEVLOG.md "$R1" "$R2"
+git add -- "$RUN"
+
+ARGS=(--allow-extra docs/TASKS.md --allow-extra docs/DEVLOG.md --allow-extra "$R1" --allow-extra "$R2")
+while IFS= read -r f; do ARGS+=(--allow-extra "$f"); done < <(git diff --cached --name-only -- "$RUN")
+.venv/bin/python scripts/subagent_guard.py index --against "$RUN/scope-before-review-r2.txt" "${ARGS[@]}" -- $CODE > "$RUN/index-guard-$TAG.txt" 2>&1
+echo "index_guard_exit=$?"
+echo "allow-extra args: $((${#ARGS[@]} / 2))"
+tail -2 "$RUN/index-guard-$TAG.txt"
+git add -- "$RUN/index-guard-$TAG.txt"
+git diff --cached --check && echo "cached diff --check clean"
+git diff --cached --stat | tail -1
+git diff --cached --name-only | grep -v "^$RUN/"

@@ -1,0 +1,140 @@
+#!/usr/bin/env python
+"""[UPSTREAM-1208-005] em_throttle — turn the Eastmoney requests of cn_astock_provider.py
+into calls on one entry, ``_em_get``.
+
+usage: patch_proto_r1.py <repo_root>
+
+Every replacement is anchored and asserted to match exactly once; nothing is written unless
+all of them match (a half-applied file is impossible).
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve()
+PROVIDER = ROOT / "tradingagents" / "dataflows" / "providers" / "cn_astock_provider.py"
+
+src = PROVIDER.read_text(encoding="utf-8")
+
+
+def once(text: str, old: str, new: str) -> str:
+    assert text.count(old) == 1, f"expected exactly one match, found {text.count(old)}: {old[:70]!r}"
+    return text.replace(old, new)
+
+
+def in_function(text: str, name: str, old: str, new: str) -> str:
+    """Replace ``old`` inside the body of ``def <name>`` only (methods are indented four)."""
+    head = re.search(r"^( *)def " + re.escape(name) + r"\(", text, flags=re.M)
+    assert head, f"no def {name}"
+    pad = head.group(1)
+    line_end = text.index("\n", head.end())
+    tail = text[line_end:]  # from the next line, so "^" only means a real line start
+    end = re.search(r"^(?:" + pad + r"def |" + pad + r"class |(?=\S))", tail, flags=re.M)
+    stop = line_end + (end.start() if end else len(tail))
+    body = text[head.start():stop]
+    assert body.count(old) == 1, f"{name}: expected exactly one match, found {body.count(old)}: {old[:70]!r}"
+    return text[:head.start()] + body.replace(old, new) + text[stop:]
+
+
+# ── imports ──
+src = once(src, "import re\nimport time\nimport uuid\n", "import random\nimport re\nimport threading\nimport time\nimport uuid\n")
+
+# ── the pace and the entry, right after the per-endpoint limiter ──
+ENTRY = '''# ── Eastmoney pacing ──
+
+# [UPSTREAM-1208-005] em_throttle
+# One pace for every Eastmoney request in this file, whatever the endpoint. The
+# ``_rate_limit`` above only sleeps when the same endpoint is asked twice in a row, so a
+# round of fallbacks walks a dozen endpoints back to back; the figures simonlin v0.2.11
+# cites from the community are a few requests per second. One request every 1.1–1.5 s
+# stays under them however many threads ask.
+_EM_MIN_INTERVAL = 1.0
+_EM_JITTER = (0.1, 0.5)
+# A 429 or a 403 is answered by waiting and asking again, this many times at most.
+_EM_BACKOFF_SECONDS = (2.0, 4.0)
+_EM_LIMITED_STATUS = (429, 403)
+_em_lock = threading.Lock()  # the fetch pool asks from several threads at once
+_em_next_at = 0.0  # monotonic time the next Eastmoney request may start
+_em_clock = time.monotonic  # tests replace the three names below
+_em_sleep = time.sleep
+_em_uniform = random.uniform
+
+
+def _em_wait() -> None:
+    """Sleep until an Eastmoney request may start, and reserve that start for the caller.
+
+    Each request starts at least ``_EM_MIN_INTERVAL`` plus a random ``_EM_JITTER`` seconds
+    after the previous one; one that comes later than that waits for nothing. Starts are
+    handed out under the lock and slept for outside it, so threads queue without the lock
+    being held while they wait.
+    """
+    global _em_next_at  # assigned below; without this the name would be read as a local
+    now = _em_clock()
+    with _em_lock:
+        start = max(now, _em_next_at)
+        _em_next_at = start + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)
+    if start > now:
+        _em_sleep(start - now)
+
+
+def _em_get(url: str, *, session=None, **kwargs) -> "requests.Response":
+    """Send one Eastmoney request: ``requests.get`` without a session, that session's ``get``
+    with one. Keyword arguments reach the transport untouched. A 429 or a 403 is asked again
+    after ``_EM_BACKOFF_SECONDS``; the response is returned as received — the last one if
+    Eastmoney kept refusing — so callers see what they saw before, only later.
+    """
+    attempt = 0
+    while True:
+        _em_wait()
+        response = (requests.get if session is None else session.get)(url, **kwargs)
+        if getattr(response, "status_code", None) not in _EM_LIMITED_STATUS:
+            return response
+        if attempt >= len(_EM_BACKOFF_SECONDS):
+            return response
+        _em_sleep(_EM_BACKOFF_SECONDS[attempt])
+        attempt += 1
+
+
+'''
+src = once(src, "# ── Ticker normalization ──\n", ENTRY + "# ── Ticker normalization ──\n")
+
+# ── the eleven Eastmoney call sites ──
+GET15 = "r = requests.get(url, params=params, headers=headers, timeout=15, proxies=NO_PROXY)"
+GET10 = "r = requests.get(url, params=params, headers=headers, timeout=10, proxies=NO_PROXY)"
+
+src = once(
+    src,
+    '    r = requests.get(DATACENTER_URL, params=params, headers={"User-Agent": UA}, timeout=15, proxies=NO_PROXY)\n',
+    '    r = _em_get(DATACENTER_URL, params=params, headers={"User-Agent": UA}, timeout=15, proxies=NO_PROXY)\n',
+)
+src = in_function(src, "_fetch_kline_em", GET15, GET15.replace("requests.get", "_em_get"))
+src = in_function(src, "_eastmoney_stock_info", GET10, GET10.replace("requests.get", "_em_get"))
+src = in_function(src, "get_news", GET15, GET15.replace("requests.get", "_em_get"))
+src = in_function(
+    src, "get_global_news",
+    '"Referer": "https://kuaixun.eastmoney.com/"}\n            ' + GET10,
+    '"Referer": "https://kuaixun.eastmoney.com/"}\n            ' + GET10.replace("requests.get", "_em_get"),
+)
+src = in_function(src, "get_individual_fund_flow", GET15, GET15.replace("requests.get", "_em_get"))
+src = in_function(src, "get_board_fund_flow", GET15, GET15.replace("requests.get", "_em_get"))
+src = in_function(src, "get_zt_pool", GET15, GET15.replace("requests.get", "_em_get"))
+src = in_function(
+    src, "get_hot_stocks",
+    GET15.replace("r = ", "resp = "),
+    GET15.replace("r = ", "resp = ").replace("requests.get", "_em_get"),
+)
+for name in ("get_research_report", "get_ratings"):
+    src = in_function(
+        src, name,
+        '                r = session.get(\n'
+        '                    "https://reportapi.eastmoney.com/report/list",\n'
+        '                    params=params, timeout=30,\n',
+        '                r = _em_get(\n'
+        '                    "https://reportapi.eastmoney.com/report/list",\n'
+        '                    session=session, params=params, timeout=30,\n',
+    )
+
+left = [m.group(0) for m in re.finditer(r"requests\.(get|post)\(", src)]
+assert len(left) == 5, left  # baidu, sina, cls on requests.get; cninfo on requests.post; the entry itself
+PROVIDER.write_text(src, encoding="utf-8")
+print(f"patched {PROVIDER} ({len(src.splitlines())} lines)")
