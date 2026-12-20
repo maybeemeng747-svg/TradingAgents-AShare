@@ -1,0 +1,29 @@
+#!/bin/bash
+# UPSTREAM-1208-005-R2 候选的全量对照：仓库外副本（git archive HEAD 干净导出加候选文件），两层断网——
+# pytest 插件 nonet_plugin（主进程）加系统 sandbox-exec 禁网（连子解释器一起管）。不碰工作树。
+# usage: full_proto.sh <copy_root> <out_file>
+set -u
+COPY="$1"; OUT="$2"
+REPO=/Users/maybee/TradingAgents-AShare
+PY="$REPO/.venv/bin/python"
+cd "$COPY" || exit 2
+echo '(version 1)(allow default)(deny network*)' > "$COPY/nonet.sb"
+{
+  echo "== 全量，两层断网（-p nonet_plugin 加 sandbox-exec 禁网）；副本 $(basename "$COPY")；开始 $(date '+%F %T %z')"
+  echo "== 沙箱自检：对 127.0.0.1:8000 建连应当被拒"
+  /usr/bin/sandbox-exec -f "$COPY/nonet.sb" "$PY" -c '
+import socket
+try:
+    socket.create_connection(("127.0.0.1", 8000), timeout=2).close()
+    print("SANDBOX-NOT-EFFECTIVE: connected")
+except Exception as exc:
+    print("sandbox ok:", type(exc).__name__, exc)
+' 2>&1
+  echo "== 副本里的包路径"
+  "$PY" -c 'import tradingagents; print(list(tradingagents.__path__))' 2>&1
+  echo "== 全量"
+  PYTHON="$PY" PYTHONPYCACHEPREFIX="$COPY/pyc" /usr/bin/sandbox-exec -f "$COPY/nonet.sb" /bin/bash -c \
+    'PYTHONPATH=docs/task_runs/DATA-015-R1-20261217-044318/guard bash scripts/isolated_pytest.sh tests -q --no-header -p no:cacheprovider -p nonet_plugin -rf' 2>&1
+  echo "== 结束 $(date '+%F %T %z')"
+} > "$OUT" 2>&1
+grep -E 'TA_NONET_GUARD|passed|failed' "$OUT" | cut -c1-200

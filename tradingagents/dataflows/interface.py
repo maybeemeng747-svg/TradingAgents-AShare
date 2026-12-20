@@ -111,6 +111,23 @@ def _trace(msg: str) -> None:
         print(f"[provider-trace] {msg}", flush=True)
 
 
+# [UPSTREAM-1208-005-R2] failure_texts_recognized
+# cn_astock hands these back as plain strings when a source fails. Its other failure
+# texts carry a [..]_FAILED marker and the other providers raise instead, so the router
+# used to take these eight for data. Listed in both tables below: they send the router on
+# to the next vendor, and when the whole chain has failed the last one is handed back so
+# the caller keeps the reason (DataCollector._infer_source_status knows them too).
+CN_ASTOCK_FAILURE_TEXTS = (
+    "Balance sheet unavailable for ",
+    "Cashflow unavailable for ",
+    "Income statement unavailable for ",
+    "News unavailable for ",
+    "Global news unavailable: ",
+    "Insider transactions unavailable for ",
+    "Announcements unavailable for ",
+    "cn_astock failed to fetch K-line for ",
+)
+
 _FAILURE_RESULT_PATTERNS = (
     "数据获取失败",
     "ProxyError",
@@ -128,7 +145,7 @@ _FAILURE_RESULT_PATTERNS = (
     "RATINGS_FAILED",
     "FUND_FLOW_FAILED",
     "MARGIN_FAILED",
-)
+) + CN_ASTOCK_FAILURE_TEXTS
 
 _STRUCTURED_FAILURE_MARKERS = (
     "[G-007] LHB_FAILED",
@@ -137,7 +154,8 @@ _STRUCTURED_FAILURE_MARKERS = (
     "[DATA-013] BUYBACK_FAILED",
     "[DATA-024] FUND_FLOW_FAILED",
     "[DATA-010] MARGIN_FAILED",
-)
+    "[DATA-015] ZT_POOL_FAILED",
+) + CN_ASTOCK_FAILURE_TEXTS  # listed sentences too: handed back, the caller keeps the reason
 
 _DEGRADED_RESULT_MARKERS = (
     "[DATA-024] FUND_FLOW_AGGREGATE_HAS_DATA",

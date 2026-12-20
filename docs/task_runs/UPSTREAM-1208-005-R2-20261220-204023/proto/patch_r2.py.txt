@@ -1,0 +1,76 @@
+"""[UPSTREAM-1208-005-R2] 第 2 轮候选的源码补丁——在第 1 轮候选的状态上打（仓库外副本，或已落了第 1 轮候选的工作树）。
+
+用法：python patch_r2.py <根目录>
+每处锚点必须恰好出现一次，否则断言失败、不写任何文件。对应第 1 轮复审的 P2（健康检查）与 P3
+（去空白后匹配、另一张失败清单）。
+"""
+import pathlib
+import sys
+
+ROOT = pathlib.Path(sys.argv[1])
+
+EDITS = [
+    # P3: the snapshot strips the text before it reads it; an entry ends with a space.
+    (
+        "tradingagents/graph/data_collector.py",
+        '                or any(text in val for text in CN_ASTOCK_FAILURE_TEXTS)\n',
+        '                # the text as the router reads it, not stripped: entries end with a space\n'
+        '                or any(text in raw_value for text in CN_ASTOCK_FAILURE_TEXTS)\n',
+    ),
+    # P2: a failure text handed back by the router is a failed check, not an OK one.
+    (
+        "tradingagents/dataflows/health_check.py",
+        "from .interface import route_to_vendor, _registry, get_vendor, _resolve_vendor_chain, TOOLS_CATEGORIES\n",
+        "from .interface import (\n"
+        "    route_to_vendor,\n"
+        "    _registry,\n"
+        "    get_vendor,\n"
+        "    _resolve_vendor_chain,\n"
+        "    TOOLS_CATEGORIES,\n"
+        "    _is_failure_result,\n"
+        ")\n",
+    ),
+    (
+        "tradingagents/dataflows/health_check.py",
+        '            check.stale_reason = "empty_or_minimal_response"\n'
+        '        elif isinstance(result, str):\n',
+        '            check.stale_reason = "empty_or_minimal_response"\n'
+        '        elif isinstance(result, str) and _is_failure_result(result):\n'
+        '            # [UPSTREAM-1208-005-R2] failure_texts_recognized: the router hands a vendor\'s\n'
+        '            # failure text back when the whole chain has failed. Nobody hit, so the vendor\n'
+        '            # stays the first of the chain, as when every vendor raised.\n'
+        '            check.status = STATUS_FAILED\n'
+        '            check.error = "failure_string_detected"\n'
+        '        elif isinstance(result, str):\n',
+    ),
+    # P3: the freshness report keeps a failure list of its own.
+    (
+        "tradingagents/dataflows/source_freshness_report.py",
+        "    get_sources_for_type,\n)\n",
+        "    get_sources_for_type,\n)\n"
+        "from .interface import CN_ASTOCK_FAILURE_TEXTS  # [UPSTREAM-1208-005-R2] failure_texts_recognized\n",
+    ),
+    (
+        "tradingagents/dataflows/source_freshness_report.py",
+        '    "HTTPError", "JSONDecodeError",\n]\n',
+        '    "HTTPError", "JSONDecodeError",\n'
+        '    *CN_ASTOCK_FAILURE_TEXTS,  # what cn_astock hands back when a source fails\n'
+        ']\n',
+    ),
+]
+
+
+def main() -> None:
+    pending = {}
+    for rel, old, new in EDITS:
+        text = pending.get(rel) or (ROOT / rel).read_text(encoding="utf-8")
+        count = text.count(old)
+        assert count == 1, f"{rel}: anchor found {count} times: {old[:70]!r}"
+        pending[rel] = text.replace(old, new)
+    for rel, text in pending.items():
+        (ROOT / rel).write_text(text, encoding="utf-8")
+        print("patched", rel)
+
+
+if __name__ == "__main__":
+    main()

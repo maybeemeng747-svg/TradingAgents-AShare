@@ -1,0 +1,60 @@
+UPSTREAM-1208-005-R2 落地完成，按说明第四节如实回报（不下结论）。
+
+**第 0 步命令与输出**：`git status --short --branch` → 退出码 0
+```
+## local/tradingagents-custom...myfork/local/tradingagents-custom
+ M docs/TASKS.md
+?? docs/reviews/session-archive-20261207-knowledge-tushare-hairui-status-check.md
+?? docs/reviews/session-archive-20261207-score005a-auto009.md
+?? docs/task_runs/UPSTREAM-1208-005-R2-20261220-204023/
+```
+（分支行无 ahead/behind；HEAD 为 `b39bc7c`，与说明预期逐项一致。）
+
+**第 1 步指纹原文**：`cp` 两份文本 + `shasum -a 256` → 退出码 0
+```
+adf4390adf823b7c2f6c5ccabff36a4fe2505cc35ffcd9647d4e987a369e93a2  …/patch.py
+f27abefdba55a88b6fa2412b0238605cd62c730d9485332cb33641062184ab64  …/test_new.py
+```
+与说明预期一致。
+
+**第 2 步**：`.venv/bin/python scripts/subagent_guard.py protected > protected-before.txt` → 退出码 0。
+
+**第 3 步**：`.venv/bin/python patch.py /Users/maybee/TradingAgents-AShare` → 退出码 0，输出 `patched tradingagents/dataflows/interface.py`、`patched tradingagents/graph/data_collector.py`；`cp test_new.py …` → 退出码 0。三文件指纹原文（与 `round1/target-sha256.txt` 逐行一致）：
+```
+967a64a731767cd988bdc62f6820654d8807ef8490961f22ef1242c13c754417  tradingagents/dataflows/interface.py
+4af97a5dfb1ad02eeaa3d9a467515eb525a24acd50f200863c8c9180ea7b341a  tradingagents/graph/data_collector.py
+f27abefdba55a88b6fa2412b0238605cd62c730d9485332cb33641062184ab64  tests/test_upstream_1208_005_r2_failure_texts.py
+```
+
+**第 4–5 步**：`git status --short` 相对第 0 步恰多出三条（` M tradingagents/dataflows/interface.py`、` M tradingagents/graph/data_collector.py`、`?? tests/test_upstream_1208_005_r2_failure_texts.py`）；`git diff --check` → 退出码 0、无输出。
+
+**第 6 步两批测试**（`export PYTHONPATH=docs/task_runs/DATA-015-R1-20261217-044318/guard`，未并发）：
+
+- 第一批：`scripts/isolated_pytest.sh tests/test_upstream_1208_005_r2_failure_texts.py tests/test_data_p0_fund_route.py tests/test_data_collection_completion.py -q --tb=short -p nonet_plugin` → 退出码 0。护栏两行原文：
+  - `TA_NONET_GUARD: effective (connect, connect_ex, create_connection, getaddrinfo replaced)`
+  - `TA_NONET_GUARD: blocked attempts = 1`
+  汇总行原文：`109 passed in 2.46s`。无失败。
+- 第二批：`xargs scripts/isolated_pytest.sh -q --tb=line -p nonet_plugin < …/related-files.txt`（47 个文件）→ 退出码 1。护栏两行原文：
+  - `TA_NONET_GUARD: effective (connect, connect_ex, create_connection, getaddrinfo replaced)`
+  - `TA_NONET_GUARD: blocked attempts = 37`
+  汇总行原文：`2 failed, 2474 passed in 39.49s`。失败清单原文（恰为说明预告的两条既有失败）：
+  - `FAILED tests/test_data027_research_source_smoke.py::TestCLI::test_cli_fixture_dry_run`（--tb=line 原文：`…/test_data027_research_source_smoke.py::TestCLI::test_cli_fixture_dry_run: AssertionError: assert 'MISSING' == 'EXPIRED'`）
+  - `FAILED tests/test_trading_graph_multi_horizon.py::test_graph_setup_wires_market_analyst_without_name_errors`（--tb=line 原文：`…/test_trading_graph_multi_horizon.py::test_graph_setup_wires_market_analyst_without_name_errors: KeyError: 'create_fundamentals_integrity_gate'`）
+  与说明预告一致（干净 HEAD 上同样失败，未去修）。
+
+**第 7 步**：`protected` 测试后快照 → 退出码 0；`cmp protected-before protected-after` → 退出码 0、无输出，**逐字节相同**（DIGEST 均为 `184ddce5ba44ec700c632c2d9ea1f215b2af29b614497ad4c0845977e3daa4fc`，LOGS digest `5f8f9eb4…`）。两份快照原文各 25 行，内容一致（含 `tradingagents.db-shm`/`-wal` 的 SIZE/MTIME 在前后两次读取中也相同）。
+
+**最后的 `git status --short` 原文**
+```
+ M docs/TASKS.md
+ M tradingagents/dataflows/interface.py
+ M tradingagents/graph/data_collector.py
+?? docs/reviews/session-archive-20261207-knowledge-tushare-hairui-status-check.md
+?? docs/reviews/session-archive-20261207-score005a-auto009.md
+?? docs/task_runs/UPSTREAM-1208-005-R2-20261220-204023/
+?? tests/test_upstream_1208_005_r2_failure_texts.py
+```
+
+**注意到的异常（有一处，是我的执行失误，与候选代码无关）**：第二批第一次运行时，我在前一条命令里 `export PYTHONPATH`，而 Bash 工具的两次调用之间 shell 状态不保留，导致 `xargs` 那条没有带 `PYTHONPATH`，pytest 在导入 `-p nonet_plugin` 时即报 `ModuleNotFoundError: No module named 'nonet_plugin'` 退出（rc=2 类失败，发生在收集任何测试之前，**没有任何测试在无护栏状态下执行**）。我随后在同一条命令内联 `PYTHONPATH=…` 重跑第二批，上文的护栏两行与汇总行来自这次有效运行。除此之外没有发现与说明不符之处；补丁脚本 `patch.py` 全文已读——5 处锚定替换（interface.py 三处、data_collector.py 两处），每处断言恰好匹配一次、任一不匹配整体不写，内容与说明的登记两张清单、证据快照认八句文案的口径一致。
+
+**未做/未验证/风险**：未跑全量 `tests/`；两条既有失败未深究；`--tb=short` 的失败明细只对第二批适用（本批无失败，故未用到）；临时目录与 `/tmp` 记录文件已删。

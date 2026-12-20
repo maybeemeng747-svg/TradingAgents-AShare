@@ -1,0 +1,128 @@
+diff --git a/tradingagents/dataflows/health_check.py b/tradingagents/dataflows/health_check.py
+index a5955f7..208f4b1 100644
+--- a/tradingagents/dataflows/health_check.py
++++ b/tradingagents/dataflows/health_check.py
+@@ -21,7 +21,14 @@ from dataclasses import dataclass, field
+ from datetime import datetime, timedelta
+ from typing import Any, Callable, Dict, List, Optional
+
+-from .interface import route_to_vendor, _registry, get_vendor, _resolve_vendor_chain, TOOLS_CATEGORIES
++from .interface import (
++    route_to_vendor,
++    _registry,
++    get_vendor,
++    _resolve_vendor_chain,
++    TOOLS_CATEGORIES,
++    _is_failure_result,
++)
+
+ # ── Constants ──────────────────────────────────────────────────────────
+
+@@ -206,6 +213,12 @@ def _probe_endpoint(
+             check.status = STATUS_STALE
+             check.is_stale = True
+             check.stale_reason = "empty_or_minimal_response"
++        elif isinstance(result, str) and _is_failure_result(result):
++            # [UPSTREAM-1208-005-R2] failure_texts_recognized: the router hands a vendor's
++            # failure text back when the whole chain has failed. Nobody hit, so the vendor
++            # stays the first of the chain, as when every vendor raised.
++            check.status = STATUS_FAILED
++            check.error = "failure_string_detected"
+         elif isinstance(result, str):
+             lines = [l for l in result.strip().split("\n") if l.strip() and not l.startswith("#")]
+             check.record_count = max(0, len(lines) - 1)
+diff --git a/tradingagents/dataflows/interface.py b/tradingagents/dataflows/interface.py
+index c20ce1d..6b2c2b2 100644
+--- a/tradingagents/dataflows/interface.py
++++ b/tradingagents/dataflows/interface.py
+@@ -111,6 +111,23 @@ def _trace(msg: str) -> None:
+         print(f"[provider-trace] {msg}", flush=True)
+
+
++# [UPSTREAM-1208-005-R2] failure_texts_recognized
++# cn_astock hands these back as plain strings when a source fails. Its other failure
++# texts carry a [..]_FAILED marker and the other providers raise instead, so the router
++# used to take these eight for data. Listed in both tables below: they send the router on
++# to the next vendor, and when the whole chain has failed the last one is handed back so
++# the caller keeps the reason (DataCollector._infer_source_status knows them too).
++CN_ASTOCK_FAILURE_TEXTS = (
++    "Balance sheet unavailable for ",
++    "Cashflow unavailable for ",
++    "Income statement unavailable for ",
++    "News unavailable for ",
++    "Global news unavailable: ",
++    "Insider transactions unavailable for ",
++    "Announcements unavailable for ",
++    "cn_astock failed to fetch K-line for ",
++)
++
+ _FAILURE_RESULT_PATTERNS = (
+     "数据获取失败",
+     "ProxyError",
+@@ -128,7 +145,7 @@ _FAILURE_RESULT_PATTERNS = (
+     "RATINGS_FAILED",
+     "FUND_FLOW_FAILED",
+     "MARGIN_FAILED",
+-)
++) + CN_ASTOCK_FAILURE_TEXTS
+
+ _STRUCTURED_FAILURE_MARKERS = (
+     "[G-007] LHB_FAILED",
+@@ -137,7 +154,8 @@ _STRUCTURED_FAILURE_MARKERS = (
+     "[DATA-013] BUYBACK_FAILED",
+     "[DATA-024] FUND_FLOW_FAILED",
+     "[DATA-010] MARGIN_FAILED",
+-)
++    "[DATA-015] ZT_POOL_FAILED",
++) + CN_ASTOCK_FAILURE_TEXTS  # listed sentences too: handed back, the caller keeps the reason
+
+ _DEGRADED_RESULT_MARKERS = (
+     "[DATA-024] FUND_FLOW_AGGREGATE_HAS_DATA",
+diff --git a/tradingagents/dataflows/source_freshness_report.py b/tradingagents/dataflows/source_freshness_report.py
+index b15655c..120dd03 100644
+--- a/tradingagents/dataflows/source_freshness_report.py
++++ b/tradingagents/dataflows/source_freshness_report.py
+@@ -42,6 +42,7 @@ from .source_catalog import (
+     get_primary_source,
+     get_sources_for_type,
+ )
++from .interface import CN_ASTOCK_FAILURE_TEXTS  # [UPSTREAM-1208-005-R2] failure_texts_recognized
+
+
+ # ── 6-State Health Classification ─────────────────────────────────────
+@@ -89,6 +90,7 @@ _FAILURE_PATTERNS = [
+     "TimeoutError", "Max retries exceeded", "Unable to connect",
+     "SSLError", "Connection refused", "Read timed out",
+     "HTTPError", "JSONDecodeError",
++    *CN_ASTOCK_FAILURE_TEXTS,  # what cn_astock hands back when a source fails
+ ]
+
+ _NORMAL_NO_DATA_PATTERNS = [
+diff --git a/tradingagents/graph/data_collector.py b/tradingagents/graph/data_collector.py
+index 8062151..e0ecbef 100644
+--- a/tradingagents/graph/data_collector.py
++++ b/tradingagents/graph/data_collector.py
+@@ -38,6 +38,7 @@ from tradingagents.agents.utils.agent_utils import (
+     get_buybacks,  # [DATA-013A] buyback_collector_wiring
+ )
+ from tradingagents.dataflows.interface import (  # [N-003] cn_astock_raw_evidence
++    CN_ASTOCK_FAILURE_TEXTS,
+     clear_current_thread_hit_vendor,
+     get_current_thread_hit_vendor,
+     get_last_hit_vendor,
+@@ -1232,7 +1233,14 @@ class DataCollector:
+                 return "HAS_DATA"
+             if "No announcements found" in val or "未查询到公告" in val:
+                 return "NORMAL_NO_DATA"
+-            if "获取失败" in val or "不可用" in val or "error" in val.lower():
++            # [UPSTREAM-1208-005-R2] failure_texts_recognized
++            if (
++                "获取失败" in val
++                or "不可用" in val
++                or "error" in val.lower()
++                # the text as the router reads it, not stripped: entries end with a space
++                or any(text in raw_value for text in CN_ASTOCK_FAILURE_TEXTS)
++            ):
+                 return "FAILED"
+             if val.startswith("N/A") or val == "VPA 数据不足" or val == "VPA 计算失败":
+                 return "NORMAL_NO_DATA"

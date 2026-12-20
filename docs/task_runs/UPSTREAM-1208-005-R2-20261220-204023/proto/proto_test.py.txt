@@ -1,0 +1,149 @@
+"""[UPSTREAM-1208-005-R2] 主会话原型用例——只在仓库外副本里跑，不是交付的测试文件。"""
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from tradingagents.dataflows import interface
+from tradingagents.dataflows.interface import (
+    CN_ASTOCK_FAILURE_TEXTS,
+    _FAILURE_RESULT_PATTERNS,
+    _STRUCTURED_FAILURE_MARKERS,
+    _is_failure_result,
+    route_to_vendor,
+)
+from tradingagents.dataflows.interface import _last_hit_vendor
+from tradingagents.dataflows.providers import cn_astock_provider as prov
+from tradingagents.graph.data_collector import DataCollector
+
+
+class Refused(Exception):
+    """Name carries neither “error” nor “timeout”: the old “error” rule must not be what classifies."""
+
+
+def _boom(*args, **kwargs):
+    raise Refused("connection was reset")
+
+
+# method, args, names that raise, the opening the returned text must have
+CASES = [
+    ("get_stock_data", ("600000.SH", "2026-12-01", "2026-12-20"), ("_fetch_kline_baidu", "_fetch_kline_em"), "cn_astock failed to fetch K-line for "),
+    ("get_balance_sheet", ("600000.SH",), ("_sina_financial_report",), "Balance sheet unavailable for "),
+    ("get_cashflow", ("600000.SH",), ("_sina_financial_report",), "Cashflow unavailable for "),
+    ("get_income_statement", ("600000.SH",), ("_sina_financial_report",), "Income statement unavailable for "),
+    ("get_news", ("600000.SH", "2026-12-01", "2026-12-20"), ("_em_get",), "News unavailable for "),
+    ("get_global_news", ("2026-12-20",), (), "Global news unavailable: "),
+    ("get_insider_transactions", ("600000.SH",), ("_eastmoney_datacenter",), "Insider transactions unavailable for "),
+    ("get_announcements", ("600000.SH",), (), "Announcements unavailable for "),
+]
+IDS = [c[0] for c in CASES]
+
+
+def _forced_text(method, args, names):
+    provider = prov.CnAstockProvider()
+    stack = [
+        patch.object(prov, "_rate_limit", lambda *_a, **_k: None),
+        patch.object(prov, "requests", MagicMock(get=_boom, post=_boom)),
+        patch.object(prov, "_em_get", _boom),
+    ]
+    for name in names:  # a method lives on the class, a helper on the module
+        owner = prov.CnAstockProvider if hasattr(prov.CnAstockProvider, name) else prov
+        stack.append(patch.object(owner, name, _boom))
+    for item in stack:
+        item.start()
+    try:
+        return getattr(provider, method)(*args)
+    finally:
+        for item in stack:
+            item.stop()
+
+
+@pytest.mark.parametrize("method, args, names, opening", CASES, ids=IDS)
+def test_provider_failure_text_is_recognized(method, args, names, opening):
+    text = _forced_text(method, args, names)
+    assert text.startswith(opening), text
+    assert "error" not in text.lower()  # the accidental "error" rule is not what classifies it
+    assert _is_failure_result(text) is True
+    assert DataCollector._infer_source_status(text) == "FAILED"
+
+
+def test_the_list_and_the_provider_agree():
+    assert set(CN_ASTOCK_FAILURE_TEXTS) == {c[3] for c in CASES}
+    assert _FAILURE_RESULT_PATTERNS[-len(CN_ASTOCK_FAILURE_TEXTS):] == CN_ASTOCK_FAILURE_TEXTS
+    assert _STRUCTURED_FAILURE_MARKERS[-len(CN_ASTOCK_FAILURE_TEXTS):] == CN_ASTOCK_FAILURE_TEXTS
+    assert "[DATA-015] ZT_POOL_FAILED" in _STRUCTURED_FAILURE_MARKERS
+
+
+NEWS_FAIL = "News unavailable for 600000.SH: Timeout: timed out"
+NEWS_FAIL_LATER = "News unavailable for 600000.SH: HTTPError: Eastmoney answered 429 3 times in a row: https://x"
+GOOD = "## 600000.SH 新闻（2026-12-01 至 2026-12-20）：\n\n### 标题 (source: 东财)"
+
+
+def _provider(method, text):
+    p = MagicMock()
+    p.is_placeholder = False
+    setattr(p, method, MagicMock(return_value=text))
+    return p
+
+
+def _route(method, vendors, *args):
+    names = [name for name, _ in vendors]
+    table = dict(vendors)
+    reg = MagicMock()
+    reg.get = lambda name: table.get(name)
+    reg.list_names = MagicMock(return_value=names)
+    _last_hit_vendor.clear()
+    with patch.object(interface, "_registry", reg), patch.object(interface, "get_vendor", return_value=names[0]):
+        return route_to_vendor(method, *args)
+
+
+def test_failure_text_falls_through_to_the_next_vendor():
+    result = _route("get_news", [("a", _provider("get_news", NEWS_FAIL)), ("b", _provider("get_news", GOOD))], "600000.SH", "2026-12-01", "2026-12-20")
+    assert result == GOOD
+    assert _last_hit_vendor["get_news"] == "b"
+
+
+def test_all_fail_hands_back_the_last_failure_text():
+    result = _route("get_news", [("a", _provider("get_news", NEWS_FAIL)), ("b", _provider("get_news", NEWS_FAIL_LATER))], "600000.SH", "2026-12-01", "2026-12-20")
+    assert result == NEWS_FAIL_LATER
+    assert "get_news" not in _last_hit_vendor
+
+
+def test_unstructured_failures_still_raise():
+    with pytest.raises(RuntimeError, match="No available vendor"):
+        _route("get_news", [("a", _provider("get_news", "数据获取失败：ProxyError")), ("b", _provider("get_news", "数据获取失败：ProxyError"))], "600000.SH", "2026-12-01", "2026-12-20")
+
+
+ZT_A = "涨停板情绪池数据获取失败：ConnectionError"
+ZT_B = "2026-12-19 [DATA-015] ZT_POOL_FAILED: 涨停池数据获取失败（Eastmoney push2ex）：响应里没有可识别的数据日（qdate=None）。"
+
+
+def test_zt_pool_failure_text_is_handed_back():
+    assert _route("get_zt_pool", [("a", _provider("get_zt_pool", ZT_A)), ("b", _provider("get_zt_pool", ZT_B))], "2026-12-19") == ZT_B
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "## Balance Sheet (600000.SH)\n\n| 报告日 | 资产总计 |\n|---|---|\n| 2025-09-30 | 1.0 |",
+        "No balance sheet data found for 600000.SH",
+        "No cashflow data found for 600000.SH",
+        "No income statement data found for 600000.SH",
+        "No data found for symbol '600000.SH' between 2026-12-01 and 2026-12-20",
+        "No news found for 600000.SH between 2026-12-01 and 2026-12-20",
+        "No global news found",
+        "No insider transaction data found for 600000.SH",
+        "No announcements found for 600000.SH",
+        "## Fundamentals (600000.SH)\n\n…leaving revenue growth, profit growth and ROE permanently unavailable.",
+        "<!-- data_quality=PARTIAL optional_endpoint_status=UNAVAILABLE optional_endpoints=fina_indicator -->\n| ts_code | end_date |\n| 600000.SH | 20250930 |",
+        "当前 cn_akshare 实现暂不支持全球新闻接口。",
+        "## 600000.SH 新闻（2026-12-01 至 2026-12-20）：\n\n### 公告 (source: 东财)\n公司称部分服务将 unavailable for two hours。",
+    ],
+    ids=[
+        "balance-sheet-table", "no-balance-sheet", "no-cashflow", "no-income-statement", "no-kline",
+        "no-news", "no-global-news", "no-insider", "no-announcements", "akshare-notice",
+        "tushare-partial", "akshare-unsupported", "news-body-words",
+    ],
+)
+def test_normal_texts_are_not_flagged(text):
+    assert _is_failure_result(text) is False
+    assert DataCollector._infer_source_status(text) != "FAILED"

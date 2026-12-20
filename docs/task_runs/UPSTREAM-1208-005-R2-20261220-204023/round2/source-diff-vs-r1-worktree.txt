@@ -1,0 +1,61 @@
+--- /Users/maybee/TradingAgents-AShare/tradingagents/dataflows/health_check.py	2026-06-01 18:21:36
++++ /tmp/ta-r2-c2.be2mvc/tradingagents/dataflows/health_check.py	2026-12-20 22:12:23
+@@ -21,7 +21,14 @@
+ from datetime import datetime, timedelta
+ from typing import Any, Callable, Dict, List, Optional
+
+-from .interface import route_to_vendor, _registry, get_vendor, _resolve_vendor_chain, TOOLS_CATEGORIES
++from .interface import (
++    route_to_vendor,
++    _registry,
++    get_vendor,
++    _resolve_vendor_chain,
++    TOOLS_CATEGORIES,
++    _is_failure_result,
++)
+
+ # ── Constants ──────────────────────────────────────────────────────────
+
+@@ -206,6 +213,12 @@
+             check.status = STATUS_STALE
+             check.is_stale = True
+             check.stale_reason = "empty_or_minimal_response"
++        elif isinstance(result, str) and _is_failure_result(result):
++            # [UPSTREAM-1208-005-R2] failure_texts_recognized: the router hands a vendor's
++            # failure text back when the whole chain has failed. Nobody hit, so the vendor
++            # stays the first of the chain, as when every vendor raised.
++            check.status = STATUS_FAILED
++            check.error = "failure_string_detected"
+         elif isinstance(result, str):
+             lines = [l for l in result.strip().split("\n") if l.strip() and not l.startswith("#")]
+             check.record_count = max(0, len(lines) - 1)
+--- /Users/maybee/TradingAgents-AShare/tradingagents/dataflows/source_freshness_report.py	2026-06-25 17:48:35
++++ /tmp/ta-r2-c2.be2mvc/tradingagents/dataflows/source_freshness_report.py	2026-12-20 22:12:23
+@@ -42,6 +42,7 @@
+     get_primary_source,
+     get_sources_for_type,
+ )
++from .interface import CN_ASTOCK_FAILURE_TEXTS  # [UPSTREAM-1208-005-R2] failure_texts_recognized
+
+
+ # ── 6-State Health Classification ─────────────────────────────────────
+@@ -89,6 +90,7 @@
+     "TimeoutError", "Max retries exceeded", "Unable to connect",
+     "SSLError", "Connection refused", "Read timed out",
+     "HTTPError", "JSONDecodeError",
++    *CN_ASTOCK_FAILURE_TEXTS,  # what cn_astock hands back when a source fails
+ ]
+
+ _NORMAL_NO_DATA_PATTERNS = [
+--- /Users/maybee/TradingAgents-AShare/tradingagents/graph/data_collector.py	2026-12-20 21:15:11
++++ /tmp/ta-r2-c2.be2mvc/tradingagents/graph/data_collector.py	2026-12-20 22:12:23
+@@ -1238,7 +1238,8 @@
+                 "获取失败" in val
+                 or "不可用" in val
+                 or "error" in val.lower()
+-                or any(text in val for text in CN_ASTOCK_FAILURE_TEXTS)
++                # the text as the router reads it, not stripped: entries end with a space
++                or any(text in raw_value for text in CN_ASTOCK_FAILURE_TEXTS)
+             ):
+                 return "FAILED"
+             if val.startswith("N/A") or val == "VPA 数据不足" or val == "VPA 计算失败":

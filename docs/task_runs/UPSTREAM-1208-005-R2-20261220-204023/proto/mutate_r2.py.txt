@@ -1,0 +1,35 @@
+"""Apply one named round-2 mutation to the round-2 candidate copy (files are restored by the caller)."""
+import pathlib, sys
+copy = pathlib.Path(sys.argv[1]); name = sys.argv[2]
+D = copy / "tradingagents"
+I = D / "dataflows/interface.py"; C = D / "graph/data_collector.py"
+H = D / "dataflows/health_check.py"; F = D / "dataflows/source_freshness_report.py"
+M = {
+ "M4 collector unchanged": (C,
+    '                # the text as the router reads it, not stripped: entries end with a space\n'
+    '                or any(text in raw_value for text in CN_ASTOCK_FAILURE_TEXTS)\n', ''),
+ "M8 health check branch removed": (H,
+    '        elif isinstance(result, str) and _is_failure_result(result):\n'
+    "            # [UPSTREAM-1208-005-R2] failure_texts_recognized: the router hands a vendor's\n"
+    '            # failure text back when the whole chain has failed. Nobody hit, so the vendor\n'
+    '            # stays the first of the chain, as when every vendor raised.\n'
+    '            check.status = STATUS_FAILED\n'
+    '            check.error = "failure_string_detected"\n', ''),
+ "M9 freshness list not extended": (F, '    *CN_ASTOCK_FAILURE_TEXTS,  # what cn_astock hands back when a source fails\n', ''),
+ "M10 snapshot matches the stripped text": (C,
+    '                # the text as the router reads it, not stripped: entries end with a space\n'
+    '                or any(text in raw_value for text in CN_ASTOCK_FAILURE_TEXTS)\n',
+    '                or any(text in val for text in CN_ASTOCK_FAILURE_TEXTS)\n'),
+ "M11 snapshot reads the openings only at the start": (C,
+    '                or any(text in raw_value for text in CN_ASTOCK_FAILURE_TEXTS)\n',
+    '                or raw_value.startswith(CN_ASTOCK_FAILURE_TEXTS)\n'),
+ "M12 router reads the openings only at the start": (I,
+    '    return any(p in result for p in _FAILURE_RESULT_PATTERNS)\n',
+    '    return result.startswith(CN_ASTOCK_FAILURE_TEXTS) or any(\n'
+    '        p in result for p in _FAILURE_RESULT_PATTERNS[: -len(CN_ASTOCK_FAILURE_TEXTS)]\n'
+    '    )\n'),
+}
+path, old, new = M[name]
+text = path.read_text(encoding="utf-8")
+assert text.count(old) == 1, (name, text.count(old))
+path.write_text(text.replace(old, new), encoding="utf-8")

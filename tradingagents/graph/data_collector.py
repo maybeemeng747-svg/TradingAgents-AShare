@@ -38,6 +38,7 @@ from tradingagents.agents.utils.agent_utils import (
     get_buybacks,  # [DATA-013A] buyback_collector_wiring
 )
 from tradingagents.dataflows.interface import (  # [N-003] cn_astock_raw_evidence
+    CN_ASTOCK_FAILURE_TEXTS,
     clear_current_thread_hit_vendor,
     get_current_thread_hit_vendor,
     get_last_hit_vendor,
@@ -1232,7 +1233,14 @@ class DataCollector:
                 return "HAS_DATA"
             if "No announcements found" in val or "未查询到公告" in val:
                 return "NORMAL_NO_DATA"
-            if "获取失败" in val or "不可用" in val or "error" in val.lower():
+            # [UPSTREAM-1208-005-R2] failure_texts_recognized
+            if (
+                "获取失败" in val
+                or "不可用" in val
+                or "error" in val.lower()
+                # the text as the router reads it, not stripped: entries end with a space
+                or any(text in raw_value for text in CN_ASTOCK_FAILURE_TEXTS)
+            ):
                 return "FAILED"
             if val.startswith("N/A") or val == "VPA 数据不足" or val == "VPA 计算失败":
                 return "NORMAL_NO_DATA"

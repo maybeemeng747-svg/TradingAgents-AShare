@@ -42,6 +42,7 @@ from .source_catalog import (
     get_primary_source,
     get_sources_for_type,
 )
+from .interface import CN_ASTOCK_FAILURE_TEXTS  # [UPSTREAM-1208-005-R2] failure_texts_recognized
 
 
 # ── 6-State Health Classification ─────────────────────────────────────
@@ -89,6 +90,7 @@ _FAILURE_PATTERNS = [
     "TimeoutError", "Max retries exceeded", "Unable to connect",
     "SSLError", "Connection refused", "Read timed out",
     "HTTPError", "JSONDecodeError",
+    *CN_ASTOCK_FAILURE_TEXTS,  # what cn_astock hands back when a source fails
 ]
 
 _NORMAL_NO_DATA_PATTERNS = [

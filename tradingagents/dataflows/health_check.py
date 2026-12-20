@@ -21,7 +21,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
-from .interface import route_to_vendor, _registry, get_vendor, _resolve_vendor_chain, TOOLS_CATEGORIES
+from .interface import (
+    route_to_vendor,
+    _registry,
+    get_vendor,
+    _resolve_vendor_chain,
+    TOOLS_CATEGORIES,
+    _is_failure_result,
+)
 
 # ── Constants ──────────────────────────────────────────────────────────
 
@@ -206,6 +213,12 @@ def _probe_endpoint(
             check.status = STATUS_STALE
             check.is_stale = True
             check.stale_reason = "empty_or_minimal_response"
+        elif isinstance(result, str) and _is_failure_result(result):
+            # [UPSTREAM-1208-005-R2] failure_texts_recognized: the router hands a vendor's
+            # failure text back when the whole chain has failed. Nobody hit, so the vendor
+            # stays the first of the chain, as when every vendor raised.
+            check.status = STATUS_FAILED
+            check.error = "failure_string_detected"
         elif isinstance(result, str):
             lines = [l for l in result.strip().split("\n") if l.strip() and not l.startswith("#")]
             check.record_count = max(0, len(lines) - 1)

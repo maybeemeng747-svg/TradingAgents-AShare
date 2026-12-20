@@ -1,0 +1,79 @@
+"""[UPSTREAM-1208-005-R2] 主会话原型的源码补丁——只在仓库外副本（git archive HEAD 的干净导出）上运行。
+
+用法：python patch.py <副本根目录>
+每处锚点必须恰好出现一次，否则断言失败、不写任何文件。
+"""
+import pathlib
+import sys
+
+ROOT = pathlib.Path(sys.argv[1])
+
+NEW_LIST = '''# [UPSTREAM-1208-005-R2] failure_texts_recognized
+# cn_astock hands these back as plain strings when a source fails. Its other failure
+# texts carry a [..]_FAILED marker and the other providers raise instead, so the router
+# used to take these eight for data. Listed in both tables below: they send the router on
+# to the next vendor, and when the whole chain has failed the last one is handed back so
+# the caller keeps the reason (DataCollector._infer_source_status knows them too).
+CN_ASTOCK_FAILURE_TEXTS = (
+    "Balance sheet unavailable for ",
+    "Cashflow unavailable for ",
+    "Income statement unavailable for ",
+    "News unavailable for ",
+    "Global news unavailable: ",
+    "Insider transactions unavailable for ",
+    "Announcements unavailable for ",
+    "cn_astock failed to fetch K-line for ",
+)
+
+'''
+
+EDITS = [
+    (
+        "tradingagents/dataflows/interface.py",
+        '_FAILURE_RESULT_PATTERNS = (\n    "数据获取失败",\n',
+        NEW_LIST + '_FAILURE_RESULT_PATTERNS = (\n    "数据获取失败",\n',
+    ),
+    (
+        "tradingagents/dataflows/interface.py",
+        '    "MARGIN_FAILED",\n)\n\n_STRUCTURED_FAILURE_MARKERS = (\n',
+        '    "MARGIN_FAILED",\n) + CN_ASTOCK_FAILURE_TEXTS\n\n_STRUCTURED_FAILURE_MARKERS = (\n',
+    ),
+    (
+        "tradingagents/dataflows/interface.py",
+        '    "[DATA-010] MARGIN_FAILED",\n)\n\n_DEGRADED_RESULT_MARKERS',
+        '    "[DATA-010] MARGIN_FAILED",\n    "[DATA-015] ZT_POOL_FAILED",\n) + CN_ASTOCK_FAILURE_TEXTS  # listed sentences too: handed back, the caller keeps the reason\n\n_DEGRADED_RESULT_MARKERS',
+    ),
+    (
+        "tradingagents/graph/data_collector.py",
+        "from tradingagents.dataflows.interface import (  # [N-003] cn_astock_raw_evidence\n    clear_current_thread_hit_vendor,\n",
+        "from tradingagents.dataflows.interface import (  # [N-003] cn_astock_raw_evidence\n    CN_ASTOCK_FAILURE_TEXTS,\n    clear_current_thread_hit_vendor,\n",
+    ),
+    (
+        "tradingagents/graph/data_collector.py",
+        '            if "获取失败" in val or "不可用" in val or "error" in val.lower():\n                return "FAILED"\n',
+        '            # [UPSTREAM-1208-005-R2] failure_texts_recognized\n'
+        '            if (\n'
+        '                "获取失败" in val\n'
+        '                or "不可用" in val\n'
+        '                or "error" in val.lower()\n'
+        '                or any(text in val for text in CN_ASTOCK_FAILURE_TEXTS)\n'
+        '            ):\n'
+        '                return "FAILED"\n',
+    ),
+]
+
+
+def main() -> None:
+    pending = {}
+    for rel, old, new in EDITS:
+        text = pending.get(rel) or (ROOT / rel).read_text(encoding="utf-8")
+        count = text.count(old)
+        assert count == 1, f"{rel}: anchor found {count} times: {old[:70]!r}"
+        pending[rel] = text.replace(old, new)
+    for rel, text in pending.items():
+        (ROOT / rel).write_text(text, encoding="utf-8")
+        print("patched", rel)
+
+
+if __name__ == "__main__":
+    main()
