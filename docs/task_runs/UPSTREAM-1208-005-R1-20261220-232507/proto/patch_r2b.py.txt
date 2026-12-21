@@ -1,0 +1,139 @@
+"""UPSTREAM-1208-005-R1 第 2 轮候选的补正（r2b）。只动测试文件；不动任何 provider 代码。
+
+1. 文件头一段重排并改准两句（进腾讯与巨潮两路的用例是两条；真等待出厂时钟的用例是两条）。
+2. 三处顶层定义之间的三个空行改成两个。
+3. 读法的一处不一致：按名字取传输层的方法时，`send` 也认（`getattr(session, "send")` 与
+   `session.send(...)`、`partial(requests.send)` 同一口径）；原先这一条被钉成“不算请求”。
+4. 一条如实登记：类型标注为 `requests.Session` 的参数经它调用，读法读不到——从“不算请求”里拿出来，
+   列进 `KNOWN_NOT_SEEN`。
+
+usage: patch_r2b.py <path to tests/test_upstream_1208_005_em_throttle.py> [--check]
+"""
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+OLD_HEAD = '''The clock, the sleep and the jitter draw are replaced with fakes here, on top of the
+virtual clock conftest gives every test: its sleep only moves that clock, so the pacing
+never waits for real. The semaphore that caps requests in flight is the module's own,
+except in the tests that watch one slot being taken and given back. What does wait for
+real is said where it happens (one thread test, one test of the clock and sleep the
+module ships with). No test opens a connection: the
+transport is replaced at ``requests.get`` and ``requests.Session``, the seams the provider
+tests already use, and the Tencent and 巨潮 paths of the one test that enters them are
+stubbed the way the provider tests stub them.
+'''
+NEW_HEAD = '''The clock, the sleep and the jitter draw are replaced with fakes here, on top of the
+virtual clock conftest gives every test: its sleep only moves that clock, so the pacing
+never waits for real. The semaphore that caps requests in flight is the module's own,
+except in the tests that watch one slot being taken and given back. What does wait for
+real is said where it happens: one thread test, and two tests of the clock and sleep the
+module ships with. No test opens a connection: the transport is replaced at
+``requests.get`` and ``requests.Session``, the seams the provider tests already use, and
+the Tencent and 巨潮 paths of the two tests that enter them are stubbed the way the
+provider tests stub them.
+'''
+# 顶层定义之间应是两个空行；第 2 轮生成时在三处多留了一个。
+THREE_BLANK_LINES_BEFORE_A_DEF = re.compile(r"\n\n\n\n(?=def )")
+EXPECTED_BLANK_LINE_FIXES = 3
+
+OLD_GETATTR_WAY = r'''        isinstance(wanted, ast.Constant) and isinstance(wanted.value, str) and wanted.value in WAYS - {"open"}
+        and _names_a_transport(args[0], imported_as)
+'''
+NEW_GETATTR_WAY = r'''        isinstance(wanted, ast.Constant) and isinstance(wanted.value, str)
+        and (wanted.value in WAYS - {"open"} or wanted.value == SESSION_WAY)
+        and _names_a_transport(args[0], imported_as)
+'''
+OLD_GETATTR_DOC = r'''    """``requests.get`` fetched by name off a transport — ``getattr(requests, "get")`` —
+    called on the spot or bound to a name first: no difference."""
+'''
+NEW_GETATTR_DOC = r'''    """A transport's method fetched by name — ``getattr(requests, "get")``,
+    ``getattr(session, "send")`` — called on the spot or bound to a name first: no
+    difference."""
+'''
+OLD_SENDING_TAIL = r'''    ("import httpx\n\nasync def fetch(url):\n    r = await httpx.AsyncClient().get(url)\n", [("fetch", "get", None)]),
+]
+'''
+NEW_SENDING_TAIL = r'''    ("import httpx\n\nasync def fetch(url):\n    r = await httpx.AsyncClient().get(url)\n", [("fetch", "get", None)]),
+    ("import requests\n\ndef fetch(p):\n    fn = getattr(requests, 'send')\n    r = fn(p)\n", [("fetch", "send", None)]),
+]
+'''
+OLD_NOT_SENDING = r'''    # a helper called send, and a transport's method fetched by name as a value to pass on:
+    # neither is read as a request made here
+    "def read(send, url):\n    return send(url)\n",
+    "import requests\n\ndef read(p):\n    fn = getattr(requests, 'send')\n    return fn\n",
+    # a transport's class named as a type says what a thing is; it sends nothing
+    "import requests\n\ndef make(s: requests.Session):\n    return s\n",
+    "import requests\n\ndef fetch(s: requests.Session, url: str):\n    return s.get(url)\n",
+'''
+NEW_NOT_SENDING = r'''    # a helper called send: a name a call is made through, not a transport's method
+    "def read(send, url):\n    return send(url)\n",
+    # a transport's class named as a type says what a thing is; it sends nothing (a session
+    # called through a name that only its type says is a session is not seen: KNOWN_NOT_SEEN)
+    "import requests\n\ndef make(s: requests.Session):\n    return s\n",
+'''
+OLD_KNOWN_NOT_SEEN = r'''# What the reader does not see, so that the header's claim is checked rather than asserted.
+# Each is a way of getting a transport that names it nowhere: a module fetched at run time,
+# or a transport held under a name that says nothing. Take an item off this list when the
+# reader learns to see it.
+'''
+NEW_KNOWN_NOT_SEEN = r'''# What the reader does not see, so that the header's claim is checked rather than asserted.
+# Each is a way of getting a transport that names it nowhere: a module fetched at run time,
+# or a transport held under a name that says nothing — in the code, even where a type
+# annotation says it. Take an item off this list when the reader learns to see it.
+'''
+OLD_KNOWN_TAIL = r'''    ("import http.client\n\ndef fetch(url):\n    conn = http.client.HTTPConnection('x.cn')\n    r = conn.request('GET', url)\n", "request"),
+]
+'''
+NEW_KNOWN_TAIL = r'''    ("import http.client\n\ndef fetch(url):\n    conn = http.client.HTTPConnection('x.cn')\n    r = conn.request('GET', url)\n", "request"),
+    ("import requests\n\ndef fetch(s: requests.Session, url: str):\n    return s.get(url)\n", "get"),
+]
+'''
+REPLACEMENTS = [
+    (OLD_HEAD, NEW_HEAD),
+    (OLD_GETATTR_WAY, NEW_GETATTR_WAY),
+    (OLD_GETATTR_DOC, NEW_GETATTR_DOC),
+    (OLD_SENDING_TAIL, NEW_SENDING_TAIL),
+    (OLD_NOT_SENDING, NEW_NOT_SENDING),
+    (OLD_KNOWN_NOT_SEEN, NEW_KNOWN_NOT_SEEN),
+    (OLD_KNOWN_TAIL, NEW_KNOWN_TAIL),
+]
+
+OLD_SHA = "58f280866495f47c201bb69f3046ac32d143ee153d6989e8a061e5f91574ec9c"
+NEW_SHA = "55171ca38d217290f25bd084fdbc242a445a3366ee2600fd8adfc94322a28c11"
+
+
+def patched(text: str) -> str:
+    for old, new in REPLACEMENTS:
+        assert text.count(old) == 1, f"anchor not found exactly once: {old[:60]!r}"
+        text = text.replace(old, new)
+    text, fixed = THREE_BLANK_LINES_BEFORE_A_DEF.subn("\n\n\n", text)
+    assert fixed == EXPECTED_BLANK_LINE_FIXES, f"three blank lines before a def: found {fixed}"
+    return text
+
+
+def main() -> int:
+    check = len(sys.argv) == 3 and sys.argv[2] == "--check"
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and not check):
+        print(__doc__)
+        return 2
+    path = Path(sys.argv[1])
+    text = path.read_text(encoding="utf-8")
+    sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if sha == NEW_SHA:
+        print("already applied")
+        return 0
+    if sha != OLD_SHA:
+        print(f"unexpected input: sha256 {sha}")
+        return 1
+    if check:
+        print("not applied")
+        return 1
+    path.write_text(patched(text), encoding="utf-8")
+    print("applied")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

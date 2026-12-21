@@ -1,0 +1,71 @@
+"""[UPSTREAM-1208-005-R1] real-thread probe of the candidate entry, on the real clock.
+
+Run only against a /tmp copy: python -S probe_threads.py <copy root> <site-packages dir>
+The transport is replaced before anything is sent; nothing opens a connection. ``-S`` keeps
+the editable-install import hook out, so the candidate in the copy is what gets imported.
+"""
+import statistics
+import sys
+import threading
+import time
+
+COPY, SITE = sys.argv[1], sys.argv[2]
+sys.path[:0] = [COPY, SITE]
+
+import tradingagents.dataflows.providers.cn_astock_provider as provider  # noqa: E402
+
+assert provider.__file__.startswith(COPY), provider.__file__
+
+INTERVAL = 0.05
+THREADS, ASKS, ANSWER_TIME = 16, 5, 0.8  # 16 threads x 5 asks; an answer takes 0.8 s: demand 16 in flight
+
+
+class Answer:
+    status_code = 200
+
+
+def probe(label):
+    provider._EM_MIN_INTERVAL = INTERVAL
+    provider._EM_JITTER = (0.0, 0.0)
+    provider._em_next_at = 0.0
+    provider._em_slots = threading.Semaphore(provider._EM_MAX_IN_FLIGHT)
+    state = {"inflight": 0, "peak": 0}
+    sends, errors, waits_of_threads = [], [], []
+    lock = threading.Lock()
+
+    def get(url, **kwargs):
+        with lock:
+            state["inflight"] += 1
+            state["peak"] = max(state["peak"], state["inflight"])
+            sends.append(time.monotonic())
+        time.sleep(ANSWER_TIME)
+        with lock:
+            state["inflight"] -= 1
+        return Answer()
+
+    provider.requests.get = get
+
+    def worker(index):
+        try:
+            for _ in range(ASKS):
+                provider._em_get(f"https://x.cn/{index}")
+        except Exception as error:  # noqa: BLE001
+            errors.append(error)
+
+    threads = [threading.Thread(target=worker, args=(index,)) for index in range(THREADS)]
+    started = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    elapsed = time.monotonic() - started
+    gaps = [later - earlier for earlier, later in zip(sends, sends[1:])]
+    print(
+        f"{label}: sends={len(sends)} peak_in_flight={state['peak']} "
+        f"min_gap={min(gaps) * 1000:.1f}ms median_gap={statistics.median(gaps) * 1000:.1f}ms "
+        f"elapsed={elapsed:.2f}s errors={errors}"
+    )
+
+
+for run in range(3):
+    probe(f"run {run + 1}")

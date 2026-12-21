@@ -1,0 +1,233 @@
+"""[UPSTREAM-1208-005-R1] mutation check on the round-2 candidate copy (run only on a /tmp copy).
+
+Round 2 adds the mutations the first review used (M16 to M19, P22, P23) and the reader ones for
+what round 2 changed (T09 to T14); T04 is re-anchored because the check it mutates was inlined.
+
+Usage: python mutate.py <copy root> <results file>
+For each mutation: write it, run the named tests through scripts/isolated_pytest.sh with the
+offline guard, restore the file. A mutation is "red" when the run fails or hangs (a hang is
+the defect showing; the run is killed after TIMEOUT seconds) and "green" when it passes; each
+one says which of the two it must be.
+"""
+import io
+import os
+import signal
+import subprocess
+import sys
+import time
+
+COPY, RESULTS = sys.argv[1], sys.argv[2]  # a third argument keeps only the mutations whose name contains it
+GUARD = "/Users/maybee/TradingAgents-AShare/docs/task_runs/DATA-015-R1-20261217-044318/guard"
+PROVIDER = "tradingagents/dataflows/providers/cn_astock_provider.py"
+TESTS = "tests/test_upstream_1208_005_em_throttle.py"
+CONFTEST = "tests/conftest.py"
+TIMEOUT = 60
+# PYTHON: the isolation script's interpreter, so the copy needs no .venv of its own.
+ENV = dict(os.environ, PYTHONPATH=GUARD, PYTHON="/Users/maybee/TradingAgents-AShare/.venv/bin/python")
+
+THROTTLE = [TESTS]
+READER = [TESTS, "-k", "test_nothing_reaches_a_transport_outside_the_entry or test_every_eastmoney_function_sends_through_the_entry"]
+READER_SELF = [TESTS, "-k", "test_the_reader"]
+
+# ── provider: the entry and the wait ──
+SLOT = "    with _em_slots:\n"
+ASK = '''            _em_wait()
+            response = (requests.get if session is None else session.get)(url, **kwargs)
+'''
+ERR_RAISE = '''            if status not in _EM_LIMITED_STATUS:
+                raise requests.HTTPError(f"Eastmoney answered {status}: {url}", response=response)
+'''
+
+# ── provider: the reader, on the real file ──
+MARK = "# ── Ticker normalization ──\n"
+ENTRY_HEAD = 'def _em_get(url: str, *, session=None, **kwargs) -> "requests.Response":\n'
+PER_ASK = r'''def _em_get(url: str, *, session=None, **kwargs) -> "requests.Response":
+    attempts = len(_EM_BACKOFF_SECONDS) + 1
+    for attempt in range(attempts):
+        with _em_slots:
+            _em_wait()
+            response = (requests.get if session is None else session.get)(url, **kwargs)
+            status = getattr(response, "status_code", None)
+        if not isinstance(status, int) or status < 400:
+            return response
+        if status not in _EM_LIMITED_STATUS:
+            raise requests.HTTPError(f"Eastmoney answered {status}: {url}", response=response)
+        if attempt < attempts - 1:
+            _em_sleep(_EM_BACKOFF_SECONDS[attempt])
+    raise requests.HTTPError(
+        f"Eastmoney answered {status} {attempts} times in a row: {url}", response=response
+    )
+
+
+'''
+NEWS_ANCHOR = '            cb = "jQuery_news"\n'
+REPORT_ANCHOR = '            _rate_limit("em_reports")\n'
+
+
+def added(code: str) -> list:
+    """A new module-level function, inserted just above the ticker helpers."""
+    return [(PROVIDER, MARK, code + MARK)]
+
+
+def in_news(code: str) -> list:
+    return [(PROVIDER, NEWS_ANCHOR, NEWS_ANCHOR + code)]
+
+
+MUTATIONS = [
+    # name, [(path, old, new)], tests, expected ("red" or "green")
+    ("M01 no slot at all", [(PROVIDER, SLOT, "    if True:\n")], THROTTLE, "red"),
+    ("M02 slot taken after the pace turn, around the transport call only", [(PROVIDER, SLOT, "    if True:\n"), (PROVIDER, ASK, "            _em_wait()\n            with _em_slots:\n                response = (requests.get if session is None else session.get)(url, **kwargs)\n")], THROTTLE, "red"),
+    ("M03 slot taken, never given back", [(PROVIDER, SLOT, "    _em_slots.acquire()\n    if True:\n")], THROTTLE, "red"),
+    ("M04 other error statuses handed back as before", [(PROVIDER, ERR_RAISE, "            if status not in _EM_LIMITED_STATUS:\n                return response\n")], THROTTLE, "red"),
+    ("M05 other error statuses backed off like 429/403", [(PROVIDER, ERR_RAISE, "")], THROTTLE, "red"),
+    ("M06 status compared without the int check", [(PROVIDER, "            if not isinstance(status, int) or status < 400:\n", "            if status < 400:\n")], THROTTLE, "red"),
+    ("M07 only 5xx treated as errors", [(PROVIDER, "            if not isinstance(status, int) or status < 400:\n", "            if not isinstance(status, int) or status < 500:\n")], THROTTLE, "red"),
+    ("M08 stall guard off by one", [(PROVIDER, "            if stalled >= _EM_MAX_STALLED_SLEEPS:\n", "            if stalled > _EM_MAX_STALLED_SLEEPS:\n")], THROTTLE, "red"),
+    ("M09 stall limit set to 3", [(PROVIDER, "_EM_MAX_STALLED_SLEEPS = 1000\n", "_EM_MAX_STALLED_SLEEPS = 3\n")], THROTTLE, "red"),
+    ("M10 the count never starts again", [(PROVIDER, "        if slept_from is None or now > slept_from:\n            stalled = 0\n", "        if slept_from is None or now > slept_from:\n            pass\n")], THROTTLE, "red"),
+    ("M11 a frozen clock reads as progress (hangs)", [(PROVIDER, "        if slept_from is None or now > slept_from:\n", "        if slept_from is None or now >= slept_from:\n")], THROTTLE, "red"),
+    ("M12 the wait is slept on once, not read again (hangs)", [(PROVIDER, "                _em_next_at = now + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)\n                return\n        _em_sleep(wait)\n        slept_from = now\n", "                _em_next_at = now + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)\n                return\n        _em_sleep(wait)\n        slept_from = now\n        with _em_lock:\n            _em_next_at = now + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)\n        return\n")], THROTTLE, "red"),
+    ("M13 the earlier review's mutation: wait <= 0 made wait < 0 (used to hang 45 s)", [(PROVIDER, "            if wait <= 0:\n", "            if wait < 0:\n")], THROTTLE, "red"),
+    ("M14 the earlier review's mutation: conftest's sleep no longer moves its clock (used to hang 45 s)", [(CONFTEST, '"_em_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))', '"._em_sleep", lambda seconds: None)')], THROTTLE, "red"),
+    ("M15 the earlier review's mutation: get_fundamentals catches only ValueError on the 东财 branch", [(PROVIDER, '        except Exception as exc:\n            errors.append(f"eastmoney push2: {type(exc).__name__}")\n', '        except ValueError as exc:\n            errors.append(f"eastmoney push2: {type(exc).__name__}")\n')], THROTTLE, "red"),
+    ("M16 the review's mutation: the shipped semaphore given 1000 places", [(PROVIDER, "_em_slots = threading.Semaphore(_EM_MAX_IN_FLIGHT)\n", "_em_slots = threading.Semaphore(1000)\n")], THROTTLE, "red"),
+    ("M17 the review's mutation: the shipped semaphore given 1 place", [(PROVIDER, "_em_slots = threading.Semaphore(_EM_MAX_IN_FLIGHT)\n", "_em_slots = threading.Semaphore(1)\n")], THROTTLE, "red"),
+    ("M18 the review's mutation: a slot per ask, let go before the back-off", [(PROVIDER, ENTRY_HEAD, MARK, PER_ASK)], THROTTLE, "red"),
+    ("M19 the review's mutation: the stall count never kept (used to hang)", [(PROVIDER, "        _em_sleep(wait)\n        slept_from = now\n", "        _em_sleep(wait)\n        slept_from = None\n")], THROTTLE, "red"),
+    # the reader against the real file
+    ("P01 in get_news: http_headers.get(...) — not a request", in_news('            http_headers = {"User-Agent": UA}\n            ua = http_headers.get("User-Agent")\n'), READER, "green"),
+    ("P02 in get_news: request_params.get(...) — not a request", in_news('            request_params = {"cb": cb}\n            c = request_params.get("cb")\n'), READER, "green"),
+    ("P03 in get_news: getattr(d, 'get')('data') on a dict — not a request", in_news('            d0 = {}\n            v0 = getattr(d0, "get")("data")\n'), READER, "green"),
+    ("P04 in get_news: a plain dict lookup stays invisible", in_news('            plain = {"cb": cb}\n            c = plain.get("cb")\n'), READER, "green"),
+    ("P05 in get_news: requests.get to a new URL", in_news('            r0 = requests.get("https://x.cn/a")\n'), READER, "red"),
+    ("P06 in get_news: requests.Session().get(url)", in_news('            r0 = requests.Session().get("https://x.cn/a")\n'), READER, "red"),
+    ("P07 in get_news: urllib.request.urlopen(url)", in_news('            r0 = urllib.request.urlopen("https://x.cn/a")\n'), READER, "red"),
+    ("P08 new function: functools.partial(requests.get)(url)", added("def _probe_a(url):\n    import functools\n    return functools.partial(requests.get)(url)\n\n\n"), READER, "red"),
+    ("P09 new function: getter = requests.get; getter(url)", added("def _probe_b(url):\n    getter = requests.get\n    return getter(url)\n\n\n"), READER, "red"),
+    ("P10 new function: requests.get.__call__(url)", added("def _probe_c(url):\n    return requests.get.__call__(url)\n\n\n"), READER, "red"),
+    ("P11 in get_research_report: _probe = session.get (named, not called)", [(PROVIDER, REPORT_ANCHOR, REPORT_ANCHOR + "            _probe = session.get\n")], READER, "red"),
+    ("P12 new function: http.client.HTTPConnection(...).request(...)", added("def _probe_d(url):\n    import http.client\n    return http.client.HTTPConnection(\"x.cn\").request(\"GET\", url)\n\n\n"), READER, "red"),
+    ("P13 new function: import akshare as aks; aks.stock_zh_a_hist(...)", added("def _probe_e():\n    import akshare as aks\n    return aks.stock_zh_a_hist(symbol=\"600519\")\n\n\n"), READER, "red"),
+    ("P14 new function: from akshare import stock_zt_pool_em, called", added("def _probe_f():\n    from akshare import stock_zt_pool_em\n    return stock_zt_pool_em(date=\"20261218\")\n\n\n"), READER, "red"),
+    ("P15 new function: httpx.get(url)", added("def _probe_g(url):\n    import httpx\n    return httpx.get(url)\n\n\n"), READER, "red"),
+    ("P16 new function: s = requests.Session(); s.get(url)", added("def _probe_h(url):\n    s = requests.Session()\n    return s.get(url)\n\n\n"), READER, "red"),
+    ("P17 new function: importlib.import_module('requests').get(url) — not seen", added("def _probe_i(url):\n    import importlib\n    return importlib.import_module(\"requests\").get(url)\n\n\n"), READER, "green"),
+    ("P18 new function: __import__('requests').get(url) — not seen", added("def _probe_j(url):\n    return __import__(\"requests\").get(url)\n\n\n"), READER, "green"),
+    ("P19 new function: conn = http.client.HTTPConnection(...); conn.request(...) — not seen", added("def _probe_k(url):\n    import http.client\n    conn = http.client.HTTPConnection(\"x.cn\")\n    return conn.request(\"GET\", url)\n\n\n"), READER, "green"),
+    ("P20 in get_news: requests.get with the url built at run time", in_news('            u0 = "https://" + "x.cn/a"\n            r0 = requests.get(u0)\n'), READER, "red"),
+    ("P21 new function: session.get(url) through a parameter named session", added("def _probe_l(session, url):\n    return session.get(url)\n\n\n"), READER, "red"),
+    ("P22 new function: requests.Session only as an annotation — not a request", added("def _probe_m(s: requests.Session):\n    return s\n\n\n"), READER, "green"),
+    ("P23 new function: a parameter typed requests.Session, called through it — the call is not seen", added("def _probe_n(s: requests.Session, url: str):\n    return s.get(url)\n\n\n"), READER, "green"),
+    ("P24 new function: session.send(prepared)", added("def _probe_o(session, prepared):\n    return session.send(prepared)\n\n\n"), READER, "red"),
+    ("P25 new function: s = requests.session()", added("def _probe_p(url):\n    s = requests.session()\n    return s.get(url)\n\n\n"), READER, "red"),
+    ("P26 new function: fn = getattr(requests, 'get'); fn(url)", added("def _probe_q(url):\n    fn = getattr(requests, 'get')\n    return fn(url)\n\n\n"), READER, "red"),
+]
+
+# ── the reader itself, mutated in the test file ──
+TEST_MUTATIONS = [
+    ("T01 transport word matched anywhere in the name again", [(TESTS, 'TRANSPORT_WORD = re.compile(r"(?:^|_)(session|opener|client)$", re.I)', 'TRANSPORT_WORD = re.compile(r"session|opener|client", re.I)')], READER_SELF, "red"),
+    ("T02 Connection dropped from the constructors", [(TESTS, 'MAKES_A_TRANSPORT = re.compile(r"Session|build_opener|Client|PoolManager|Connection", re.I)', 'MAKES_A_TRANSPORT = re.compile(r"Session|build_opener|Client|PoolManager", re.I)')], READER_SELF, "red"),
+    ("T03 AKShare calls by name import not read", [(TESTS, '        return f"akshare.{functions[target.id]}"\n    return None\n', "        return None\n")], [TESTS, "-k", "test_the_reader or test_nothing_reaches"], "red"),
+    ("T04 a named transport method not read", [(TESTS, "            and (node.attr in WAYS or node.attr == SESSION_WAY)\n", "            and False\n")], READER_SELF, "red"),
+    ("T05 urllib.request read as a method", [(TESTS, 'MODULE_PATHS = {("urllib", "request")}', "MODULE_PATHS = set()")], [TESTS, "-k", "test_the_reader or test_nothing_reaches"], "red"),
+    ("T06 getattr read whatever the object", [(TESTS, "        and _names_a_transport(args[0], imported_as)\n    ):\n        return wanted.value\n", "        and True\n    ):\n        return wanted.value\n")], READER_SELF, "red"),
+    ("T07 a bare session / opener not read", [(TESTS, "    named = names + ([root] if root else [])\n", "    named = names\n")], READER_SELF, "red"),
+    ("T08 the entry's calls not counted", [(TESTS, '            if isinstance(node.func, ast.Name) and node.func.id == "_em_get":\n                entry[function] = entry.get(function, 0) + 1\n', "")], [TESTS, "-k", "test_every_eastmoney_function"], "red"),
+    ("T09 async def not read as a function", [(TESTS, "        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):\n            function = node.name\n", "        if isinstance(node, ast.FunctionDef):\n            function = node.name\n")], [TESTS, "-k", "test_the_reader"], "red"),
+    ("T10 annotations and isinstance not told apart", [(TESTS, "    class_only = _names_a_class(tree)\n", "    class_only = set()\n")], [TESTS, "-k", "test_the_reader"], "red"),
+    ("T11 getattr bound to a name not read", [(TESTS, '        if target.id == "getattr":\n            return _getattr_way(call, imported_as)  # a transport\'s method fetched by name\n', "")], [TESTS, "-k", "test_the_reader"], "red"),
+    ("T12 session.send not read", [(TESTS, "        if target.attr not in WAYS and target.attr != SESSION_WAY:\n", "        if target.attr not in WAYS:\n")], [TESTS, "-k", "test_the_reader"], "red"),
+    ("T13 lowercase requests.session() not read", [(TESTS, '"open", "Session", "session"}\n', '"open", "Session"}\n')], [TESTS, "-k", "test_the_reader"], "red"),
+    ("T14 urllib.request read as a method", [(TESTS, "            and not (isinstance(node.value, ast.Name) and (node.value.id, node.attr) in MODULE_PATHS)\n", "")], [TESTS, "-k", "test_the_reader or test_nothing_reaches"], "red"),
+]
+
+
+def read(path: str) -> str:
+    return io.open(os.path.join(COPY, path), encoding="utf-8").read()
+
+
+def write(path: str, text: str) -> None:
+    io.open(os.path.join(COPY, path), "w", encoding="utf-8").write(text)
+
+
+def run(tests: list):
+    command = ["scripts/isolated_pytest.sh", *tests, "-q", "--no-header", "-p", "no:cacheprovider", "-p", "nonet_plugin", "--tb=no", "-rf"]
+    started = time.monotonic()
+    process = subprocess.Popen(command, cwd=COPY, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, text=True)
+    try:
+        out, _ = process.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        out, _ = process.communicate()
+        return "TIMEOUT", out, time.monotonic() - started
+    return process.returncode, out, time.monotonic() - started
+
+
+def main() -> int:
+    saved = {path: read(path) for path in (PROVIDER, TESTS, CONFTEST)}
+    lines = []
+    not_as_expected = 0
+    wanted = sys.argv[3] if len(sys.argv) > 3 else ""
+    for name, edits, tests, expected in MUTATIONS + TEST_MUTATIONS:
+        if wanted and wanted not in name:
+            continue
+        current = {}
+        for edit in edits:
+            path, text = edit[0], None
+            if len(edit) == 3:
+                _, old, new = edit
+                text = current.get(path, saved[path])
+                if text.count(old) != 1:
+                    current = None
+                    break
+                text = text.replace(old, new)
+            else:
+                _, start_marker, end_marker, block = edit
+                text = current.get(path, saved[path])
+                if text.count(start_marker) != 1 or text.count(end_marker) != 1:
+                    current = None
+                    break
+                a, b = text.index(start_marker), text.index(end_marker)
+                if a >= b:
+                    current = None
+                    break
+                text = text[:a] + block + text[b:]
+            current[path] = text
+        if current is None:
+            lines.append(f"{name}\n    ANCHOR PROBLEM — not run{'' if expected == 'red' else ''}")
+            not_as_expected += 1
+            continue
+        try:
+            for path, text in current.items():
+                write(path, text)
+            code, out, seconds = run(tests)
+        finally:
+            for path, text in saved.items():
+                write(path, text)
+        if "TA_NONET_GUARD: effective" not in out:
+            lines.append(f"{name}\n    INVALID RUN — the guard never reported in; not evidence:\n    {out[-300:]!r}")
+            not_as_expected += 1
+            write_results(lines)
+            continue
+        failed = sorted(line.split(" ")[1] for line in out.splitlines() if line.startswith("FAILED ") or line.startswith("ERROR "))
+        verdict = "red" if code != 0 else "green"
+        if verdict != expected:
+            not_as_expected += 1
+        last = [line for line in out.splitlines() if " passed" in line or " failed" in line or " no tests ran" in line]
+        lines.append(
+            f"{name}\n    expected {expected}, got {verdict} (exit {code}, {seconds:.1f}s) {last[-1] if last else out[-200:]!r}"
+            + ("" if verdict == expected else "   <<< NOT AS EXPECTED")
+            + "\n" + "".join(f"    - {item}\n" for item in failed[:40])
+        )
+        write_results(lines)
+    write_results(lines)
+    print(f"not as expected: {not_as_expected}")
+    return 1 if not_as_expected else 0
+
+
+def write_results(lines: list) -> None:
+    io.open(RESULTS, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

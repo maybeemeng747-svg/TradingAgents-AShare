@@ -1,0 +1,346 @@
+"""[UPSTREAM-1208-005-R1] make the round-2 test file from the round-1 one (第 1 轮复审 FAIL 后的返工).
+
+Usage: python make_r2_test.py <round-1 test file (.txt)> <output path>
+Each edit is located by a line that occurs exactly once (or between two such lines), so the
+result differs from round 1 by exactly what is written here. The result must parse.
+"""
+import ast
+import io
+import sys
+
+source, target = sys.argv[1], sys.argv[2]
+lines = io.open(source, encoding="utf-8").read().split("\n")
+
+
+def index_of(prefix: str, start: int = 0) -> int:
+    hits = [i for i in range(start, len(lines)) if lines[i].startswith(prefix)]
+    assert len(hits) == 1, (prefix[:60], hits)
+    return hits[0]
+
+
+def replace_block(start_prefix: str, end_prefix: str | None, new: list[str]) -> None:
+    """Replace the lines from the one starting with ``start_prefix`` up to (not including)
+    the one starting with ``end_prefix`` — only that first line when ``end_prefix`` is None."""
+    start = index_of(start_prefix)
+    end = index_of(end_prefix, start + 1) if end_prefix else start + 1
+    lines[start:end] = new
+
+
+def insert_before(prefix: str, new: list[str]) -> None:
+    at = index_of(prefix)
+    lines[at:at] = new
+
+
+def insert_after(prefix: str, new: list[str]) -> None:
+    at = index_of(prefix)
+    lines[at + 1:at + 1] = new
+
+
+# ── header: the module's own semaphore stays in place ──
+replace_block("never waits for real. What does wait for real", "transport is replaced at", [
+    "never waits for real. The semaphore that caps requests in flight is the module's own,",
+    "except in the tests that watch one slot being taken and given back. What does wait for",
+    "real is said where it happens (one thread test, one test of the clock and sleep the",
+    "module ships with). No test opens a connection: the",
+])
+
+# ── the module's own semaphore, read at collection ──
+replace_block("# conftest has replaced the sleep for any test.", None, [
+    "# conftest has replaced the sleep for any test — and its own semaphore, which stays in",
+    "# place except where a test says it watches a slot.",
+])
+insert_after("MODULE_CLOCK, MODULE_SLEEP, MODULE_UNIFORM = provider._em_clock", ["MODULE_SLOTS = provider._em_slots"])
+
+# ── the fixtures no longer swap the semaphore: its wiring is under test now ──
+SWAP_LINE = 'monkeypatch.setattr(provider, "_em_slots", threading.Semaphore(provider._EM_MAX_IN_FLIGHT))'
+hits = [i for i, line in enumerate(lines) if line.strip() == SWAP_LINE]
+assert len(hits) == 2, hits  # the clock fixture, then TestInFlight._install
+del lines[hits[1]]  # the later one first, so the earlier index stays valid
+del lines[hits[0]]
+at = index_of("    def _install(self, monkeypatch) -> _ThreadClock:")
+return_line = next(i for i in range(at, at + 12) if lines[i] == "        return clock")
+lines[return_line] = "        return clock  # the semaphore is the module's own: its wiring is what is under test"
+replace_block(
+    '        """Fifteen threads ask while every answer is held back. Ten reach the transport and',
+    "        self._install(monkeypatch)\n".rstrip(),
+    [
+        '        """Fifteen threads ask while every answer is held back. Ten reach the transport and',
+        "        the other five wait for a slot; as answers come back the rest are let in. The",
+        '        semaphore is the one the module ships with."""',
+        "",
+    ],
+)
+
+# ── fake sleeps for clocks that do not move give up instead of spinning ──
+insert_before("class _Parked(Exception):", '''def _sleep_that_never_moves(sleeps: list):
+    """A fake sleep for a clock that does not move: it only counts, and gives up after a
+    few more sleeps than the guard allows — a run that gets there has lost its guard, and
+    is to fail, not spin."""
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) > provider._EM_MAX_STALLED_SLEEPS + 5:
+            raise AssertionError(f"the guard did not fire: {len(sleeps)} sleeps and the clock never moved")
+
+    return sleep
+
+'''.split("\n"))
+replace_block('''        monkeypatch.setattr(provider, "_em_sleep", lambda seconds: None)''', None, [
+    "        sleeps = []",
+    '        monkeypatch.setattr(provider, "_em_sleep", _sleep_that_never_moves(sleeps))',
+])
+
+# ── a fake sleep that could spin for ever fails instead ──
+frozen = index_of("    def _frozen(self, monkeypatch, move_after=None) -> list:")
+appended = next(i for i in range(frozen, frozen + 8) if lines[i] == "            sleeps.append(seconds)")
+assert lines[appended - 1] == "        def sleep(seconds):"
+lines[appended + 1:appended + 1] = [
+    "            if len(sleeps) > provider._EM_MAX_STALLED_SLEEPS + 5:  # the guard itself broken: fail, do not spin",
+    '                raise AssertionError(f"the guard did not fire: {len(sleeps)} sleeps, clock at {now[0]}")',
+]
+
+# ── in flight: the back-off holds the slot ──
+ORDER_TEST = "    def test_the_slot_is_taken_before_the_pace_turn_and_given_back_after_the_answer(self, monkeypatch):"
+GIVEN_BACK = '    @pytest.mark.parametrize("status", OTHER_ERRORS)\n    def test_the_slot_is_given_back_when_an_error_status_is_raised'
+start = index_of(ORDER_TEST)
+end = next(i for i in range(start, len(lines)) if "\n".join(lines[i:i + 2]).startswith(GIVEN_BACK))
+lines[start:end] = '''    def _recorded(self, monkeypatch, answers, backoff=None) -> list:
+        """A call of ``_em_get`` written as a list of events: the slot taken and given back,
+        sleeps with their length, sends. ``answers`` is what the transport answers — one
+        status, or one per send; ``backoff`` replaces the back-off waits."""
+        events = []
+        clock = _Clock()
+        monkeypatch.setattr(provider, "_em_next_at", 0.0)
+        monkeypatch.setattr(provider, "_em_clock", clock.monotonic)
+        monkeypatch.setattr(provider, "_em_uniform", lambda low, high: 0.3)
+        if backoff is not None:
+            monkeypatch.setattr(provider, "_EM_BACKOFF_SECONDS", backoff)
+
+        def sleep(seconds):
+            events.append(("sleep", round(seconds, 6)))
+            clock.sleep(seconds)
+
+        class Slots:
+            def __enter__(self):
+                events.append("slot taken")
+
+            def __exit__(self, *exc_info):
+                events.append("slot given back")
+
+        def get(url, **kwargs):
+            events.append("sent")
+            return _response(answers[events.count("sent") - 1] if isinstance(answers, list) else answers)
+
+        monkeypatch.setattr(provider, "_em_sleep", sleep)
+        monkeypatch.setattr(provider, "_em_slots", Slots())
+        monkeypatch.setattr(provider.requests, "get", get)
+        return events
+
+    def test_the_slot_is_taken_before_the_pace_turn_and_given_back_after_the_answer(self, monkeypatch):
+        events = self._recorded(monkeypatch, 200)
+
+        provider._em_get(URL)
+        provider._em_get(URL)
+
+        # the second request waits for its moment with the slot already taken
+        assert events == [
+            "slot taken", "sent", "slot given back",
+            "slot taken", ("sleep", 1.3), "sent", "slot given back",
+        ]
+
+    def test_the_slot_is_held_through_a_backoff(self, monkeypatch):
+        """A 429 is answered after a back-off, and the ask again takes its turn in the pace;
+        the slot is held from before the first ask until after the second, not let go between.
+        That is a choice, written on the card and in the provider: fewer in flight is never
+        wrong, and the code is the simpler for it."""
+        events = self._recorded(monkeypatch, [429, 200], backoff=(0.5,))
+
+        provider._em_get(URL)
+
+        assert events == [
+            "slot taken", "sent", ("sleep", 0.5), ("sleep", 0.8), "sent", "slot given back",
+        ]
+'''.split("\n")
+
+insert_before("# ── a 429 or a 403 ──", '''# ── the semaphore the module ships with ──
+
+
+class TestTheShippedSlots:
+    def test_the_module_ships_one_semaphore_with_the_stated_number_of_places(self):
+        """The tests that watch a slot being taken or given back put a stand-in semaphore of
+        their own, and could get by with any capacity. This one takes the module's own, read
+        off it at collection, and counts its places by taking them: one try more than there
+        should be places, so that a larger capacity shows."""
+        assert provider._em_slots is MODULE_SLOTS
+        taken = 0
+        for _ in range(provider._EM_MAX_IN_FLIGHT + 1):
+            if not MODULE_SLOTS.acquire(blocking=False):
+                break
+            taken += 1
+        for _ in range(taken):
+            MODULE_SLOTS.release()
+
+        assert taken == provider._EM_MAX_IN_FLIGHT == 10
+
+'''.split("\n"))
+
+# ── the reader ──
+replace_block("# The reader names a transport by what it is called", "# It is a guard against an ordinary mistake", '''# The reader names a transport by what it is called — an HTTP library or a name that
+# library was imported as (``requests``, ``rq``), a name ending in ``session``, ``opener``
+# or ``client`` (``self._session``, ``opener``), something made on the spot by ``Session()``,
+# ``session()``, ``build_opener()``, ``Client()``, ``PoolManager()``, ``HTTPConnection()``,
+# anything asked to ``urlopen`` or to ``send`` — and counts a transport's method named
+# without being called as well (``partial(requests.get)``, ``send = requests.get``,
+# ``fn = getattr(requests, "get")``). A call to any AKShare function is a request too:
+# AKShare sends on its own and cannot go through the entry. A name ending in something
+# else — ``http_headers``, ``request_params`` — is not a transport, whatever it contains;
+# a name says what the thing is at its end. A transport's class named in an annotation or
+# in ``isinstance`` says what a thing is and sends nothing; ``async def`` is read like ``def``.
+'''.split("\n"))
+replace_block("# How a call can reach a transport:", "# What the object a request is called on", '''# How a call can reach a transport: the attribute or the name it is called through —
+# ``Session`` and ``session`` make one.
+WAYS = {"get", "post", "request", "head", "put", "delete", "patch", "urlopen", "open", "Session", "session"}
+# A session's own way of sending, read only as a method — ``session.send(prepared)`` — and
+# not as a name a call is made through: ``send`` is too common a name for a helper.
+SESSION_WAY = "send"
+'''.split("\n"))
+replace_block("        if target.attr not in WAYS:", None, ["        if target.attr not in WAYS and target.attr != SESSION_WAY:"])
+# the Name branch of ``_way_of`` first (it runs up to the next def), then the two new functions
+replace_block("    if isinstance(target, ast.Name):", "def _akshare_call(", '''    if isinstance(target, ast.Name):
+        if target.id == "getattr":
+            return _getattr_way(call, imported_as)  # a transport's method fetched by name
+        if target.id in imported_as:
+            return imported_as[target.id]
+        return target.id if target.id in WAYS - {"open"} else None
+    return None
+
+
+'''.split("\n"))
+insert_before("def _akshare_call(call: ast.Call, aliases: set, functions: dict):", '''def _getattr_way(getattr_call: ast.Call, imported_as: dict):
+    """``requests.get`` fetched by name off a transport — ``getattr(requests, "get")`` —
+    called on the spot or bound to a name first: no difference."""
+    args = getattr_call.args
+    wanted = args[1] if len(args) >= 2 else None
+    if (
+        isinstance(wanted, ast.Constant) and isinstance(wanted.value, str) and wanted.value in WAYS - {"open"}
+        and _names_a_transport(args[0], imported_as)
+    ):
+        return wanted.value
+    return None
+
+
+def _names_a_class(tree: ast.AST) -> set:
+    """Attribute nodes that only name a class: in an annotation, or as the class argument of
+    ``isinstance``/``issubclass``. ``s: requests.Session`` says what ``s`` is; it sends nothing."""
+    named: set = set()
+    for node in ast.walk(tree):
+        annotations = []
+        if isinstance(node, ast.arg):
+            annotations.append(node.annotation)
+        if isinstance(node, ast.AnnAssign):
+            annotations.append(node.annotation)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            annotations.append(node.returns)
+        for annotation in annotations:
+            if annotation is not None:
+                named.update(ast.walk(annotation))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"isinstance", "issubclass"}:
+            for cls in node.args[1:]:
+                named.update(ast.walk(cls))
+    return named
+
+
+'''.split("\n"))
+replace_block("def _requests_made(tree: ast.AST) -> tuple[list, dict]:", "def _function_source(tree: ast.AST, name: str) -> str:", '''def _requests_made(tree: ast.AST) -> tuple[list, dict]:
+    """([(function, way, url)] for every call outside the entry that can reach a transport
+    and every transport method named there without being called, {function: calls of
+    `_em_get`}). A call's url is the constant it is given — when that looks like a URL — or
+    the constant last assigned to that name above the call (in the function, or at module
+    level); None when neither is found, and for a method that is only named."""
+    imported_as = _imported_as(tree)
+    akshare_aliases, akshare_functions = _akshare_names(tree)
+    class_only = _names_a_class(tree)
+    made: list = []
+    entry: dict[str, int] = {}
+    constants: dict[tuple[str, str], list[tuple[int, str]]] = {}
+
+    def constant(node, function):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "://" in node.value:
+            return node.value
+        if isinstance(node, ast.Name):
+            assigned = constants.get((function, node.id)) or constants.get(("<module>", node.id)) or []
+            above = [value for line, value in assigned if line < node.lineno]
+            if above:
+                return above[-1]
+        return None
+
+    def visit(node, function, callee=None):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    constants.setdefault((function, target.id), []).append((node.lineno, node.value.value))
+        if isinstance(node, ast.Call):
+            if function != "_em_get":  # inside the entry the transport is called, as it should be
+                way = _way_of(node, imported_as) or _akshare_call(node, akshare_aliases, akshare_functions)
+                if way:
+                    made.append((function, way, constant(_url_argument(node), function)))
+            if isinstance(node.func, ast.Name) and node.func.id == "_em_get":
+                entry[function] = entry.get(function, 0) + 1
+            for child in ast.iter_child_nodes(node):
+                visit(child, function, node.func if child is node.func else None)
+            return
+        if (
+            function != "_em_get"
+            and node is not callee  # the method a call is made through was read with the call
+            and isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Load)
+            and node not in class_only
+            and (node.attr in WAYS or node.attr == SESSION_WAY)
+            and not (isinstance(node.value, ast.Name) and (node.value.id, node.attr) in MODULE_PATHS)
+            and _names_a_transport(node.value, imported_as)
+        ):
+            made.append((function, node.attr, None))  # a transport's method, named for something else to call
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(tree, "<module>")
+    return made, entry
+
+
+'''.split("\n"))
+
+# ── the reader's self-tests ──
+sending = index_of("SENDING = [")
+sending_end = next(i for i in range(sending, len(lines)) if lines[i] == "]")
+session_getattr = next(i for i in range(sending, sending_end) if "getattr(requests.session, 'request')" in lines[i])
+lines[session_getattr] = lines[session_getattr].replace('[("fetch", "request", None)]', '[("fetch", "request", None), ("fetch", "session", None)]')
+assert lines[session_getattr].endswith('[("fetch", "request", None), ("fetch", "session", None)]),')
+lines[sending_end:sending_end] = [
+    '    ("import requests\\n\\ndef fetch(p):\\n    r = requests.Session().send(p)\\n", [("fetch", "send", None), ("fetch", "Session", None)]),',
+    '    ("def fetch(session, p):\\n    r = session.send(p)\\n", [("fetch", "send", None)]),',
+    '    ("import requests\\n\\ndef fetch(url):\\n    s = requests.session()\\n    return s.get(url)\\n", [("fetch", "session", None)]),',
+    '    ("import requests\\n\\ndef fetch(url):\\n    fn = getattr(requests, \'get\')\\n    r = fn(url)\\n", [("fetch", "get", None)]),',
+    '    ("import httpx\\n\\nasync def fetch(url):\\n    r = await httpx.AsyncClient().get(url)\\n", [("fetch", "get", None)]),',
+]
+not_sending = index_of("NOT_SENDING = [")
+not_sending_end = next(i for i in range(not_sending, len(lines)) if lines[i] == "]")
+lines[not_sending_end:not_sending_end] = [
+    "    # a helper called send, and a transport's method fetched by name as a value to pass on:",
+    "    # neither is read as a request made here",
+    '    "def read(send, url):\\n    return send(url)\\n",',
+    '    "import requests\\n\\ndef read(p):\\n    fn = getattr(requests, \'send\')\\n    return fn\\n",',
+    "    # a transport's class named as a type says what a thing is; it sends nothing",
+    '    "import requests\\n\\ndef make(s: requests.Session):\\n    return s\\n",',
+    '    "import requests\\n\\ndef fetch(s: requests.Session, url: str):\\n    return s.get(url)\\n",',
+    '    "import requests\\n\\ndef check(s):\\n    return isinstance(s, requests.Session)\\n",',
+    '    "import requests\\n\\ndef check(s):\\n    return issubclass(type(s), requests.Session)\\n",',
+    '    "import requests\\n\\ndef name() -> requests.Session:\\n    return None\\n",',
+    '    "import requests\\n\\nx: requests.Session = None\\n",',
+]
+
+text = "\n".join(lines)
+ast.parse(text)
+io.open(target, "w", encoding="utf-8").write(text)
+print("written", target, len(lines), "lines")

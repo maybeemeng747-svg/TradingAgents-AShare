@@ -1,0 +1,349 @@
+"""UPSTREAM-1208-005-R1 第 3 轮候选（r3）：第 2 轮独立复审 FAIL（P2=2、P3=4）之后的返工，
+规则里第 2 轮、也是最后一轮修复名额。只动测试文件与 conftest 的一个夹具；不动 provider。
+
+测试文件：
+  1. 读法：构造器（httpx.Client()、build_opener()……）记一条，哪怕造出来的东西放在一个不像传输层的名字下；
+  2. 读法：``send`` 只在会话上认（HTTP 库、它的改名导入、以 session / opener 结尾的名字），不在 ``*_client`` 上认；
+  3. 读法：类名出现在基类、比较、``typing.cast`` 的类参数里时不算请求；
+  4. 自测：把 2、3 与原先没钉住的三个分支（visit 里的 send、按名导入的构造器、async 返回标注）各补上用例；
+  5. 出厂信号量漏名额时变红而不是挂死：每条用例结束后核对其名额全都回来了。
+conftest：``_em_throttle_does_not_wait`` 夹具的睡眠给“零时长、时钟不走”的连续睡眠加上限。
+
+usage: patch_r3.py test|conftest <path> [--check]
+"""
+import hashlib
+import sys
+from pathlib import Path
+
+# ── the test file ──
+OLD_HEAD = r'''The clock, the sleep and the jitter draw are replaced with fakes here, on top of the
+virtual clock conftest gives every test: its sleep only moves that clock, so the pacing
+never waits for real. The semaphore that caps requests in flight is the module's own,
+except in the tests that watch one slot being taken and given back. What does wait for
+real is said where it happens: one thread test, and two tests of the clock and sleep the
+module ships with. No test opens a connection: the transport is replaced at
+``requests.get`` and ``requests.Session``, the seams the provider tests already use, and
+the Tencent and 巨潮 paths of the two tests that enter them are stubbed the way the
+provider tests stub them.
+'''
+NEW_HEAD = r'''The clock, the sleep and the jitter draw are replaced with fakes here, on top of the
+virtual clock conftest gives every test: its sleep only moves that clock, so the pacing
+never waits for real. The semaphore that caps requests in flight is the module's own,
+except in the tests that watch one slot being taken and given back, and every test leaves
+it with all its places free (a fixture checks). What does wait for real is said where it
+happens: one thread test, and two tests of the clock and sleep the module ships with. No
+test opens a connection: the transport is replaced at ``requests.get`` and
+``requests.Session``, the seams the provider tests already use, and the Tencent and 巨潮
+paths of the two tests that enter them are stubbed the way the provider tests stub them.
+'''
+OLD_CONSTANTS = r'''OTHER_ERRORS = [400, 404, 500, 502, 503]
+'''
+NEW_CONSTANTS = r'''OTHER_ERRORS = [400, 404, 500, 502, 503]
+
+
+@pytest.fixture(autouse=True)
+def no_slot_left_behind():
+    """Every place of the module's own semaphore is free again once a test is over. A call of
+    ``_em_get`` that took a slot and did not give it back would otherwise show as a hang —
+    the eleventh call of the run waits for ever, and takes the rest of the file with it. The
+    places are put back here, and the test that lost them is the one that fails."""
+    yield
+    taken = 0
+    while MODULE_SLOTS.acquire(blocking=False):
+        taken += 1
+    for _ in range(provider._EM_MAX_IN_FLIGHT):
+        MODULE_SLOTS.release()
+    assert taken == provider._EM_MAX_IN_FLIGHT, f"{taken} of {provider._EM_MAX_IN_FLIGHT} places were free after the test"
+'''
+OLD_WAYS = r'''# not as a name a call is made through: ``send`` is too common a name for a helper.
+SESSION_WAY = "send"
+'''
+NEW_WAYS = r'''# not as a name a call is made through: ``send`` is too common a name for a helper.
+SESSION_WAY = "send"
+# Constructors that make a transport: a call to one is a request in the making, and is read
+# even when what it makes is kept under a name that says nothing (``c = httpx.Client()``).
+CONSTRUCTORS = {"Client", "AsyncClient", "ClientSession", "PoolManager", "build_opener", "HTTPConnection", "HTTPSConnection"}
+# ``send`` is read on a session — an HTTP library, a name it was imported as, a name ending in
+# ``session`` or ``opener`` — and not on a ``*_client``: clients of other kinds send too.
+SESSION_WORD = re.compile(r"(?:^|_)(session|opener)$", re.I)
+# Transport classes, by which a class named where a class is named is told from a method.
+CLASSES = CONSTRUCTORS | {"Session", "session"}
+'''
+OLD_READER_COMMENT = r'''# in ``isinstance`` says what a thing is and sends nothing; ``async def`` is read like ``def``.
+'''
+NEW_READER_COMMENT = r'''# in ``isinstance`` says what a thing is and sends nothing — so does one named as a base
+# class, in a comparison, as the class ``typing.cast`` asks for; ``async def`` is read like
+# ``def``. A transport made by a constructor (``httpx.Client()``, ``build_opener()``) is read
+# even when kept under a name that says nothing; ``send`` is read on a session, not on a
+# ``*_client`` of another kind.
+'''
+OLD_NAMES_A_TRANSPORT = r'''def _names_a_transport(node: ast.AST, imported_as: dict) -> bool:
+    """Whether the name of the object a method is called on says it is a transport: an HTTP
+    library or a name it was imported as (``requests``, ``rq``), or a name whose last word is
+    ``session``, ``opener`` or ``client`` (``self._session``, ``http_session``)."""
+    names = []
+    while isinstance(node, ast.Attribute):
+        names.append(node.attr)
+        node = node.value
+    root = node.id if isinstance(node, ast.Name) else ""
+    named = names + ([root] if root else [])
+    return root in HTTP_LIBRARIES or root in imported_as or any(TRANSPORT_WORD.search(name) for name in named)
+'''
+NEW_NAMES_A_TRANSPORT = r'''def _name_parts(node: ast.AST) -> tuple:
+    """Where a name starts and the attributes after it: ``self._session.get`` gives
+    ``("self", ["_session", "get"])``."""
+    names = []
+    while isinstance(node, ast.Attribute):
+        names.append(node.attr)
+        node = node.value
+    return (node.id if isinstance(node, ast.Name) else ""), names
+
+
+def _names_a_transport(node: ast.AST, imported_as: dict) -> bool:
+    """Whether the name of the object a method is called on says it is a transport: an HTTP
+    library or a name it was imported as (``requests``, ``rq``), or a name whose last word is
+    ``session``, ``opener`` or ``client`` (``self._session``, ``http_session``)."""
+    root, names = _name_parts(node)
+    named = names + ([root] if root else [])
+    return root in HTTP_LIBRARIES or root in imported_as or any(TRANSPORT_WORD.search(name) for name in named)
+
+
+def _names_a_session(node: ast.AST, imported_as: dict) -> bool:
+    """Whether the object asked to ``send`` is a session: an HTTP library or a name it was
+    imported as (``requests``), or a name whose last word is ``session`` or ``opener``
+    (``self._session``). A ``*_client`` is not read as one: clients of other kinds send too."""
+    root, names = _name_parts(node)
+    named = names + ([root] if root else [])
+    return root in HTTP_LIBRARIES or root in imported_as or any(SESSION_WORD.search(name) for name in named)
+'''
+OLD_WAY_OF_HEAD = r'''        if target.attr == "urlopen":
+            return "urlopen"
+        if target.attr not in WAYS and target.attr != SESSION_WAY:
+            return None
+'''
+NEW_WAY_OF_HEAD = r'''        if target.attr == "urlopen":
+            return "urlopen"
+        if target.attr in CONSTRUCTORS and not isinstance(target.value, ast.Call):
+            return target.attr if _names_a_transport(target.value, imported_as) else None  # httpx.Client()
+        if target.attr not in WAYS and target.attr != SESSION_WAY:
+            return None
+'''
+OLD_WAY_OF_TAIL = r'''        return target.attr if _names_a_transport(target.value, imported_as) else None
+    if isinstance(target, ast.Name):
+        if target.id == "getattr":
+'''
+NEW_WAY_OF_TAIL = r'''        names_it = _names_a_session if target.attr == SESSION_WAY else _names_a_transport
+        return target.attr if names_it(target.value, imported_as) else None
+    if isinstance(target, ast.Name):
+        if target.id == "getattr":
+'''
+OLD_GETATTR_WAY = r'''        and _names_a_transport(args[0], imported_as)
+    ):
+        return wanted.value
+'''
+NEW_GETATTR_WAY = r'''        and (_names_a_session if wanted.value == SESSION_WAY else _names_a_transport)(args[0], imported_as)
+    ):
+        return wanted.value
+'''
+OLD_CLASS_HEAD = r'''def _names_a_class(tree: ast.AST) -> set:
+    """Attribute nodes that only name a class: in an annotation, or as the class argument of
+    ``isinstance``/``issubclass``. ``s: requests.Session`` says what ``s`` is; it sends nothing."""
+'''
+NEW_CLASS_HEAD = r'''def _is_a_cast(func: ast.AST) -> bool:
+    """``cast(...)`` — ``typing.cast``, or ``cast`` imported from ``typing``."""
+    return (isinstance(func, ast.Name) and func.id == "cast") or (isinstance(func, ast.Attribute) and func.attr == "cast")
+
+
+def _names_a_class(tree: ast.AST) -> set:
+    """Attribute nodes that only name a class: in an annotation, as the class argument of
+    ``isinstance``/``issubclass``, as a base class, in a comparison (``type(s) is
+    requests.Session``), as the class ``typing.cast`` asks for. ``s: requests.Session`` says
+    what ``s`` is; it sends nothing."""
+'''
+OLD_CLASS_TAIL = r'''        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"isinstance", "issubclass"}:
+            for cls in node.args[1:]:
+                named.update(ast.walk(cls))
+    return named
+'''
+NEW_CLASS_TAIL = r'''        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"isinstance", "issubclass"}:
+            for cls in node.args[1:]:
+                named.update(ast.walk(cls))
+        if isinstance(node, ast.ClassDef):  # class Only(requests.Session): names its base
+            for base in node.bases + [keyword.value for keyword in node.keywords]:
+                named.update(ast.walk(base))
+        if isinstance(node, ast.Call) and _is_a_cast(node.func):  # typing.cast(requests.Session, s)
+            named.update(ast.walk(node.args[0]) if node.args else [])
+        if isinstance(node, ast.Compare):  # type(s) is requests.Session
+            for side in [node.left, *node.comparators]:
+                named.update(a for a in ast.walk(side) if isinstance(a, ast.Attribute) and a.attr in CLASSES)
+    return named
+'''
+OLD_VISIT = r'''            and (node.attr in WAYS or node.attr == SESSION_WAY)
+            and not (isinstance(node.value, ast.Name) and (node.value.id, node.attr) in MODULE_PATHS)
+            and _names_a_transport(node.value, imported_as)
+        ):
+'''
+NEW_VISIT = r'''            and (node.attr in WAYS or node.attr == SESSION_WAY)
+            and (node.attr != SESSION_WAY or _names_a_session(node.value, imported_as))
+            and not (isinstance(node.value, ast.Name) and (node.value.id, node.attr) in MODULE_PATHS)
+            and _names_a_transport(node.value, imported_as)
+        ):
+'''
+# what the reader now also reads when a transport is made on the spot
+SENDING_EXPECTATION_UPDATES = [
+    (r'''    ("import urllib.request\n\ndef fetch(url):\n    r = urllib.request.build_opener().open(url)\n", [("fetch", "open", None)]),''',
+     r'''    ("import urllib.request\n\ndef fetch(url):\n    r = urllib.request.build_opener().open(url)\n", [("fetch", "open", None), ("fetch", "build_opener", None)]),'''),
+    (r'''    ("import httpx\n\ndef fetch(url):\n    r = httpx.Client().get(url)\n", [("fetch", "get", None)]),''',
+     r'''    ("import httpx\n\ndef fetch(url):\n    r = httpx.Client().get(url)\n", [("fetch", "get", None), ("fetch", "Client", None)]),'''),
+    (r'''    ("import urllib3\n\ndef fetch(url):\n    r = urllib3.PoolManager().request('GET', url)\n", [("fetch", "request", None)]),''',
+     r'''    ("import urllib3\n\ndef fetch(url):\n    r = urllib3.PoolManager().request('GET', url)\n", [("fetch", "request", None), ("fetch", "PoolManager", None)]),'''),
+    (r'''    ("import http.client\n\ndef fetch(url):\n    r = http.client.HTTPConnection('x.cn').request('GET', url)\n", [("fetch", "request", None)]),''',
+     r'''    ("import http.client\n\ndef fetch(url):\n    r = http.client.HTTPConnection('x.cn').request('GET', url)\n", [("fetch", "request", None), ("fetch", "HTTPConnection", None)]),'''),
+    (r'''    ("import httpx\n\nasync def fetch(url):\n    r = await httpx.AsyncClient().get(url)\n", [("fetch", "get", None)]),''',
+     r'''    ("import httpx\n\nasync def fetch(url):\n    r = await httpx.AsyncClient().get(url)\n", [("fetch", "get", None), ("fetch", "AsyncClient", None)]),'''),
+]
+OLD_SENDING_TAIL = r'''    ("import requests\n\ndef fetch(p):\n    fn = getattr(requests, 'send')\n    r = fn(p)\n", [("fetch", "send", None)]),
+]
+'''
+NEW_SENDING_TAIL = r'''    ("import requests\n\ndef fetch(p):\n    fn = getattr(requests, 'send')\n    r = fn(p)\n", [("fetch", "send", None)]),
+    # a session's send, named without being called
+    ("def fetch(session, p):\n    probe = session.send\n    return probe(p)\n", [("fetch", "send", None)]),
+    ("import functools\n\ndef fetch(session, p):\n    sender = functools.partial(session.send)\n    return sender(p)\n", [("fetch", "send", None)]),
+    ("def fetch(self, p):\n    handler = self._session.send\n    return handler(p)\n", [("fetch", "send", None)]),
+    # a constructor imported under another name
+    ("import http.client\nfrom http.client import HTTPConnection as HC\n\ndef fetch(url):\n    r = HC('x.cn').request('GET', url)\n", [("fetch", "request", None), ("fetch", "HTTPConnection", None)]),
+    ("from urllib.request import build_opener as bo\n\ndef fetch(url):\n    r = bo().open(url)\n", [("fetch", "open", None), ("fetch", "build_opener", None)]),
+    # a transport made and kept under a name that says nothing: the making is read
+    ("import httpx\n\ndef fetch(url):\n    c = httpx.Client()\n    return c.get(url)\n", [("fetch", "Client", None)]),
+    ("import aiohttp\n\nasync def fetch(url):\n    c = aiohttp.ClientSession()\n    r = await c.get(url)\n", [("fetch", "ClientSession", None)]),
+    ("import urllib.request\n\ndef fetch(url):\n    o = urllib.request.build_opener()\n    r = o.open(url)\n", [("fetch", "build_opener", None)]),
+]
+'''
+OLD_NOT_SENDING_TAIL = r'''    "import requests\n\nx: requests.Session = None\n",
+]
+'''
+NEW_NOT_SENDING_TAIL = r'''    "import requests\n\nx: requests.Session = None\n",
+    "import requests\n\nasync def name() -> requests.Session:\n    return None\n",
+    # a transport's class named where a class is named: as a base, in a comparison, as the
+    # class typing.cast asks for
+    "import requests\n\nclass Only(requests.Session):\n    pass\n",
+    "import requests\n\ndef check(s):\n    return type(s) is requests.Session\n",
+    "import requests\n\ndef check(s):\n    return s.__class__ == requests.Session\n",
+    "import typing, requests\n\ndef check(s):\n    return typing.cast(requests.Session, s)\n",
+    "from typing import cast\nimport requests\n\ndef check(s):\n    return cast(requests.Session, s)\n",
+    # send on a client of another kind: not a session, not read
+    "def notify(notify_client, msg):\n    notify_client.send(msg)\n",
+    "def notify(self, msg):\n    return self._client.send(msg)\n",
+    "def notify(client, msg):\n    sender = client.send\n    return sender(msg)\n",
+    "def notify(client, msg):\n    sender = getattr(client, 'send')\n    return sender(msg)\n",
+]
+'''
+OLD_LIST_COMMENT = '''# The requests this file sends outside the entry — none of them to Eastmoney — the two
+# places a session is opened for the entry to use, and the one AKShare function it calls
+# (巨潮), which sends on its own. The URL is the constant the call is given; None when it
+# is built at run time.
+'''
+NEW_LIST_COMMENT = '''# The requests this file sends outside the entry — none of them to Eastmoney — the two
+# places a session is opened for the entry to use, the opener ``_tencent_quote`` builds and
+# the one it asks, and the one AKShare function it calls (巨潮), which sends on its own. The
+# URL is the constant the call is given; None when it is built at run time.
+'''
+OLD_LIST_LINE = '''    ("_tencent_quote", "open", None),  # urllib; the URL is joined from the codes asked for
+'''
+NEW_LIST_LINE = '''    ("_tencent_quote", "build_opener", None),  # the opener built there, then asked
+    ("_tencent_quote", "open", None),  # urllib; the URL is joined from the codes asked for
+'''
+TEST_REPLACEMENTS = [
+    (OLD_LIST_COMMENT, NEW_LIST_COMMENT),
+    (OLD_LIST_LINE, NEW_LIST_LINE),
+    (OLD_HEAD, NEW_HEAD),
+    (OLD_CONSTANTS, NEW_CONSTANTS),
+    (OLD_WAYS, NEW_WAYS),
+    (OLD_READER_COMMENT, NEW_READER_COMMENT),
+    (OLD_NAMES_A_TRANSPORT, NEW_NAMES_A_TRANSPORT),
+    (OLD_WAY_OF_HEAD, NEW_WAY_OF_HEAD),
+    (OLD_WAY_OF_TAIL, NEW_WAY_OF_TAIL),
+    (OLD_GETATTR_WAY, NEW_GETATTR_WAY),
+    (OLD_CLASS_HEAD, NEW_CLASS_HEAD),
+    (OLD_CLASS_TAIL, NEW_CLASS_TAIL),
+    (OLD_VISIT, NEW_VISIT),
+    *SENDING_EXPECTATION_UPDATES,
+    (OLD_SENDING_TAIL, NEW_SENDING_TAIL),
+    (OLD_NOT_SENDING_TAIL, NEW_NOT_SENDING_TAIL),
+]
+
+# ── conftest ──
+OLD_CONFTEST_DOC = r'''    again after every sleep: on the real clock it would spin for the whole interval, and
+    on a clock that never moved it would give up with an error after a thousand rounds.
+'''
+NEW_CONFTEST_DOC = r'''    again after every sleep: on the real clock it would spin for the whole interval, and
+    on a clock that never moved it would give up with an error after a thousand rounds. The
+    sleep here keeps count of waits of no length in a row and gives up itself after as
+    many, so that guard broken is a red test and not a hang.
+'''
+OLD_CONFTEST_BODY = r'''    now = [0.0]
+    monkeypatch.setattr(cn_astock_provider, "_em_next_at", 0.0)
+    monkeypatch.setattr(cn_astock_provider, "_em_clock", lambda: now[0])
+    monkeypatch.setattr(cn_astock_provider, "_em_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+'''
+NEW_CONFTEST_BODY = r'''    now, idle = [0.0], [0]
+
+    def sleep(seconds: float) -> None:
+        if seconds > 0:
+            idle[0] = 0
+            now[0] += seconds
+            return
+        # A wait of exactly nothing, slept on: the clock would never move. The pacing loop
+        # has its own guard for that; were that guard broken too, the test is to fail here.
+        idle[0] += 1
+        if idle[0] > cn_astock_provider._EM_MAX_STALLED_SLEEPS + 5:
+            raise AssertionError(f"{idle[0]} sleeps of no length in a row: the clock would never move")
+
+    monkeypatch.setattr(cn_astock_provider, "_em_next_at", 0.0)
+    monkeypatch.setattr(cn_astock_provider, "_em_clock", lambda: now[0])
+    monkeypatch.setattr(cn_astock_provider, "_em_sleep", sleep)
+'''
+CONFTEST_REPLACEMENTS = [(OLD_CONFTEST_DOC, NEW_CONFTEST_DOC), (OLD_CONFTEST_BODY, NEW_CONFTEST_BODY)]
+
+TARGETS = {
+    # name: (replacements, sha before, sha after)
+    "test": (TEST_REPLACEMENTS, "55171ca38d217290f25bd084fdbc242a445a3366ee2600fd8adfc94322a28c11", "621525d519a902447b758da0ea9b58817ad417803c14034ff714d660b7aff4f6"),
+    "conftest": (CONFTEST_REPLACEMENTS, "0ae4788c7f1b55f64dd9fdde9496e654d5b4d4058b361dc1a2d372e1597672d0", "a5df6cd8f06a507c21754319546a2eeeef7c2e7ecdb601dee7a1f59286c12ab4"),
+}
+
+
+def patched(text: str, replacements) -> str:
+    for old, new in replacements:
+        assert text.count(old) == 1, f"anchor not found exactly once: {old[:70]!r}"
+        text = text.replace(old, new)
+    return text
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    check = "--check" in args
+    args = [a for a in args if a != "--check"]
+    if len(args) != 2 or args[0] not in TARGETS:
+        print(__doc__)
+        return 2
+    name, path = args
+    replacements, old_sha, new_sha = TARGETS[name]
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if sha == new_sha:
+        print("already applied")
+        return 0
+    if sha != old_sha:
+        print(f"unexpected input: sha256 {sha}")
+        return 1
+    if check:
+        print("not applied")
+        return 1
+    path.write_bytes(patched(text, replacements).encode("utf-8"))
+    print("applied")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

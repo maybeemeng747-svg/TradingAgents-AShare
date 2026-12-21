@@ -1,0 +1,143 @@
+"""[UPSTREAM-1208-005-R1] apply the provider side of the candidate.
+
+Usage: python patch.py <path to cn_astock_provider.py> [--check]
+Replaces the block between ``# ── Eastmoney pacing ──`` and ``# ── Ticker normalization ──``
+with ``PACING`` below. Nothing else in the file is touched. With ``--check`` the file is
+only read: exit 0 when it already holds ``PACING`` exactly, 1 otherwise.
+"""
+import io
+import sys
+
+START = "# ── Eastmoney pacing ──\n"
+END = "# ── Ticker normalization ──\n"
+
+PACING = '''# ── Eastmoney pacing ──
+
+# [UPSTREAM-1208-005] em_throttle
+# One pace for every Eastmoney request in this file, whatever the endpoint. The
+# ``_rate_limit`` above only sleeps when the same endpoint is asked twice in a row, so a
+# round of fallbacks walks a dozen endpoints back to back; the figures simonlin v0.2.11
+# cites from the community are a few requests per second. Letting one request through every
+# 1.1–1.5 s stays under them however many threads ask — what that does and does not
+# promise is written on ``_em_wait``.
+_EM_MIN_INTERVAL = 1.0
+_EM_JITTER = (0.1, 0.5)
+# A 429 or a 403 is answered by waiting and asking again, this many times at most.
+_EM_BACKOFF_SECONDS = (2.0, 4.0)
+_EM_LIMITED_STATUS = (429, 403)
+# [UPSTREAM-1208-005-R1] em_throttle_followups
+# Any other status from 400 up (404, 500, 502, 503…) is an error and is not asked again:
+# callers read the body without looking at the status, and an error whose body happens to
+# be JSON would be reported as "no data". Every "nothing here" answer the callers know how
+# to read comes as a 200 with an empty result; a 4xx or a 5xx is not one of them.
+# Requests to Eastmoney in flight at once, at most: ten, the concurrency the parent card
+# cites. A slot is held for the whole of ``_em_get``, back-offs included.
+_EM_MAX_IN_FLIGHT = 10
+# Sleeps in a row that leave the clock where it was before ``_em_wait`` gives up. With the
+# clock and the sleep the module ships with every sleep moves the clock, so this is reached
+# only when the two do not match — a test's fakes, say — where spinning for ever is worse
+# than failing.
+_EM_MAX_STALLED_SLEEPS = 1000
+_em_lock = threading.Lock()  # the fetch pool asks from several threads at once
+_em_slots = threading.Semaphore(_EM_MAX_IN_FLIGHT)
+_em_next_at = 0.0  # monotonic time the next Eastmoney request may be let through
+_em_clock = time.monotonic  # the pacing tests stand in for the three names below
+_em_sleep = time.sleep
+_em_uniform = random.uniform
+
+
+def _em_wait() -> None:
+    """Wait until an Eastmoney request may be let through, and take that moment.
+
+    A request is let through ``_EM_MIN_INTERVAL`` plus a random ``_EM_JITTER`` seconds
+    after the previous one was; one that comes later than that waits for nothing. The
+    clock is read again after every sleep, under the lock, so a thread that wakes early —
+    or finds that others were let through while it slept — waits out the rest instead of
+    joining them. What this spaces is the moment each caller is let through: a thread
+    that is then delayed before it sends sends late, and the next request may follow it
+    sooner than the interval. The lock is held neither while sleeping nor while a request
+    is in flight.
+
+    There is no queue. Whoever reads the clock when a moment has come is let through, so
+    among many threads one can watch dozens of others go first, and how long any one wait
+    lasts varies; what holds is the rate. Raises ``RuntimeError`` after
+    ``_EM_MAX_STALLED_SLEEPS`` sleeps in a row that left the clock where it was.
+    """
+    global _em_next_at  # assigned below; without this the name would be read as a local
+    stalled = 0  # sleeps in a row after which the clock had not moved past where they began
+    slept_from = None  # the clock when the last sleep began; nothing before the first
+    while True:
+        now = _em_clock()
+        if slept_from is None or now > slept_from:
+            stalled = 0
+        else:
+            stalled += 1
+            if stalled >= _EM_MAX_STALLED_SLEEPS:
+                raise RuntimeError(
+                    f"Eastmoney pacing: the clock did not move across {stalled} sleeps in a row"
+                )
+        with _em_lock:
+            wait = _em_next_at - now
+            if wait <= 0:
+                _em_next_at = now + _EM_MIN_INTERVAL + _em_uniform(*_EM_JITTER)
+                return
+        _em_sleep(wait)
+        slept_from = now
+
+
+def _em_get(url: str, *, session=None, **kwargs) -> "requests.Response":
+    """Send one Eastmoney request: ``requests.get`` without a session, that session's ``get``
+    with one. Keyword arguments reach the transport untouched. A 429 or a 403 is answered by
+    waiting the next of ``_EM_BACKOFF_SECONDS`` and asking again — the ask takes its turn
+    in the pace — until the waits run out; any other status from 400 up is not asked again.
+    A refusal is raised as ``requests.HTTPError`` with the response attached: callers read
+    the body without looking at the status, and a refusal whose body happens to be JSON
+    would otherwise be reported as "no data". An answer without an integer status is handed
+    back as received; an error from the transport is raised as received, unasked again.
+
+    No more than ``_EM_MAX_IN_FLIGHT`` calls hold a slot at once. The slot is taken before
+    the pace turn, never after: a thread let through and then held waiting for a slot would
+    send late, together with the next one let through, and the pace would come apart.
+    """
+    attempts = len(_EM_BACKOFF_SECONDS) + 1
+    with _em_slots:
+        for attempt in range(attempts):
+            _em_wait()
+            response = (requests.get if session is None else session.get)(url, **kwargs)
+            status = getattr(response, "status_code", None)
+            if not isinstance(status, int) or status < 400:
+                return response
+            if status not in _EM_LIMITED_STATUS:
+                raise requests.HTTPError(f"Eastmoney answered {status}: {url}", response=response)
+            if attempt < attempts - 1:
+                _em_sleep(_EM_BACKOFF_SECONDS[attempt])
+        raise requests.HTTPError(
+            f"Eastmoney answered {status} {attempts} times in a row: {url}", response=response
+        )
+
+
+'''
+
+
+def main() -> int:
+    path = sys.argv[1]
+    check = "--check" in sys.argv[2:]
+    text = io.open(path, encoding="utf-8").read()
+    start, end = text.index(START), text.index(END)
+    if start >= end or text.count(START) != 1 or text.count(END) != 1:
+        print("anchors not found exactly once, in this order")
+        return 2
+    current = text[start:end]
+    if current == PACING:
+        print("already applied")
+        return 0
+    if check:
+        print("differs from the candidate")
+        return 1
+    io.open(path, "w", encoding="utf-8").write(text[:start] + PACING + text[end:])
+    print("applied")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

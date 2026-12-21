@@ -1,0 +1,57 @@
+"""[UPSTREAM-1208-005-R1] what each provider method said when Eastmoney answered an error
+status other than 429/403 with a JSON body — run against a /tmp copy, before and after.
+
+Usage: python -S probe_error_statuses.py <copy root> <site-packages dir>
+The transport is replaced before anything is sent; nothing opens a connection. ``-S`` keeps
+the editable-install import hook out, so the copy's candidate is what gets imported.
+"""
+import sys
+from unittest.mock import MagicMock
+
+COPY, SITE = sys.argv[1], sys.argv[2]
+sys.path[:0] = [COPY, SITE]
+
+import tradingagents.dataflows.providers.cn_astock_provider as provider  # noqa: E402
+
+assert provider.__file__.startswith(COPY), provider.__file__
+
+CALLS = [
+    ("research_report", lambda p: p.get_research_report("600519.SH"), "[DATA-011] REPORT_FAILED", "REPORT_NORMAL_NO_DATA"),
+    ("ratings", lambda p: p.get_ratings("600519.SH"), "[DATA-012] RATINGS_FAILED", "RATINGS_NORMAL_NO_DATA"),
+    ("insider_transactions", lambda p: p.get_insider_transactions("600519.SH", "2026-12-18"), "Insider transactions unavailable", "No insider transaction data found"),
+    ("lhb_detail", lambda p: p.get_lhb_detail("600519.SH", "2026-12-18", force=True), "LHB_FAILED", "LHB_NORMAL_NO_DATA"),
+    ("lhb_data", lambda p: p.get_lhb_data("2026-12-18"), "龙虎榜数据获取失败", "无龙虎榜数据"),
+    ("margin_trading", lambda p: p.get_margin_trading("600519.SH"), "[DATA-010] MARGIN_FAILED", "MARGIN_NORMAL_NO_DATA"),
+    ("buybacks", lambda p: p.get_buybacks("600519.SH"), "[DATA-013] BUYBACK_FAILED", "BUYBACK_NORMAL_NO_DATA"),
+    ("hot_stocks", lambda p: p.get_hot_stocks(), "[DATA-016] HOT_STOCKS_FAILED", "HOT_STOCKS_NORMAL_NO_DATA"),
+    ("zt_pool", lambda p: p.get_zt_pool("2026-12-18"), "ZT_POOL_FAILED", "ZT_POOL_NORMAL_NO_DATA"),
+    ("news", lambda p: p.get_news("002138", "2026-01-01", "2026-01-10"), "News unavailable", None),
+    ("fund_flow", lambda p: p.get_individual_fund_flow("603629.SH"), "个股资金流向数据获取失败", "近期主力资金流向数据暂不可用"),
+    ("board_fund_flow", lambda p: p.get_board_fund_flow(), "板块资金流向数据获取失败", "板块资金流向数据暂不可用"),
+    ("global_news", lambda p: p.get_global_news("2026-12-18"), "Global news unavailable", "全球"),
+]
+provider._rate_limit = lambda *_args, **_kwargs: None
+
+for status in (404, 500, 502, 503):
+    row = []
+    for name, call, failed, no_data in CALLS:
+        refused = MagicMock(name=f"refused_{status}")
+        refused.status_code = status
+        refused.json.return_value = {"code": status, "message": "service unavailable"}
+        asked = []
+
+        def get(url, _refused=refused, _asked=asked, **kwargs):
+            _asked.append(url)
+            return _refused
+
+        session = MagicMock()
+        session.get.side_effect = get
+        provider.requests.get = get
+        provider.requests.Session = MagicMock(return_value=session)
+        try:
+            result = call(provider.CnAstockProvider())
+        except Exception as error:  # noqa: BLE001
+            result = f"RAISED {type(error).__name__}: {error}"
+        verdict = "FAILED-text" if failed in result else ("NO-DATA-text" if (no_data is None or no_data in result) else "other")
+        row.append(f"{name}={verdict}(asks {len(asked)})")
+    print(status, " | ".join(row))
