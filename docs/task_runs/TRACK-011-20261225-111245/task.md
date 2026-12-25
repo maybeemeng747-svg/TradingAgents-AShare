@@ -81,3 +81,19 @@
 - 第 2 轮复审员对提交计划的两点提醒：守卫脚本的 `index` 对 `--allow-extra` 的文件只认路径、不看内容，暂存之后要自己看 `git diff --cached -U0 -- docs/TASKS.md` 是不是只有本卡的块、没有 `-` 行；提交不带 `-a`、不带路径。它还提到第 1523 行附近的“历史任务总表”也许要加一条——主会话核对了：那张表最后一条是 2026-06-29 的，12 月以来入库的卡都没有往里加（`UPSTREAM-081-002-R2`、`DATA-015-R1`、`UPSTREAM-1208-005` 等都不在），本卡照旧不加。
 - 暂存的 `docs/TASKS.md` 用 `proto/splice_tasks.py.txt` 构造：工作树的文件把 `UPSTREAM-1208-005-R1` 那张卡换成 HEAD 里的版本，其余不动；脚本自己核对两头的差异各落在哪张卡里。
 - 提交：见第 9 节。
+
+## 9. 入库（13:19）
+
+- 13:19 本地提交 `a33fb8c`（85 个路径，5451 行增 4 行减）：`frontend/src/components/TrackingBoardV2Panel.tsx`（`1f769c4c…`）、`frontend/src/components/TrackingBoardV2Panel.holdings.test.tsx`（`9fc97934…`）、两轮复审报告、运行档案、`docs/DEVLOG.md`、`docs/TASKS.md`。暂存的 `docs/TASKS.md` 是拼出来的版本：相对提交前的 HEAD 只有第 5943 行起 38 行的插入（TRACK-011 卡（done）、TRACK-012、TRACK-013），没有 `-` 行；`UPSTREAM-1208-005-R1` 卡的两处变更留在工作树，提交后 `git diff -U0 -- docs/TASKS.md` 只有第 687 至 688 行与第 696 行那两处。
+- 暂存后、提交前的把关：`scripts/subagent_guard.py index --against scope-before-review-r2.txt`，83 个非代码文件逐个 `--allow-extra`，两个代码文件的 DIGEST `98f89cac…` 与派复审前的范围指纹相同，退出码 0；`git diff --cached --check` 为空——原始输出文件末尾多出的空行有 18 处被它报出来（vitest 的输出末尾带空行），暂存前去掉了。提交不带 `-a`、不带路径。
+- `release --task-id TRACK-011`：`no downstream tasks to release`，文件没有变（先在副本上试过，`cmp` 相同；`round2/release-trial.txt`、`round2/release.txt`）。
+- 入库后的只读核对：HEAD 里两个代码文件与第 2 轮复审看的字节逐字节相同；工作树里只剩 `UPSTREAM-1208-005-R1` 的三个代码文件与 `docs/TASKS.md` 的两处变更、它的档案新文件、两个别的会话留下的 `session-archive-20261207-*.md`；受保护文件与派复审前逐字节相同（`round2/protected-after-commit.txt`）；后端（pid 1541）、调度器（1532）、前端开发服务（1670）仍是 12-21 10:31 启动的，没有重启；没有 push——HEAD 比 `myfork/local/tradingagents-custom` 多 4 个提交（`b11390c`、`4b51f23`、`526705d`、`a33fb8c`）。
+- 前端是 vite 开发服务，第 1 轮候选 12:03 起就热更新在页面上了，入库不改变线上行为。
+
+## 10. 留给孟的
+
+1. “跌”指哪一种：TA 里从来没有这个标签；这张卡按“每只持仓后面都有一个能点进去分析的状态”做。复审员发现 `/Users/maybee/vibe-astock/desktop` 的开发服务 10:51:48 启动，与孟那句话几乎同时——“跌”也可能是 Vibe AStock 里的。
+2. 点进去之后页面上是别的股票，只有聊天输入框预填了一句（`TRACK-012`，proposed，拟 P2）：要不要做。
+3. 从持仓表进分析页不带“已持仓”与意图，不改配置直接发送时按“观察、持仓为否”分析（`TRACK-013`，proposed，拟 P2）：要不要做、意图要不要一并设成持仓复盘。
+4. 流程：这张卡的实现与测试是主会话在副本里写的、实现工只运行脚本落盘（前一张只改前端的卡 `UPSTREAM-081-002-R2` 相同）；按规则「模型分工」的原文是偏离，两轮复审都点了。以后照规则做（实现工自己写），还是定一条例外写进规则。
+5. 建议级里没有改的两处测试弱点（颜色断言用子串；“恰好跳一次”只在点击之后同步看），下次动这个测试文件时处理，没有另立卡。
