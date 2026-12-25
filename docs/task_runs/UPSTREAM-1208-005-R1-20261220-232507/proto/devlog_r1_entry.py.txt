@@ -1,0 +1,45 @@
+"""UPSTREAM-1208-005-R1 round 4: give the 2026-12-25 work its own DEVLOG entry on top.
+
+    python devlog_r1_entry.py <docs/DEVLOG.md to edit>
+
+The "续（2026-12-25）" bullet added at the stop point inside the 2026-12-21 entry moves into
+the new entry; every replacement must match exactly once.
+"""
+import pathlib
+import sys
+
+p = pathlib.Path(sys.argv[1])
+t = p.read_text(encoding="utf-8")
+
+OLD_H = "2026-12-25 孟特批第 4 轮，候选 13:28 落盘，全量对照与第 4 轮复审待做）"
+NEW_H = "2026-12-25 孟特批第 4 轮，见上面 2026-12-25 的条目）"
+assert t.count(OLD_H) == 1, t.count(OLD_H)
+t = t.replace(OLD_H, NEW_H)
+
+lines = t.split("\n")
+hit = [i for i, line in enumerate(lines) if line.startswith("- 续（2026-12-25）：孟 10:51 对“特批再加一轮修复”回“批”")]
+assert len(hit) == 1, hit
+del lines[hit[0]]
+
+head = [i for i, line in enumerate(lines) if line.startswith("## 2026-12-25 | TRACK-011 ")]
+assert len(head) == 1, head
+ENTRY = """## 2026-12-25 | UPSTREAM-1208-005-R1 特批的第 4 轮——东财节流建议级的测试补修：名额夹具取多少补多少、线程用例自己收尾、读法只看对象自己的最后一词（P3；孟 2026-12-25 10:51 回“批”；独立复审：第 4 轮待审；候选已落盘未提交）
+
+- 授权：2026-12-21 三轮独立复审均 FAIL、两轮修复名额用完之后标了 NEEDS_HUMAN。孟 2026-12-25 10:51 对主会话汇报里的“特批再加一轮修复”回“批”（原话是“批 然后我在跟踪看板里面……”，后半句是 `TRACK-011` 的交代）。主会话把它当作只批这一项：卡面状态由 `blocked-human` 改回 `in_progress`、`human_gate` 由 `true` 改回 `false`，范围收窄为只改测试文件；线上代码怎么处置、push、重启、优先级几项没有动，仍等孟定。全程在 14:00–18:00 之外（10:51 至 13:38，18:05 之后续）。
+- 第 3 轮六条逐条怎么改（都在 `tests/test_upstream_1208_005_em_throttle.py`，237 条变 258 条；provider 与 conftest 没有动）：
+  - [P2] 名额夹具 `no_slot_left_behind` 收尾时补回写死的 10 个名额，会把错误的容量在第一条用例之后悄悄拨回：改成取多少、补多少——收尾时把当时还空着的名额全取出来数一遍再放回去，数出来不等于 `_EM_MAX_IN_FLIGHT` 就记进 `SLOTS_FOUND_WRONG` 并让那条用例失败；之后的用例一进来就跳过（出厂信号量已经不对了，再跑下去每条都要等满 30 秒的定时器）。第 1 轮那条 P2（在途上限的线上接线没有用例钉住）由此有干净的证据。
+  - [P2] 三处读法规则没有自测：`SENDING` 补手工建的 `http.client.HTTPSConnection`、`opener.send`、`self._opener.send`；`NOT_SENDING` 补构造器名字挂在非传输层的对象上（`self.Client()` 等三种）。
+  - [P3] 读不到又没列明的写法：复审员点名的八处写进 `KNOWN_NOT_SEEN`（`httpx.stream`、`urllib3.ProxyManager`、`urllib3.HTTPConnectionPool`、`websocket.create_connection`、`getattr(opener, 'open')`、名叫 `_em_get` 的嵌套函数与方法、`c = httpx.Client()` 之后在它上面发的那一下）。
+  - [P3] `MAKES_A_TRANSPORT` 按子串认，把按名导入的 `ConnectionError` 记成请求：改成精确集合 `frozenset(CONSTRUCTORS | {"Session", "session"})`。
+  - [P3] “链上任何一个名字像传输层”没有用例钉住且有误报（`self._session.headers.get(...)` 被记成请求）：改成只看对象自己的最后一词（`_last_word_names_it`）。
+  - [P3] 30 秒定时器只打断主线程：线程用例的主体包进 `try/finally`（先放行，再在 5 秒的期限内逐个 join），另加一条元测试（让线程用例半路抛错，断言它返回后线程数回到原样）。
+- 证据（运行档案 `docs/task_runs/UPSTREAM-1208-005-R1-20261220-232507/` 第 15 至 17 节）：仓库外副本里新文件 `258 passed`；卡的门禁 `1138 passed, 2 skipped`，拦下 28 次；相关回归 `3 failed, 4016 passed, 2 skipped`，拦下 64 次（三条失败是既有的；相关回归的文件清单里没有本卡的测试文件，条数与第 3 轮相同）。13:28 落盘后在工作树里实现工与主会话各跑一遍，结果相同。变异 26 个：23 个变红，3 个按设计是绿的（T07、P11、P14）；第 3 轮复审员那条“夹具不查也不补时断言改掉照样全绿”的演示，换成第 4 轮的夹具就变红（P12、P15 各 `2 failed`）。
+- 全量对照：__FULL__
+- 这对线上的影响：没有。这一轮只改了测试文件；线上后端与调度器跑的 provider 代码一个字节没变（它仍是这份未过审的候选，见 2026-12-21 的条目）。
+- 没有做的：出厂信号量被发现不对之后，这份文件其余用例全部跳过，跳过的不再给出各自的证据；元测试依赖 `threading.active_count()` 回到原样，没有专门防别的测试文件留下的线程；30 秒定时器仍然只打断主线程；`KNOWN_NOT_SEEN` 是“读不到”的清单，读法仍不防故意绕过。
+- 流程：这一轮的改动仍是主会话在仓库外副本里写、实现工只运行补丁脚本落盘（与规则「模型分工」的偏离，`TRACK-011` 两轮复审都点了，孟还没有定）；实现工是全新上下文。主会话这段时间的两个错：变异数一度写成 24（实际 26，档案里的原始结果一直是对的）；往档案里存文件时覆盖了已入库的 `proto/test_upstream_1208_005_em_throttle_r3.py.txt`（第 3 轮的第一版），4 分钟后从 `git status` 里发现、按 HEAD 写回，没有进过任何提交。
+- 独立复审：__REVIEW__
+"""
+lines[head[0]:head[0]] = ENTRY.split("\n")
+p.write_text("\n".join(lines), encoding="utf-8")
+print("devlog: R1 2026-12-25 entry inserted at line", head[0] + 1)

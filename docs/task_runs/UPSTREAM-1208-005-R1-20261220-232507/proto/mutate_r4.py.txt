@@ -1,0 +1,160 @@
+"""UPSTREAM-1208-005-R1 round 4: mutation runner for the patched test file.
+
+    python mutate_r4.py <copy root> <results file> [name filter]
+
+<copy root> holds the round-4 candidate (patched test file, candidate provider and conftest)
+and has no .venv of its own: the repository's interpreter is used. Every run goes through the
+copy's scripts/isolated_pytest.sh with the socket-level offline guard (-p nonet_plugin) and is
+valid only if the guard reports itself effective. Each mutation is written, run, and undone;
+the copy is checked to be back to its original bytes at the end.
+"""
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(sys.argv[1]).resolve()
+RESULTS = pathlib.Path(sys.argv[2])
+FILTER = sys.argv[3] if len(sys.argv) > 3 else ""
+REPO_PY = "/Users/maybee/TradingAgents-AShare/.venv/bin/python"
+GUARD = "docs/task_runs/DATA-015-R1-20261217-044318/guard"
+TEST = ROOT / "tests/test_upstream_1208_005_em_throttle.py"
+PROVIDER = ROOT / "tradingagents/dataflows/providers/cn_astock_provider.py"
+TESTFILE = "tests/test_upstream_1208_005_em_throttle.py"
+FIXED = "    for _ in range(provider._EM_MAX_IN_FLIGHT):\n        MODULE_SLOTS.release()"
+TAKEN = "    for _ in range(taken):\n        MODULE_SLOTS.release()"
+FINALLY = '''        try:
+            for thread in threads:
+                thread.start()
+            for _ in range(cap):
+                entered.get(timeout=10)
+            with pytest.raises(queue.Empty):
+                entered.get(timeout=0.3)  # no eleventh request while ten are unanswered
+            assert count == {"now": cap, "peak": cap}
+        finally:
+            # However the test ends, the answers are let out and the threads are waited for
+            # here, while the stand-ins are still in place: a thread that outlived them
+            # would go on asking, and reach the real ``requests.get``.
+            release.set()
+            deadline = time.monotonic() + 5
+            for thread in threads:
+                if thread.ident is not None:  # one the alarm kept from starting cannot be joined
+                    thread.join(max(0.0, deadline - time.monotonic()))
+        assert not any(thread.is_alive() for thread in threads)'''
+NO_FINALLY = '''        for thread in threads:
+            thread.start()
+        for _ in range(cap):
+            entered.get(timeout=10)
+        with pytest.raises(queue.Empty):
+            entered.get(timeout=0.3)  # no eleventh request while ten are unanswered
+        assert count == {"now": cap, "peak": cap}
+
+        release.set()
+        for thread in threads:
+            thread.join(10)
+        assert not any(thread.is_alive() for thread in threads)'''
+SHIPPED = "_em_slots = threading.Semaphore(_EM_MAX_IN_FLIGHT)"
+SHIPPED_1000 = "_em_slots = threading.Semaphore(1000)"
+SHIPPED_1 = "_em_slots = threading.Semaphore(1)"
+CHECK = '    if taken != provider._EM_MAX_IN_FLIGHT:\n        SLOTS_FOUND_WRONG.append(f"{taken} of {provider._EM_MAX_IN_FLIGHT} places were free after {request.node.name}")\n    assert taken == provider._EM_MAX_IN_FLIGHT, f"{taken} of {provider._EM_MAX_IN_FLIGHT} places were free after the test"'
+LAST_WORD = '    return bool(last_word.search(names[0] if names else root))'
+ANY_WORD = '    return any(last_word.search(name) for name in names + ([root] if root else []))'
+EXACT = 'MAKES_A_TRANSPORT = frozenset(CONSTRUCTORS | {"Session", "session"})'
+REGEX = 'MAKES_A_TRANSPORT = re.compile(r"Session|build_opener|Client|PoolManager|Connection", re.I)'
+USE_A = 'if alias.name in WAYS or alias.name in MAKES_A_TRANSPORT:'
+USE_A_OLD = 'if alias.name in WAYS or MAKES_A_TRANSPORT.search(alias.name):'
+USE_B = 'return target.attr if named in imported_as or named in MAKES_A_TRANSPORT else None'
+USE_B_OLD = 'return target.attr if named in imported_as or MAKES_A_TRANSPORT.search(named) else None'
+
+# name, expect (RED / GREEN), [(file, old, new), ...]
+MUTATIONS = [
+    ("T01 HTTPSConnection not a constructor", "RED", [(TEST, '"HTTPConnection", "HTTPSConnection"}', '"HTTPConnection"}')]),
+    ("T02 opener not a session word", "RED", [(TEST, '(?:^|_)(session|opener)$', '(?:^|_)(session)$')]),
+    ("T03 a constructor read on any object", "RED", [(TEST, 'return target.attr if _names_a_transport(target.value, imported_as) else None', 'return target.attr')]),
+    ("T04 constructor known by a word in its name", "RED", [(TEST, EXACT, REGEX), (TEST, USE_A, USE_A_OLD), (TEST, USE_B, USE_B_OLD)]),
+    ("T05 any word of the chain names a transport", "RED", [(TEST, LAST_WORD, ANY_WORD)]),
+    ("T06 only the root name is looked at", "RED", [(TEST, LAST_WORD, '    return bool(last_word.search(root))')]),
+    ("T07 fixture puts back the stated number (alone)", "GREEN", [(TEST, TAKEN, FIXED)]),
+    ("T09 thread test joined but never let out", "RED", [(TEST, "            release.set()\n            deadline = time.monotonic() + 5", "            deadline = time.monotonic() + 5")]),
+    ("T10 thread test let out but not waited for", "RED", [(TEST, "                    thread.join(max(0.0, deadline - time.monotonic()))", "                    pass")]),
+    ("T08 thread test without the finally", "RED", [(TEST, FINALLY, NO_FINALLY)]),
+    ("P01 capacity 1000", "RED", [(PROVIDER, "_EM_MAX_IN_FLIGHT = 10", "_EM_MAX_IN_FLIGHT = 1000")]),
+    ("P02 capacity 11", "RED", [(PROVIDER, "_EM_MAX_IN_FLIGHT = 10", "_EM_MAX_IN_FLIGHT = 11")]),
+    ("P03 capacity 1", "RED", [(PROVIDER, "_EM_MAX_IN_FLIGHT = 10", "_EM_MAX_IN_FLIGHT = 1")]),
+    ("P04 capacity 1000, fixture puts back the stated number", "RED", [(PROVIDER, "_EM_MAX_IN_FLIGHT = 10", "_EM_MAX_IN_FLIGHT = 1000"), (TEST, TAKEN, FIXED)]),
+    ("P05 semaphore of 1 under a cap of 10", "RED", [(PROVIDER, "_em_slots = threading.Semaphore(_EM_MAX_IN_FLIGHT)", "_em_slots = threading.Semaphore(1)")]),
+    ("P06 P05 without the finally", "RED", [(PROVIDER, "_em_slots = threading.Semaphore(_EM_MAX_IN_FLIGHT)", "_em_slots = threading.Semaphore(1)"), (TEST, FINALLY, NO_FINALLY)]),
+    ("P07 slot taken, never given back", "RED", [(PROVIDER, "    with _em_slots:\n", "    _em_slots.acquire()\n    if True:\n")]),
+    ("P08 P07 without the finally", "RED", [(PROVIDER, "    with _em_slots:\n", "    _em_slots.acquire()\n    if True:\n"), (TEST, FINALLY, NO_FINALLY)]),
+    ("P09 the shipped semaphore given 1000 places", "RED", [(PROVIDER, SHIPPED, SHIPPED_1000)]),
+    ("P10 P09 with the fixture putting back the stated number", "RED", [(PROVIDER, SHIPPED, SHIPPED_1000), (TEST, TAKEN, FIXED)]),
+    ("P11 P10 with the fixture checking nothing (the review's demonstration)", "GREEN", [(PROVIDER, SHIPPED, SHIPPED_1000), (TEST, TAKEN, FIXED), (TEST, CHECK, "    pass")]),
+    ("P12 P09 with the fixture checking nothing", "RED", [(PROVIDER, SHIPPED, SHIPPED_1000), (TEST, CHECK, "    pass")]),
+    ("P13 the shipped semaphore given 1 place", "RED", [(PROVIDER, SHIPPED, SHIPPED_1)]),
+    ("P14 P13 with the fixture putting back the stated number and checking nothing", "GREEN", [(PROVIDER, SHIPPED, SHIPPED_1), (TEST, TAKEN, FIXED), (TEST, CHECK, "    pass")]),
+    ("P15 P13 with the fixture checking nothing", "RED", [(PROVIDER, SHIPPED, SHIPPED_1), (TEST, CHECK, "    pass")]),
+    ("P16 the transport asked outside the slot", "RED", [(PROVIDER, "    with _em_slots:\n", "    _em_slots.acquire()\n    _em_slots.release()\n    if True:\n")]),
+]
+
+originals = {path: path.read_text(encoding="utf-8") for path in (TEST, PROVIDER)}
+lines = []
+not_as_expected = 0
+for name, expect, edits in MUTATIONS:
+    if FILTER and FILTER not in name:
+        continue
+    ok = True
+    for path, old, new in edits:
+        text = path.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            lines.append(f"ANCHOR PROBLEM {name}: {path.name} has x{text.count(old)} of the anchor — not run")
+            ok = False
+    if not ok:
+        not_as_expected += 1
+        continue
+    for path, old, new in edits:
+        path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    started = time.monotonic()
+    try:
+        proc = subprocess.Popen(
+            ["scripts/isolated_pytest.sh", TESTFILE, "-q", "--no-header", "--tb=no", "-rfE", "-p", "nonet_plugin"],
+            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            env={**os.environ, "PYTHON": REPO_PY, "PYTHONPATH": GUARD, "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_ADDOPTS": ""},
+        )
+        try:
+            out, err = proc.communicate(timeout=240)
+            out = out + err
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            out, err = proc.communicate()
+            out = out + err + "\nTIMED OUT after 240s\n"
+    finally:
+        for path, text in originals.items():
+            path.write_text(text, encoding="utf-8")
+    seconds = time.monotonic() - started
+    summary = [line.strip() for line in out.splitlines() if re.search(r"\d+ (passed|failed|error)", line)]
+    blocked = re.search(r"TA_NONET_GUARD: blocked attempts = (\d+)", out)
+    effective = "TA_NONET_GUARD: effective" in out
+    timed_out = "TIMED OUT" in out
+    red = proc.returncode != 0 and not timed_out
+    as_expected = red == (expect == "RED")
+    collected = proc.returncode != 2 and "Interrupted" not in out
+    valid = effective and bool(summary) and collected and not timed_out
+    if not as_expected or not valid:
+        not_as_expected += 1
+    failed = [line.strip() for line in out.splitlines() if line.startswith(("FAILED", "ERROR "))]
+    lines.append(
+        f"{'RED  ' if red else 'GREEN'} {'ok ' if as_expected and valid else 'NOT AS EXPECTED'} {name}: "
+        f"{summary[-1] if summary else 'NO SUMMARY'} in {seconds:.1f}s; blocked attempts = {blocked.group(1) if blocked else '?'}; "
+        f"guard {'effective' if effective else 'NOT EFFECTIVE'}"
+    )
+    if failed:
+        lines.append(f"       {len(failed)} not passed: " + "; ".join(f[:150] for f in failed[:4]) + (" …" if len(failed) > 4 else ""))
+for path, text in originals.items():
+    assert path.read_text(encoding="utf-8") == text, path
+lines.append(f"not as expected: {not_as_expected}")
+RESULTS.write_text("\n".join(lines) + "\n", encoding="utf-8")
+print("\n".join(lines))
+sys.exit(1 if not_as_expected else 0)

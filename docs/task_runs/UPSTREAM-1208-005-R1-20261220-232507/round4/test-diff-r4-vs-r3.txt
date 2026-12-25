@@ -1,0 +1,176 @@
+62a63,66
+> # Set once a test has left the module's semaphore not as shipped; see no_slot_left_behind.
+> SLOTS_FOUND_WRONG: list = []
+>
+>
+64c68
+< def no_slot_left_behind():
+---
+> def no_slot_left_behind(request):
+68c72,78
+<     places are put back here, and the test that lost them is the one that fails."""
+---
+>     places still free are put back here — what was taken, not the stated number of places:
+>     putting that many back would quietly set a semaphore of the wrong size right, and hide
+>     it. The test after which the semaphore is not as shipped fails there, and the rest of
+>     this file is skipped: nothing more can be learned from it, and a module that loses slots
+>     would otherwise take thirty seconds per test."""
+>     if SLOTS_FOUND_WRONG:
+>         pytest.skip(f"the module's semaphore is not as it should be ({SLOTS_FOUND_WRONG[0]})")
+71c81
+<     while MODULE_SLOTS.acquire(blocking=False):
+---
+>     while taken < provider._EM_MAX_IN_FLIGHT * 100 and MODULE_SLOTS.acquire(blocking=False):
+73c83
+<     for _ in range(provider._EM_MAX_IN_FLIGHT):
+---
+>     for _ in range(taken):
+74a85,86
+>     if taken != provider._EM_MAX_IN_FLIGHT:
+>         SLOTS_FOUND_WRONG.append(f"{taken} of {provider._EM_MAX_IN_FLIGHT} places were free after {request.node.name}")
+517,527c529,545
+<         for thread in threads:
+<             thread.start()
+<         for _ in range(cap):
+<             entered.get(timeout=10)
+<         with pytest.raises(queue.Empty):
+<             entered.get(timeout=0.3)  # no eleventh request while ten are unanswered
+<         assert count == {"now": cap, "peak": cap}
+<
+<         release.set()
+<         for thread in threads:
+<             thread.join(10)
+---
+>         try:
+>             for thread in threads:
+>                 thread.start()
+>             for _ in range(cap):
+>                 entered.get(timeout=10)
+>             with pytest.raises(queue.Empty):
+>                 entered.get(timeout=0.3)  # no eleventh request while ten are unanswered
+>             assert count == {"now": cap, "peak": cap}
+>         finally:
+>             # However the test ends, the answers are let out and the threads are waited for
+>             # here, while the stand-ins are still in place: a thread that outlived them
+>             # would go on asking, and reach the real ``requests.get``.
+>             release.set()
+>             deadline = time.monotonic() + 5
+>             for thread in threads:
+>                 if thread.ident is not None:  # one the alarm kept from starting cannot be joined
+>                     thread.join(max(0.0, deadline - time.monotonic()))
+531a550,565
+>
+>     def test_its_threads_do_not_outlive_the_thread_test_when_that_fails_halfway(self, monkeypatch):
+>         """The thread test lets its threads out and waits for them however it ends. It is
+>         made to fail where they are all held back — its queue refuses — and no thread of it
+>         may still be running once it has: one that outlived the test's stand-ins would go on
+>         asking, and reach the real ``requests.get``."""
+>         before = threading.active_count()
+>
+>         class Refusing(queue.Queue):
+>             def get(self, *args, **kwargs):
+>                 raise RuntimeError("made to fail halfway")
+>
+>         monkeypatch.setattr(queue, "Queue", Refusing)
+>
+>         with pytest.raises(RuntimeError, match="made to fail halfway"):
+>             TestInFlight.test_at_most_ten_requests_are_in_flight_at_once(self, monkeypatch)
+532a567,568
+>         assert threading.active_count() == before
+>
+1076c1112,1113
+< # or ``client`` (``self._session``, ``opener``), something made on the spot by ``Session()``,
+---
+> # or ``client`` (``self._session``, ``opener``) by its own last word — not a word further up
+> # its chain: ``self._session.headers`` is not one — something made on the spot by ``Session()``,
+1078c1115
+< # anything asked to ``urlopen`` or to ``send`` — and counts a transport's method named
+---
+> # each known by its exact name; anything asked to ``urlopen`` or to ``send`` — and counts a transport's method named
+1091c1128
+< # out to get round it. What it does not see is pinned at ``KNOWN_NOT_SEEN`` below.
+---
+> # out to get round it. What it has been found not to see is pinned at ``KNOWN_NOT_SEEN`` below.
+1110c1147,1150
+< MAKES_A_TRANSPORT = re.compile(r"Session|build_opener|Client|PoolManager|Connection", re.I)
+---
+> # What makes a transport when called, by its exact name — not by having a transport word
+> # somewhere in its name: ``ConnectionError``, imported by name from an HTTP library, is an
+> # exception. ``Session`` and ``session`` are the ones WAYS names besides the constructors.
+> MAKES_A_TRANSPORT = frozenset(CONSTRUCTORS | {"Session", "session"})
+1163c1203
+<                 if alias.name in WAYS or MAKES_A_TRANSPORT.search(alias.name):
+---
+>                 if alias.name in WAYS or alias.name in MAKES_A_TRANSPORT:
+1195,1200c1235,1240
+<     """Whether the name of the object a method is called on says it is a transport: an HTTP
+<     library or a name it was imported as (``requests``, ``rq``), or a name whose last word is
+<     ``session``, ``opener`` or ``client`` (``self._session``, ``http_session``)."""
+<     root, names = _name_parts(node)
+<     named = names + ([root] if root else [])
+<     return root in HTTP_LIBRARIES or root in imported_as or any(TRANSPORT_WORD.search(name) for name in named)
+---
+>     """Whether the object a method is called on says it is a transport: an HTTP library or a
+>     name it was imported as (``requests``, ``rq``), or something whose own last word is
+>     ``session``, ``opener`` or ``client`` (``self._session``, ``http_session``,
+>     ``self.http.session``). Only the object's own last word counts: on
+>     ``self._session.headers`` it is ``headers``, and a ``.get`` there is a lookup."""
+>     return _last_word_names_it(node, imported_as, TRANSPORT_WORD)
+1205c1245
+<     imported as (``requests``), or a name whose last word is ``session`` or ``opener``
+---
+>     imported as (``requests``), or something whose own last word is ``session`` or ``opener``
+1206a1247,1253
+>     return _last_word_names_it(node, imported_as, SESSION_WORD)
+>
+>
+> def _last_word_names_it(node: ast.AST, imported_as: dict, last_word: re.Pattern) -> bool:
+>     """The object is an HTTP library or a name one was imported as, or its own last word —
+>     the attribute nearest the call, or the name itself when it has no attribute — matches
+>     ``last_word``. A word further up the chain (``self._session.headers``) does not count."""
+1208,1209c1255,1257
+<     named = names + ([root] if root else [])
+<     return root in HTTP_LIBRARIES or root in imported_as or any(SESSION_WORD.search(name) for name in named)
+---
+>     if root in HTTP_LIBRARIES or root in imported_as:
+>         return True
+>     return bool(last_word.search(names[0] if names else root))
+1228c1276
+<             return target.attr if named in imported_as or MAKES_A_TRANSPORT.search(named) else None
+---
+>             return target.attr if named in imported_as or named in MAKES_A_TRANSPORT else None
+1442a1491,1499
+>     # an HTTPS connection made by hand: the making is read (the request sent on it afterwards
+>     # is not — KNOWN_NOT_SEEN)
+>     ("import http.client\n\ndef fetch(url):\n    conn = http.client.HTTPSConnection('x.cn')\n    r = conn.request('GET', url)\n", [("fetch", "HTTPSConnection", None)]),
+>     # send on an opener, named like one
+>     ("def fetch(p):\n    r = opener.send(p)\n", [("fetch", "send", None)]),
+>     ("def fetch(self, p):\n    r = self._opener.send(p)\n", [("fetch", "send", None)]),
+>     # a transport by the last word of the chain, whatever comes before it
+>     ("def fetch(self, url):\n    r = self.http.session.get(url)\n", [("fetch", "get", None)]),
+>     ("def fetch(ctx, url):\n    r = ctx.pool.opener.open(url)\n", [("fetch", "open", None)]),
+1495a1553,1564
+>     # a constructor's name on something that is not a transport: a method of another kind
+>     "def make(self):\n    return self.Client()\n",
+>     "def make(foo):\n    return foo.Client()\n",
+>     "def make(a):\n    return a.b.Client()\n",
+>     # a transport named further up the chain than the object asked: a lookup on something the
+>     # transport holds, not a request
+>     "def read(self):\n    ua = self._session.headers.get('User-Agent')\n",
+>     "def read(session):\n    p = session.proxies.get('http')\n",
+>     "def read(x):\n    v = x.session.y.get('k')\n",
+>     # an exception class imported by name from an HTTP library: its name holds a transport
+>     # word, and it is not a transport
+>     "from requests.exceptions import ConnectionError\n\ndef fetch(url):\n    try:\n        return _em_get(url)\n    except ConnectionError as error:\n        raise ConnectionError('x')\n",
+1515a1585,1595
+>     # found by the third review of this card: entry points and constructors the reader does
+>     # not name, ``open`` fetched by name, a function or method that is itself called
+>     # ``_em_get``, and what is sent on a transport after the making of it
+>     ("import httpx\n\ndef fetch(url):\n    with httpx.stream('GET', url) as answer:\n        body = answer.read()\n", "stream"),
+>     ("import urllib3\n\ndef fetch(url):\n    mgr = urllib3.ProxyManager('https://x.cn:8080')\n    r = mgr.request('GET', url)\n", "ProxyManager"),
+>     ("import urllib3\n\ndef fetch(url):\n    pool = urllib3.HTTPConnectionPool('x.cn')\n    r = pool.request('GET', url)\n", "HTTPConnectionPool"),
+>     ("import websocket\n\ndef fetch(url):\n    ws = websocket.create_connection(url)\n", "create_connection"),
+>     ("def fetch(p):\n    r = getattr(opener, 'open')(p)\n", "open"),
+>     ("def outer(url):\n    def _em_get(u):\n        return requests.get(u)\n    return _em_get(url)\n", "get"),
+>     ("class Downloader:\n    def _em_get(self, url):\n        return requests.get(url)\n", "get"),
+>     ("import httpx\n\ndef fetch(url):\n    c = httpx.Client()\n    return c.get(url)\n", "get"),

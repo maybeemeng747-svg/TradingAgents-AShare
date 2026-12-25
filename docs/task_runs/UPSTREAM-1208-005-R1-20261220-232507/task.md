@@ -234,3 +234,50 @@
   5. 追认 `UPSTREAM-1208-005-R2`“只登记文案、不改文案”这条路径。
   6. proposed 卡 `UPSTREAM-1208-005-R3`、`TEST-HYGIENE-006` 等要不要转 ready。
 - 下一步：`dry-run` 里没有可领的卡。孟没有明确指示之前，主会话不改代码、不提交代码、不 push、不重启；`human_gate` 保持 `true`（只有孟明确授权解除门禁才改回 `false`）。
+
+## 15. 特批一轮：孟回“批”，第 4 轮的改动在仓库外副本上做好（2026-12-25 10:51–12:03）
+
+- 孟 2026-12-25 10:51 对主会话 12-21 汇报里的“特批再加一轮修复”回“批”。主会话把它当作对这一项的答复（同一句话的后半是另一张卡 `TRACK-011` 的交代，见那份档案）；汇报里其它几项（线上代码怎么处置、push、重启、优先级）没有获准，照旧不动。卡面：状态由 `blocked-human` 改回 `in_progress`，`human_gate` 由 `true` 改回 `false`（凭孟这句明确授权），复审记录补一段；范围收窄为只改测试文件（provider 与 conftest 都不用动）。
+- 第 3 轮六条逐条对应（都在测试文件里）：
+  1. [P2] `no_slot_left_behind` 收尾时补回写死的 10 个名额：改成取多少、补多少——收尾时把当时还空着的名额全取出来数一遍再放回去（上限 `_EM_MAX_IN_FLIGHT * 100` 个）；数出来不等于 `_EM_MAX_IN_FLIGHT` 就记进 `SLOTS_FOUND_WRONG` 并让那条用例失败。之后的用例一进来就跳过（夹具开头查 `SLOTS_FOUND_WRONG`）：出厂信号量已经不对了，再跑下去每条都要等满 30 秒的定时器。第 1 轮那条 P2（在途上限的线上接线没有用例钉住）由此有干净的证据。
+  2. [P2] 三处读法规则没有自测：`SENDING` 补上钉它们的写法——手工建的 `http.client.HTTPSConnection` 算“造传输层”，`opener.send` 与 `self._opener.send` 算发请求；`NOT_SENDING` 补上“构造器名字挂在非传输层的对象上”（`self.Client()`、`foo.Client()`、`a.b.Client()`）不算。
+  3. [P3] 仍有读不到又没列明的写法：复审员点名的八处写进 `KNOWN_NOT_SEEN`——`httpx.stream`、`urllib3.ProxyManager`、`urllib3.HTTPConnectionPool`、`websocket.create_connection`、`getattr(opener, 'open')`、名叫 `_em_get` 的嵌套函数、名叫 `_em_get` 的方法、`c = httpx.Client()` 之后在它上面发的那一下。
+  4. [P3] `MAKES_A_TRANSPORT` 按子串认，把按名导入的异常类名（`ConnectionError`）记成请求：改成精确集合 `frozenset(CONSTRUCTORS | {"Session", "session"})`，两处用法都改成 `in`；`NOT_SENDING` 补那条 `ConnectionError` 的写法。
+  5. [P3] “链上任何一个名字像传输层”没有用例钉住且有误报（`self._session.headers.get(...)` 被记成请求）：改成只看对象自己的最后一词（`_last_word_names_it`：离调用最近的那个属性名，没有属性时是名字本身）；`SENDING` 补“最后一词是传输层、前面是什么都行”的两条（`self.http.session.get(url)`、`ctx.pool.opener.open(url)`），`NOT_SENDING` 补三条（`self._session.headers.get('User-Agent')`、`session.proxies.get('http')`、`x.session.y.get('k')`）。
+  6. [P3] 30 秒定时器只打断主线程，线程用例半路失败时留下的线程没人收：线程用例的主体包进 `try/finally`（先放行，再在 5 秒的期限内逐个 join，趁替身还在的时候等它们结束——拖过替身的线程会去碰真的 `requests.get`）；另加一条元测试，让线程用例在所有线程都被扣住的地方抛错，断言它返回后线程数回到原样（去掉 `finally` 这条是红的）。
+- 文件头的注释同步改了三句（`self._session.headers` 不算、“每个都按精确的名字认”、“已经发现读不到的都钉在下面”）。测试 237 条变 258 条（`SENDING` 5 条、`NOT_SENDING` 7 条、`KNOWN_NOT_SEEN` 8 条、元测试 1 条）。provider 与 conftest 一个字节没动。
+- 弯路：第一版夹具只做“取多少补多少”，“名额取走不放回”的变异让每条用例各等 30 秒被定时器打断，整份文件跑了十分钟以上（运行器 `TimeoutExpired`）。加上 `SLOTS_FOUND_WRONG` 与之后的跳过，同一个变异 `1 passed, 257 skipped, 1 error in 1.7s`。运行器改成超时后 `os.killpg`（`Popen(start_new_session=True)`），收集错误（退出码 2、`Interrupted`）算无效而不是“变红”。
+- 证据（仓库外副本，`git archive HEAD` 干净导出加候选三个文件；工作目录 `/tmp/ta-r1-r4/`，产物存进本档案的 `proto/` 与 `round4/`）：
+  - 第 4 轮候选测试文件 `134e5e77…`：`258 passed in 2.25s`，拦下 0 次（`round4/newfile-candidate-proto-r4.txt`）。
+  - 变异 26 个（`proto/mutate_r4.py.txt`，结果 `proto/mutations-r4.txt`）：23 个变红；3 个是绿的、符合预期——T07（夹具改成补回写死的数，单独一个，名额被用光之前看不出来）、P11（出厂信号量给 1000 个名额、夹具既不查也不补——第 3 轮复审看的那版夹具，`258 passed`，把“悄悄拨回”复现出来）、P14（给 1 个名额、旧夹具补回写死的数且不查，`258 passed`）；同样两个变异换成第 4 轮的夹具（P12、P15）各 `2 failed`。`not as expected: 0`。
+  - 成品 `proto/test_upstream_1208_005_em_throttle_r4.py.txt`；落盘用的补丁脚本 `proto/patch_r4.py.txt`（十一处整段替换，每处断言恰好匹配一次，`--check` 报 `already applied`）；第 4 轮目标指纹 `round4/target-sha256.txt`（provider `382ae868…` 不变、测试 `134e5e77…`、conftest `a5df6cd8…` 不变）；改动前的范围指纹 `round4/scope-before-r4.txt`（DIGEST `af407785…`，与第 3 轮相同）；r4 对 r3 的差异 `round4/test-diff-r4-vs-r3.txt`。
+- 这段是孟在网页上跑 002685.SZ 的分析（11:15–12:01）时做的：不派子代理，主会话只在仓库外副本上设计与试跑。
+
+## 16. r4 落盘、主会话核验与停工点（2026-12-25 13:20–13:38）
+
+- `TRACK-011` 13:19 入库（`a33fb8c`、`0b1d94f`）之后才开始动本卡的落盘；HEAD 由 `526705d` 变成 `0b1d94f6e2267ffad4a8c48df15f973ebed0192f`（只多了前端两个文件与文档，与本卡的 Python 测试无关）。
+- 13:20 至 13:22 主会话在仓库外副本（`git archive 526705d` 干净导出加候选三个文件，`/tmp/ta-r1-r4/copy`，三个文件的指纹见 `round4/copy-shas-before-measure-r4.txt`）上量预期数（`round4/gate-candidate-proto-r4.txt`、`round4/related-candidate-proto-r4.txt`）：卡的门禁 `1138 passed, 2 skipped in 43.96s`，拦下 28 次；相关回归 `3 failed, 4016 passed, 2 skipped, 26 warnings in 120.44s`，拦下 64 次。主会话原先估相关回归是 `4037 passed`，错了：相关回归的文件清单（81 个）里没有本卡的测试文件，条数与第 3 轮相同。派发说明按实测填。
+- 13:23 派全新上下文的 `flash-worker`（说明 `worker-brief-r4.md`）。派发前核对：库里没有 running 的报告，后端（pid 1541）没有已建立的连接；快照 `round4/status-before-worker-r4.txt`（15 行）、`round4/protected-before-worker-r4.txt`。13:28 返回 PASS（`round4/worker-return-r4.txt`）：补丁脚本打印 `applied` 与 `sha256 134e5e77…`、`--check` 打印 `already applied`，三个文件的指纹与 `round4/target-sha256.txt` 逐行相同，`cmp` 无输出；新文件 `258 passed in 2.63s`，拦下 0 次；卡的门禁 `1138 passed, 2 skipped in 42.85s`，拦下 28 次；相关回归 `3 failed, 4016 passed, 2 skipped in 117.52s`，拦下 64 次，三条失败是既有的；`git status --short` 与派发前逐行相同；`protected` 前后逐字节相同；临时目录已删。它带回一处与说明的字面差异：工作树里相关回归的汇总行没有 `26 warnings`（副本里有）。这不是新现象——第 3 轮也是副本里有 26 条、工作树里没有（`round3/related-candidate-proto-r3b.txt` 对 `round3/related-worktree-r3.txt`），原因没有查明。它还带回一条范围外观察：既有失败之一 `tests/test_trading_graph_multi_horizon.py::test_graph_setup_wires_market_analyst_without_name_errors` 的 traceback 是 `tradingagents/graph/setup.py:246` 的 `KeyError: 'create_fundamentals_integrity_gate'`。
+- 返回后的守卫（13:29，全部通过）：HEAD 仍是 `0b1d94f…`、暂存区为空、`git status` 与派发前逐行相同（`round4/status-after-worker-r4.txt`）、`protected` 逐字节相同（`round4/protected-after-worker-r4.txt`）、三个文件的指纹与目标相同（`round4/sha-after-worker-r4.txt`）、测试文件与 `proto/test_upstream_1208_005_em_throttle_r4.py.txt` 逐字节相同、`git diff --check` 为空，没有残留进程与隔离目录。
+- 主会话核验（13:29 至 13:32，工作树，经隔离脚本、带护栏，输出 `round4/*-worktree-r4.txt`）：新文件 `258 passed in 2.41s`，拦下 0 次；卡的门禁 `1138 passed, 2 skipped in 42.65s`，拦下 28 次；相关回归 `3 failed, 4016 passed, 2 skipped in 117.24s`，拦下 64 次，三条失败与前三轮相同。跑完之后三个文件的指纹没有变。主会话读了补丁脚本十一处替换的对照与 `round4/test-diff-r4-vs-r3.txt`（176 行）：只有第 15 节列的那些改动。
+- 第 3 轮的字节一直在档案里：第 3 轮复审看的测试文件就是 `proto/test_upstream_1208_005_em_throttle_r3b.py.txt`（`ff23fefa…`，已随 `526705d` 入库）。主会话落盘时记错了，以为没留下副本：13:32 把从第 4 轮字节逐处还原补丁得到的文件（`proto/unpatch_r4.py.txt`，指纹也是 `ff23fefa…`）存成了 `proto/test_upstream_1208_005_em_throttle_r3.py.txt`——那是已跟踪的第 3 轮第一版（1496 行，`621525d5…`），被覆盖了；13:36 看 `git status` 多出一行 ` M` 才发现，按 HEAD 的内容写回（指纹 `621525d5…`），没有进过任何提交。还原得到的文件与 `_r3b.py.txt` 逐字节相同，算是对补丁脚本可逆的一次交叉核对。教训：往档案里存文件之前先看同名文件是不是已经存在、是不是已跟踪。
+- 变异没有重跑：工作树里的三个文件就是第 15 节跑 26 个变异时的字节（指纹相同）。
+- **停工点（13:38）**：第 4 轮候选已落盘、三批核验过；全量对照（副本、两层断网、对同一时段的干净 HEAD）与第 4 轮独立复审按高峰时段的规矩排在 18:00 之后。没有半截写入：测试文件是完整的第 4 轮版本，provider 与 conftest 没动。卡面状态行与 DEVLOG 本卡条目同步写成这样。第 4 轮复审的派发说明草稿已备好（填上全量对照与落盘核验的数字、落到档案后再派）。
+
+## 17. 续工、全量对照与第 4 轮复审派出（2026-12-25 18:05–18:3x）
+
+- 18:05 后台等待到点，主会话续工。先核对：机器没有重启（`kern.boottime` 仍是 12-21 03:15:15），后端（pid 1541）、调度器（1532）、前端开发服务（1670）仍是 12-21 10:31 启动的，`/tmp/ta-r1-r4/` 还在；HEAD `0b1d94f…`、暂存区为空、`git status` 17 行、三个文件的指纹与 `round4/target-sha256.txt` 相同、受保护文件与停工点相同。孟没有在跑分析（库里没有 running 的报告，后端没有已建立的连接）。
+- 全量对照（18:06 至 18:21；仓库外两份副本，`git archive 0b1d94f` 干净导出，候选那份加上三个文件；两层断网，沙箱自检对 `127.0.0.1:8000` 建连被拒；做法 `proto/full_proto.sh.txt`）：干净 HEAD `23 failed, 15935 passed, 21 skipped, 238 warnings in 440.34s`，第 4 轮候选 `23 failed, 16109 passed, 21 skipped, 238 warnings in 439.86s`，两边都拦下 647 次；失败清单逐条相同（各 23 条）。通过数 16109 = 15935 − 84 + 258（干净 HEAD 里本卡的测试文件是入库时的 84 条）。原始输出 `proto/full-clean-0b1d94f.txt`、`proto/full-candidate-r4.txt`，失败清单 `proto/full-clean-0b1d94f.failed.txt`、`proto/full-candidate-r4.failed.txt`。
+- DEVLOG：停工点写在 2026-12-21 条目里的那条“续”挪成本卡自己的 2026-12-25 条目（`proto/devlog_r1_entry.py.txt`），2026-12-21 条目的标题里只留一句指向。
+- 全量之后在候选副本里核对过 `cn_astock_provider` 与 `interface` 两个模块的 `__file__` 都落在副本内（`tradingagents` 是命名空间包，`__path__` 的第二项是 editable 安装指向的仓库目录，排在本副本之后）。
+- 第 4 轮复审：派复审前快照 `round4/protected-before-review-r4.txt`、`round4/scope-before-review-r4.txt`（DIGEST `305d4d77…`）、`round4/status-pre-review-r4.txt`（23 行）。18:25 派全新上下文的 `independent-reviewer`（说明 `reviewer-brief-r4.md`，安全点 20:00）。复审员运行期间主会话不改工作树里任何文件、不跑测试。
+
+## 18. 第 4 轮独立复审 PASS（19:07 交回）与入库
+
+- 18:25 派出，19:07 交回 PASS（约 42 分钟）。报告原文用 `cp` 落到 `docs/reviews/UPSTREAM-1208-005-R1-20261225-r4-independent-review.md`（17090 字节），解析器原文 `PASS`、退出码 0（`round4/parser-r4.txt`）。
+- 返回后的守卫（19:10，全部通过）：HEAD 仍是 `0b1d94f…`、暂存区为空、三个文件的指纹与 `round4/scope-before-review-r4.txt` 相同（DIGEST `305d4d77…`）、`git status` 与派出前逐行相同（23 行，`round4/status-after-review-r4.txt`）、`protected` 逐字节相同（`round4/protected-after-review-r4.txt`）、`git diff --check` 为空，没有残留进程与隔离目录。
+- 第 3 轮六条：复审员逐条用自己的探针与变异重做，都收口（细目见任务卡“复审记录”）。主会话没有重跑，读了它的证据与测试文件对应的行。
+- 两条建议级主会话只读核对，都属实：(1) `_way_of` 里“现造的传输层”那一支只认 `imported_as` 与 `MAKES_A_TRANSPORT`（精确集合），`self._session()`、`make_client()`、`self._build_opener()` 这类名字不在集合里，第 3 轮的子串正则读得到、这一轮读不到，`KNOWN_NOT_SEEN` 里也没有列；`CONSTRUCTORS` 里没有 `HTTPSConnectionPool`。(2) `SENDING` 里没有以 `client` 结尾的名字被要求发请求的正例（只有 `*_client.send` 的反例）；`urlopen` 只有经 `urllib.request` 与按名导入的两条，`x.urlopen(url)` 靠特判、没有正例。
+- 按“PASS 后不为建议级改码”：三个代码文件一个字节没动。只改文档——DEVLOG 本卡 2026-12-25 的条目（标题、独立复审、没有做的）、本卡的复审记录与状态行，另立 proposed 卡 `UPSTREAM-1208-005-R4`（读法的缺口，拟 P3，报孟定）。脚本 `proto/edit_docs_r4done.py.txt`：先在 `mktemp -d` 的副本上改、`write-status` 改成 done、`dry-run`（383 张卡、可领的为空、没有阻断问题、没有元数据非法的卡，`round4/dry-done-trial-r4.txt`）都过了，19:12 再写回工作树。
+- 复审员对流程的判断（原文在报告“未覆盖”一节）：孟的“批”涵盖这一轮修复与这次复审，不涵盖 push、重启、线上代码处置、优先级；`human_gate` 由 true 改回 false 凭的是同一句，提请孟确认；线上后端与调度器仍在跑这份候选的 provider，四轮复审对 provider 的行为没有正确性发现；本轮改动仍由主会话在副本里写、实现工只落盘。
+- 提交：见第 19 节。

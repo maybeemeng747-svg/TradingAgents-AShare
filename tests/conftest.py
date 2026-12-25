@@ -156,13 +156,28 @@ def _em_throttle_does_not_wait(monkeypatch):
     ``requests.get`` with a double, so a real wait there protects nothing and only slows
     the run down (``test_data015_zt_pool.py`` alone would take over a minute longer); a
     sleep that did nothing would be worse still, since the pacing loop reads the clock
-    again after every sleep and would spin until the real clock had moved. Every test
-    therefore gets a clock that moves only when the module sleeps; the pacing tests put
-    their own clock on top.
+    again after every sleep: on the real clock it would spin for the whole interval, and
+    on a clock that never moved it would give up with an error after a thousand rounds. The
+    sleep here keeps count of waits of no length in a row and gives up itself after as
+    many, so that guard broken is a red test and not a hang.
+    Every test therefore gets a clock that moves only when the module sleeps; the pacing
+    tests put their own clock on top.
     """
     from tradingagents.dataflows.providers import cn_astock_provider
 
-    now = [0.0]
+    now, idle = [0.0], [0]
+
+    def sleep(seconds: float) -> None:
+        if seconds > 0:
+            idle[0] = 0
+            now[0] += seconds
+            return
+        # A wait of exactly nothing, slept on: the clock would never move. The pacing loop
+        # has its own guard for that; were that guard broken too, the test is to fail here.
+        idle[0] += 1
+        if idle[0] > cn_astock_provider._EM_MAX_STALLED_SLEEPS + 5:
+            raise AssertionError(f"{idle[0]} sleeps of no length in a row: the clock would never move")
+
     monkeypatch.setattr(cn_astock_provider, "_em_next_at", 0.0)
     monkeypatch.setattr(cn_astock_provider, "_em_clock", lambda: now[0])
-    monkeypatch.setattr(cn_astock_provider, "_em_sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(cn_astock_provider, "_em_sleep", sleep)
