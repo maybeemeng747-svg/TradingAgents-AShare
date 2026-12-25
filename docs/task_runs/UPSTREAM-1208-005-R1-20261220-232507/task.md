@@ -281,3 +281,21 @@
 - 按“PASS 后不为建议级改码”：三个代码文件一个字节没动。只改文档——DEVLOG 本卡 2026-12-25 的条目（标题、独立复审、没有做的）、本卡的复审记录与状态行，另立 proposed 卡 `UPSTREAM-1208-005-R4`（读法的缺口，拟 P3，报孟定）。脚本 `proto/edit_docs_r4done.py.txt`：先在 `mktemp -d` 的副本上改、`write-status` 改成 done、`dry-run`（383 张卡、可领的为空、没有阻断问题、没有元数据非法的卡，`round4/dry-done-trial-r4.txt`）都过了，19:12 再写回工作树。
 - 复审员对流程的判断（原文在报告“未覆盖”一节）：孟的“批”涵盖这一轮修复与这次复审，不涵盖 push、重启、线上代码处置、优先级；`human_gate` 由 true 改回 false 凭的是同一句，提请孟确认；线上后端与调度器仍在跑这份候选的 provider，四轮复审对 provider 的行为没有正确性发现；本轮改动仍由主会话在副本里写、实现工只落盘。
 - 提交：见第 19 节。
+
+## 19. 入库（19:13）
+
+- 19:13 本地提交 `32beb0e`（52 个路径，8955 行增 101 行减）：`tradingagents/dataflows/providers/cn_astock_provider.py`（`382ae868…`）、`tests/test_upstream_1208_005_em_throttle.py`（`134e5e77…`）、`tests/conftest.py`（`a5df6cd8…`）、第 4 轮复审报告、运行档案（`task.md` 到第 18 节、`proto/` 里第 4 轮的成品与补丁脚本、变异与全量的原始输出，`round4/` 的守卫与核验记录、`worker-brief-r4.md`、`reviewer-brief-r4.md`）、`docs/DEVLOG.md`、`docs/TASKS.md`（本卡的复审记录与状态行 done、新增的 proposed 卡 `UPSTREAM-1208-005-R4`；相对提交前的 HEAD 只有第 687 至 688、696 行与第 724 行起 14 行的插入，都在本卡与它立的卡里，这次整文件暂存）。
+- 暂存后、提交前的把关：`scripts/subagent_guard.py index --against round4/scope-before-review-r4.txt`，49 个非代码文件逐个 `--allow-extra`，三个代码文件的 DIGEST `305d4d77…` 与派复审前的范围指纹相同，退出码 0（`round4/index-guard-r4.txt`）；`git diff --cached --check` 为空——两份全量原始输出与 `round4/test-diff-r4-vs-r3.txt` 里行尾的空白（pytest 进度行的填充、diff 输出里的空行记号，共 336 行）暂存前去掉了，与第 3 轮档案里全量输出的处理相同。提交不带 `-a`、不带路径。
+- `release --task-id UPSTREAM-1208-005-R1`：`no downstream tasks to release`，文件没有变（先在副本上试过，`cmp` 相同；`round4/release-trial-r4.txt`、`round4/release-r4.txt`）。
+- 入库后的只读核对：HEAD 里三个代码文件与第 4 轮复审看的字节逐字节相同；`dry-run`（副本）383 张卡、可领的为空、没有阻断问题、没有元数据非法的卡（`round4/dry-after-commit-r4.txt`）；受保护文件与复审返回后逐字节相同（`round4/protected-after-commit-r4.txt`）；后端（pid 1541）、调度器（1532）、前端开发服务（1670）仍是 12-21 10:31 启动的，没有重启；没有 push——HEAD 比 `myfork/local/tradingagents-custom` 多 6 个提交（`b11390c`、`4b51f23`、`526705d`、`a33fb8c`、`0b1d94f`、`32beb0e`）。工作树里只剩两个别的会话留下的 `docs/reviews/session-archive-20261207-*.md` 与本次入库记录的几个文件。
+- 线上：后端与调度器现在加载的 provider 就是入库的这一份（12-21 10:31 launchd 拉起时工作树里的版本，此后 provider 一个字节没变）；`UPSTREAM-1208-005-R2` 改的后端代码（`interface.py`、`data_collector.py`、`health_check.py`、`source_freshness_report.py`）与 `UPSTREAM-1215-003`、`-004` 的改动要重启才生效。要不要重启仍等孟定。
+
+## 20. 留给孟的
+
+1. `human_gate` 由 true 改回 false 凭的是 10:51 那句“批”；复审员的判断是它涵盖这一轮修复与这次复审、不涵盖 push、重启、线上代码处置、优先级，并提请孟确认这一点。
+2. 要不要重启后端与调度器（R2 等几张卡改了后端代码，重启才生效；现在线上跑的 provider 已入库）。
+3. 六个本地提交要不要 push（`b11390c`、`4b51f23`、`526705d`、`a33fb8c`、`0b1d94f`、`32beb0e`）。
+4. 追认 `UPSTREAM-1208-005-R2`“只登记文案、不改文案”这条路径。
+5. 这张卡的优先级说明：第 (1) 条（其它错误状态码被写成无数据）关乎数据真实性，要不要提到 P2。
+6. proposed 卡要不要做、优先级：`UPSTREAM-1208-005-R3`、`UPSTREAM-1208-005-R4`、`TEST-HYGIENE-006`、`TRACK-012`、`TRACK-013` 等。
+7. 流程：实现与测试由主会话在副本里写、实现工只落盘（`TRACK-011` 两轮复审与本卡第 4 轮都点了）——照规则做，或定一条例外写进规则。
