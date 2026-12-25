@@ -1,0 +1,86 @@
+"""TRACK-011: build the docs/TASKS.md to stage for this card.
+
+The work-tree docs/TASKS.md carries, besides TRACK-011's card and the new cards TRACK-012 and
+TRACK-013, two hunks that belong to UPSTREAM-1208-005-R1 (status line, human_gate line, review
+record). Those must not be staged with TRACK-011. The built version is the work-tree file with
+the UPSTREAM-1208-005-R1 card block swapped for the one in HEAD.
+
+    python splice_tasks.py <repo> <output file> [--base <commit>]
+
+Checks (the output file is written either way; exit status says whether both hold):
+  HEAD -> built differs only inside the block from the TRACK-011 title up to the next card
+  after TRACK-013, and that block equals the work tree's;
+  work tree -> built differs only inside the UPSTREAM-1208-005-R1 card, and that card equals
+  HEAD's.
+"""
+import difflib
+import subprocess
+import sys
+
+repo, out = sys.argv[1], sys.argv[2]
+base = sys.argv[4] if len(sys.argv) > 3 and sys.argv[3] == "--base" else "HEAD"
+PATH = "docs/TASKS.md"
+FIRST, LAST, OTHER = "### TRACK-011:", "### TRACK-013:", "### UPSTREAM-1208-005-R1:"
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True).stdout
+
+
+def titles(lines):
+    return [i for i, line in enumerate(lines) if line.startswith("### ")]
+
+
+def card(lines, title):
+    """(start, end) of one card: its title line up to (not including) the next card title."""
+    hit = [i for i in titles(lines) if lines[i].startswith(title)]
+    assert len(hit) == 1, (title, len(hit))
+    start = hit[0]
+    return start, min(i for i in titles(lines) if i > start)
+
+
+def block(lines):
+    """TRACK-011 up to (not including) the card after TRACK-013."""
+    return card(lines, FIRST)[0], card(lines, LAST)[1]
+
+
+def changes(a, b):
+    """Every non-equal opcode (tag, a_start, a_end, b_start, b_end) between two line lists."""
+    return [op for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
+
+
+def report(label, ops):
+    print(f"--- {label}: {len(ops)} hunk(s)")
+    for tag, a0, a1, b0, b1 in ops:
+        print(f"@@ -{a0 + 1},{a1 - a0} +{b0 + 1},{b1 - b0} @@ {tag}")
+
+
+head_lines = git("show", f"{base}:{PATH}").decode("utf-8").split("\n")
+work_lines = open(f"{repo}/{PATH}", encoding="utf-8").read().split("\n")
+
+h0, h1 = card(head_lines, OTHER)
+w0, w1 = card(work_lines, OTHER)
+built = work_lines[:w0] + head_lines[h0:h1] + work_lines[w1:]
+with open(out, "w", encoding="utf-8") as fh:
+    fh.write("\n".join(built))
+
+vs_head = changes(head_lines, built)
+report("HEAD -> built", vs_head)
+t0, t1 = block(built)
+u0, u1 = block(work_lines)
+ok_head = bool(vs_head) and all(
+    tag in ("insert", "replace") and t0 <= b0 and b1 <= t1 for tag, a0, a1, b0, b1 in vs_head
+) and built[t0:t1] == work_lines[u0:u1]
+
+vs_work = changes(work_lines, built)
+report("work tree -> built", vs_work)
+b0, b1 = card(built, OTHER)
+ok_work = bool(vs_work) and all(
+    tag == "replace" and w0 <= a0 and a1 <= w1 and b0 <= c0 and c1 <= b1
+    for tag, a0, a1, c0, c1 in vs_work
+) and built[b0:b1] == head_lines[h0:h1]
+
+print(f"HEAD -> built: only inside TRACK-011..TRACK-013, that block as in the work tree: {ok_head}")
+print(f"work tree -> built: only inside the UPSTREAM-1208-005-R1 card, that card as in HEAD: {ok_work}")
+print(f"lines: HEAD {len(head_lines)}, work tree {len(work_lines)}, built {len(built)}")
+sys.exit(0 if ok_head and ok_work else 1)

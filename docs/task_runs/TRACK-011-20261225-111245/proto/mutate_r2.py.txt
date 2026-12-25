@@ -1,0 +1,99 @@
+"""TRACK-011 round 2: mutation runner for the board component and its holdings test.
+
+    python mutate.py <frontend dir of the mutant copy> <results file>
+
+<frontend dir> holds the landed component (1f769c4c...) and the round-2 test file, with
+node_modules linked to the repository's. Each mutation is written, the test file is run with
+--no-cache, and the mutation is undone; the two files are checked to be back to their
+original bytes at the end. Every mutation here is meant to turn the test red.
+"""
+import pathlib
+import subprocess
+import sys
+
+WORK = pathlib.Path(sys.argv[1]).resolve()
+RESULTS = pathlib.Path(sys.argv[2])
+PANEL = WORK / "src/components/TrackingBoardV2Panel.tsx"
+TEST = WORK / "src/components/TrackingBoardV2Panel.holdings.test.tsx"
+TESTFILE = "src/components/TrackingBoardV2Panel.holdings.test.tsx"
+
+NO_REPORT_ONCLICK = 'onClick={() => onAnalyze(item.symbol)}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50'
+WITH_REPORT_ONCLICK = 'onClick={() => onAnalyze(item.symbol)}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-blue-50'
+CELL = '<div className="col-span-2 min-w-0 md:col-span-1 md:justify-self-end">'
+ROW = '<HoldingsRow key={item.symbol} item={item} onAnalyze={onAnalyze} />'
+
+MUTATIONS = [
+    ("M01 no-report status back to a dead span", [
+        (PANEL, NO_REPORT_ONCLICK, 'aria-hidden="true"\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50')]),
+    ("M02 no-report button does not navigate", [
+        (PANEL, NO_REPORT_ONCLICK, 'onClick={() => undefined}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50')]),
+    ("M03 no-report button navigates with a lower-cased code", [
+        (PANEL, NO_REPORT_ONCLICK, 'onClick={() => onAnalyze(item.symbol.toLowerCase())}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50')]),
+    ("M04 label without the call to action", [(PANEL, "未分析 · 去分析", "未分析")]),
+    ("M05 with-report button does not navigate", [
+        (PANEL, WITH_REPORT_ONCLICK, 'onClick={() => undefined}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-blue-50')]),
+    ("M06 branches swapped", [(PANEL, "{item.analysis ? (", "{!item.analysis ? (")]),
+    ("M07 no-report button without its title", [(PANEL, '                            title="还没有 TA 报告，点击去分析"\n', "")]),
+    ("M08 branch asks for an action label", [(PANEL, "{item.analysis ? (", "{item.analysis?.action_label ? (")]),
+    ("M09 no-report button in blue", [
+        (PANEL, 'rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-600', 'rounded-md bg-blue-50 px-2 py-1 text-xs font-medium text-amber-600')]),
+    ("M10 no-report button without type=button", [
+        (PANEL, '                            type="button"\n                            ' + NO_REPORT_ONCLICK, NO_REPORT_ONCLICK)]),
+    ("M11 click moved to the unfocusable cell, off the button", [
+        (PANEL, NO_REPORT_ONCLICK, 'className="inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50'),
+        (PANEL, CELL, '<div className="col-span-2 min-w-0 md:col-span-1 md:justify-self-end" onClick={() => onAnalyze(item.symbol)}>')]),
+    ("M12 no-report button without its icon", [(PANEL, '                            <Info className="h-3 w-3 shrink-0" />\n', "")]),
+    ("M13 a click navigates twice", [
+        (PANEL, NO_REPORT_ONCLICK, 'onClick={() => { onAnalyze(item.symbol); onAnalyze(item.symbol) }}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50')]),
+    ("M14 with-report button navigates with a lower-cased code", [
+        (PANEL, WITH_REPORT_ONCLICK, 'onClick={() => onAnalyze(item.symbol.toLowerCase())}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-blue-50')]),
+    ("M15 with-report label always 查看报告", [
+        (PANEL, "{item.analysis.action_label || item.analysis.decision || '查看报告'}", "{'查看报告'}")]),
+    ("M16 no-report button disabled", [
+        (PANEL, '                            type="button"\n                            ' + NO_REPORT_ONCLICK, '                            type="button"\n                            disabled\n                            ' + NO_REPORT_ONCLICK)]),
+    ("M17 HoldingsRow handed a callback that does nothing", [(PANEL, ROW, '<HoldingsRow key={item.symbol} item={item} onAnalyze={() => undefined} />')]),
+    ("M18 no-report button navigates by name, not code", [
+        (PANEL, NO_REPORT_ONCLICK, 'onClick={() => onAnalyze(item.name)}\n                            className="inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50')]),
+    ("M19 label only 去分析", [(PANEL, "未分析 · 去分析", "去分析")]),
+    ("M20 with-report label replaced by the no-report one", [
+        (PANEL, "{item.analysis.action_label || item.analysis.decision || '查看报告'}", "{'未分析 · 去分析'}")]),
+    ("M21 aria-label hides the label", [
+        (PANEL, '                            title="还没有 TA 报告，点击去分析"\n', '                            title="还没有 TA 报告，点击去分析"\n                            aria-label="status"\n')]),
+]
+
+originals = {path: path.read_text(encoding="utf-8") for path in (PANEL, TEST)}
+lines = []
+survived = 0
+for name, edits in MUTATIONS:
+    ok = True
+    for path, old, new in edits:
+        found = path.read_text(encoding="utf-8").count(old)
+        if found != 1:
+            lines.append(f"ANCHOR PROBLEM {name}: {path.name} has x{found} — not run")
+            ok = False
+    if not ok:
+        survived += 1
+        continue
+    for path, old, new in edits:
+        path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["npx", "vitest", "run", "--no-cache", TESTFILE], cwd=WORK, capture_output=True, text=True, timeout=180,
+        )
+    finally:
+        for path, text in originals.items():
+            path.write_text(text, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    summary = [line.strip() for line in out.splitlines() if line.strip().startswith("Tests ")]
+    failed = [line.strip() for line in out.splitlines() if line.strip().startswith("×")]
+    red = proc.returncode != 0 and bool(summary) and " failed" in summary[-1]
+    survived += 0 if red else 1
+    lines.append(f"{'RED     ' if red else 'SURVIVED'} {name}: exit={proc.returncode} {summary[-1] if summary else 'NO SUMMARY'}")
+    for line in failed[:3]:
+        lines.append(f"         {line[:140]}")
+for path, text in originals.items():
+    assert path.read_text(encoding="utf-8") == text, path
+lines.append(f"survived: {survived}")
+RESULTS.write_text("\n".join(lines) + "\n", encoding="utf-8")
+print("\n".join(lines))
+sys.exit(1 if survived else 0)

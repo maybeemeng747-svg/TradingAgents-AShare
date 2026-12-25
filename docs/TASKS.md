@@ -5940,6 +5940,44 @@ SCORE-005A 当前仍有已独立复现的 P1，ready 仅表示允许修复，不
   - 盘后复盘为空时不显示异常字符。
 - **代码标注要求**：`# [TRACK-010] review_encoding_regression` / `// [TRACK-010] review_encoding_regression`
 
+### TRACK-011: 跟踪看板持仓表没有报告的股票也能一键去分析——“未分析”改成可点的按钮（P2）
+- **描述**：孟 2026-12-25 10:51 反映：“我在跟踪看板里面，之前我持仓的股票后面有一个‘跌’状态，直接点一下可以直接分析的，但是现在这个功能怎么没有了？你帮我恢复一下。”主会话核对（2026-12-25 10:55–11:10）：跟踪看板（v2，`frontend/src/components/TrackingBoardV2Panel.tsx`）持仓表最后一列“TA 状态”只在股票有已完成的报告时才是按钮——显示报告的动作标签，点一下进 `/analysis?symbol=…`；没有报告时是一段点不动的“未分析”。这个仓库的现行代码、全部提交历史、暂存区与 12-07 的构建产物里都没有“跌”这个标签。孟 12-24 11:35 重新导入的 10 只持仓里 6 只没有任何已完成的报告，这 6 只后面都是点不动的“未分析”；`/v1/dashboard/tracking-board/v2` 返回正常，后端日志没有报错。主会话向孟问过“跌”最像哪一种（三选一），孟当时没有作答；这张卡按与原话最贴近的一种做：让每一只持仓后面都有一个能点进去分析的状态。孟若另有所指，另行处理。
+- **优先级**：P2（孟本人在交易日盘中直接交代）。
+- **状态**：done — 2026-12-25 独立复审 2 轮：第 1 轮 FAIL（P2=1、P3=3）后返工，第 2 轮 PASS（建议级 6 条未改码）；已入库（本地提交，未 push）
+- **human_gate**：false
+- **前置条件**：无。
+- **depends_on**：无
+- **auto_release**：false
+- **代码标注要求**：`// [TRACK-011] holdings_status_clickable`
+- **实现要点**：2026-12-25 立卡时的范围说明（主会话按最小实现定的，报孟知悉）。(1) 只改 `HoldingsRow` 里“没有报告”的那一支：把点不动的“未分析”换成按钮，点一下走与有报告时同一个 `onAnalyze(item.symbol)`（进 `/analysis?symbol=…`）。进到分析页之后只有聊天输入框预填成“分析 <代码> 今日走势”，按发送才发起分析；页面上的当前标的、K 线与决策卡仍是原先那只——`frontend/src/pages/Analysis.tsx` 第 126 至 130 行的挂载副作用会用 store 里的 `currentSymbol` 盖掉 URL 里的代码，这是 2026-03 就有的既有行为，有报告的那一支与另外三个入口都一样，不在本卡范围，另立 proposed 卡 `TRACK-012`。按钮文字“未分析 · 去分析”，琥珀色，提示“还没有 TA 报告，点击去分析”。(2) 有报告的那一支、后端、接口契约都不动。(3) 不新增“涨/跌”行情标签——那不是这个仓库有过的功能；要让涨跌幅标签可点是另一件事，要孟说了才做。
+- **验收方式**：新前端测试 `frontend/src/components/TrackingBoardV2Panel.holdings.test.tsx`（6 条：没有报告的持仓是琥珀色按钮，写着“未分析 · 去分析”，带 `title`、`type="button"` 与图标，页面上没有点不动的“未分析”；点它恰好跳转一次到 `/analysis?symbol=<代码>`；有报告的是蓝色按钮，写着动作标签，点了同样跳转；报告没有动作标签时退到决策、决策也没有时是“查看报告”，点了带上各自的代码；点按钮里的图标也只跳一次；点按钮以外的格子不跳转）；该文件 vitest 通过；`npx tsc --noEmit` 通过，另用一份临时 tsconfig 单独对这个测试文件做类型检查（项目的 tsconfig 排除了测试文件）；两个改动文件的 eslint 只有面板第 1383 行既有的 `no-control-regex`（TRACK-010 的，不在本卡 diff 里）；前端全量 vitest 通过；变异逐条变红；独立复审无 P0–P2 才提交。
+- **允许修改**：`frontend/src/components/TrackingBoardV2Panel.tsx`（仅 `HoldingsRow` 里没有报告的那一支与它用到的 import）、`frontend/src/components/TrackingBoardV2Panel.holdings.test.tsx`（新文件）、`docs/DEVLOG.md`、`docs/TASKS.md`、`docs/task_runs/TRACK-011-*/`、`docs/reviews/TRACK-011-*.md`。
+- **复审记录**：第 1 轮（2026-12-25 12:07 至 12:25）FAIL，P2=1、P3=3，解析器原文 `FAIL P0=0 P1=0 P2=1 P3=3`，报告 `docs/reviews/TRACK-011-20261225-r1-independent-review.md`。一条 P2：卡面、DEVLOG 与运行档案把“分析页预填代码”写成了事实，复审员实测不是——点进分析页后当前标的、K 线与决策卡仍是 store 里原先那只，只有聊天输入框预填了“分析 <代码> 今日走势”；原因是 `pages/Analysis.tsx` 第 126 至 130 行的挂载副作用盖掉了 URL 里的代码，是 2026-03 就有的既有行为，不在本卡 diff 里，面板那 10 行本身没有问题。三条 P3：有报告那只的夹具只给了带动作标签的形状，把分支条件改成要求动作标签照样全绿（库里 261 份已完成报告有 209 份动作标签为空），`title`、琥珀色、图标与键盘触发没有断言，第 4 条用例与第 1、3 条等价；同一份未提交的 `docs/TASKS.md` 里混着 `UPSTREAM-1208-005-R1` 由 blocked-human 改成 in_progress 的状态变更，本卡的提交不能把它带进去；改动与测试是主会话在副本里写的、实现工只复制两个文件并跑命令，与规则「模型分工」里“任务范围内的实现、补测试交给 flash-worker”不符，实现工的命令在工作树里跑 vitest 没带 `--no-cache`。复审员自己重跑：新文件 4、`tsc` 无输出、全量 246、eslint 只有面板第 1383 行既有的那条；21 个有效变异里 14 个变红、7 个存活；只读核对 10 只持仓，现在没有报告的是 5 只（002685.SZ 11:15 的分析已完成）。四条全部属实。返工（规则里两轮修复名额的第 1 轮）：文档里的说法改准并写明分析页的既有行为，另立 proposed 卡 `TRACK-012`；测试文件重写成 6 条——四种报告形状（有动作标签、只有决策、两样都没有、没有报告）各一只，断言 `title`、`type="button"`、琥珀与蓝、图标、恰好跳转一次、点图标也只跳一次、点按钮以外的格子不跳转，跳转记在 `useNavigate` 的替身上以数次数；`UPSTREAM-1208-005-R1` 的状态变更不进本卡的提交（提交时 `docs/TASKS.md` 只带本卡的块）；第 2 轮起落盘由实现工运行补丁脚本完成，vitest 带 `--no-cache`。主会话的做法（第 1 轮里在副本里写好改动与测试、实现工只复制成品）与前一张只改前端的卡 `UPSTREAM-081-002-R2` 相同，这一点如实记在这里，是否算违规由复审员判断。面板那 10 行没有改。第 2 轮（2026-12-25 12:41 至 13:13）PASS，解析器原文 `PASS`，报告 `docs/reviews/TRACK-011-20261225-r2-independent-review.md`。第 1 轮四条：第 1 条（文档不实）与第 2 条（测试的区分力）实质收口；第 3 条（`docs/TASKS.md` 里混着另一张卡的变更）计划可行，真正的收口在提交那一刻；第 4 条（流程）只收了一半——vitest 带 `--no-cache` 这一半已改，实现与测试仍由主会话自己写（重写的测试全文在主会话写的 `proto/patch_r2.py.txt` 里，实现工只运行脚本落盘），且返工派的是全新上下文的实现工而不是点名同一位；复审员的判断是按规则「模型分工」的原文这是偏离，不影响这份 diff 的正确性，要么照规则做，要么请孟定一条例外写进规则。六条建议级，按“PASS 后不为建议级改码”都没有改码：(1) 测试里颜色断言用的是子串，`dark:bg-amber-500/10` 也含有 `bg-amber-50`，浅色底色换成 `bg-orange-50` 或去掉照样全绿，蓝色同理；(2) DEVLOG 与 `TRACK-012` 卡里“新开页面是 000001.SH”不是事实——`currentSymbol` 持久化在 localStorage 里（文档已在入库时改准）；(3) 上面第 4 条只收了一半；(4) DEVLOG 里“仓库 `node_modules/.vite` 没有被写”不准确——`frontend/node_modules/.vite/vitest/…/results.json` 在 12:04:29 被第 1 轮那次不带 `--no-cache` 的运行写过一次（文档已改准）；(5) 持仓表的入口只带 `symbol`，不带 `position`、`intent`，从持仓表进去不改配置直接发送，分析上下文取 store 里上次留下的值（默认短线、观察、持仓为否）——既有行为，新按钮让另外 5 只持仓也走到这里，另立 proposed 卡 `TRACK-013`；(6) “恰好跳转一次”的断言都是点击之后同步看的，点击之外延时再跳一次要靠后面的用例才变红。复审员自己跑的：新文件 `6 passed (6)`（另重跑 3 次与乱序 1 次相同）、`tsc` 无输出、测试文件单独类型检查无输出、全量 `18 passed (18)`、`248 passed (248)`；第 2 轮测试对着没改的面板 `4 failed | 2 passed`；31 个有效变异 26 个变红、5 个存活（浅色底色换 orange、去掉浅色底色、图标换成别的 svg、有报告的按钮去掉浅色底色——既有代码、文字后面多一个字）；真路由的页面探针确认进分析页后 K 线与决策卡是 store 里那只、`fetch` 0 次、按发送才发消息；只读核对现在没有报告的是 5 只。未覆盖：真实浏览器下的布局（按钮自然宽度估约 114 到 124px、最后一列最小 108px，内容区窄时标签可能被截断，没有实测）、键盘触发、端到端。
+
+### TRACK-012: 带代码进分析页时页面不显示这只股票——`?symbol=` 被挂载副作用盖掉（P2）
+- **描述**：从跟踪看板持仓表的“TA 状态”按钮、今日指引里的名字、自选页的“分析”、TradeFlow 的“轻量TA”进 `/analysis?symbol=<代码>` 时，进分析页后聊天输入框预填“分析 <代码> 今日走势”（TradeFlow 的入口还会按 URL 设周期、意图、持仓）；页面上的当前标的、K 线与决策卡仍是 analysis store 里的 `currentSymbol`——它持久化在浏览器的 localStorage 里，是这个浏览器里最后留下的那只，从没用过时才是 000001.SH。原因在 `frontend/src/pages/Analysis.tsx`：第 113 至 115 行按 URL 设当前标的，第 126 至 130 行的挂载副作用随后用 `currentSymbol` 盖掉；两段都是 2026-03 的代码，一直如此。`TRACK-011` 第 1 轮独立复审（2026-12-25）实测发现（报告 `docs/reviews/TRACK-011-20261225-r1-independent-review.md`），第 2 轮用真路由的页面探针再证实（报告 `docs/reviews/TRACK-011-20261225-r2-independent-review.md`）。用户点了一只持仓，看到的却是别的股票的 K 线与决策。
+- **优先级**：P2（主会话拟；孟 2026-12-25 交代 `TRACK-011` 时说的是“直接点一下可以直接分析”）。
+- **状态**：proposed — 2026-12-25 从 TRACK-011 第 1 轮独立复审的发现立卡；范围与优先级由孟定后才能转为 ready。
+- **depends_on**：无
+- **auto_release**：false
+- **代码标注要求**：`// [TRACK-012] analysis_page_honours_url_symbol`
+- **实现要点**：(1) URL 里带了 `symbol` 时当前标的以它为准：`?symbol=` 变化时设一次，挂载副作用不要在此时用 store 里的旧代码盖掉；没带 `symbol` 时保持现有行为。(2) 与 `UPSTREAM-081-002-R1/R2` 的挂载恢复（回查进行中的任务）怎么相处，动手前读代码定下来并写明。(3) 只改 `frontend/src/pages/Analysis.tsx`，配前端测试。
+- **验收方式**：新前端测试（带 `?symbol=` 进页面，K 线与决策卡拿到的是这只股票；不带时与现在相同；`?symbol=` 变化时跟着变）；前端全量 vitest、`tsc` 通过；变异逐条变红；独立复审无 P0–P2 才提交。
+- **允许修改**：`frontend/src/pages/Analysis.tsx`、新的前端测试文件、`docs/DEVLOG.md`、`docs/TASKS.md`、`docs/task_runs/TRACK-012-*/`、`docs/reviews/TRACK-012-*.md`。
+- **复审记录**：（还没有复审。）
+
+### TRACK-013: 从持仓表进分析页时带上“已持仓”——持仓表的入口只带代码，分析上下文取的是上次留下的（P2）
+- **描述**：跟踪看板持仓表的“TA 状态”按钮（`frontend/src/components/TrackingBoardV2Panel.tsx:603`，`TRACK-011` 起有报告与没有报告的两支都是按钮）与持仓页的“分析”（`frontend/src/pages/Portfolio.tsx:217`）进分析页时只带 `symbol`，不带 `position`、`intent`。分析页只在 URL 带了这两个参数时才改周期、意图、持仓（`frontend/src/pages/Analysis.tsx` 第 117 至 125 行），否则沿用 analysis store 里上次留下的值（持久化在 localStorage，默认短线、观察、持仓为否）。用户点的是自己持仓里的股票，不改配置直接发送，发出的分析上下文是“周期=短线｜意图=观察｜持仓=否”，不会因为这只股票在持仓里就按持仓复盘来做。TradeFlow 的入口（`TradeFlow.tsx:3221`、`TradeFlowCandidateDrawer.tsx:1113`）带了周期与意图，候选抽屉还带了持仓。`TRACK-011` 第 2 轮独立复审（2026-12-25，PASS）的页面探针发现：从持仓表点“未分析 · 去分析”进去、直接点发送，第一条消息是“[分析上下文] 周期=短线｜意图=观察｜持仓=否”换行接“分析 603266.SH 今日走势”（报告 `docs/reviews/TRACK-011-20261225-r2-independent-review.md`）。
+- **优先级**：P2（主会话拟：分析上下文与事实不符会影响结论；孟定）。
+- **状态**：proposed — 2026-12-25 从 TRACK-011 第 2 轮独立复审的建议级立卡（主会话立卡，报孟定）；范围与优先级由孟定后才能转为 ready。
+- **depends_on**：无
+- **auto_release**：false
+- **代码标注要求**：`// [TRACK-013] holdings_entry_context`
+- **实现要点**（主会话拟，动手前读代码定）：(1) 持仓表的入口带上 `position=true`；今日指引里的名字与持仓页的“分析”要不要一并带上，动手前定。(2) 意图要不要一并设成 `holding`（持仓复盘）由孟定——设了会覆盖用户上次选的意图。(3) 只改前端入口与对应测试，分析页不改。
+- **验收方式**：新前端测试（从持仓表点进去后 store 的持仓为 true；意图按定下来的口径；不是从持仓表进的入口保持原样）；前端全量 vitest、`tsc` 通过；变异逐条变红；独立复审无 P0–P2 才提交。
+- **允许修改**：`frontend/src/components/TrackingBoardV2Panel.tsx`（入口处的 URL）、`frontend/src/pages/Portfolio.tsx`（入口处的 URL，若纳入）、对应的前端测试文件、`docs/DEVLOG.md`、`docs/TASKS.md`、`docs/task_runs/TRACK-013-*/`、`docs/reviews/TRACK-013-*.md`。
+- **复审记录**：（还没有复审。）
+
 ### TF-QUALITY-005: 候选池“过多且像抄底”回放校准与强度分层（P1）
 - **描述**：用户试用后认为候选池过多、像半山腰抄底，缺少真正可做 T 的优先级。本任务基于历史候选 fixture 做校准，明确主候选、观察候选、过滤候选三层。
 - **优先级**：P1

@@ -1,0 +1,45 @@
+"""TRACK-011 mutation runner: mutate the panel, run the new test file, expect red."""
+import pathlib, shutil, subprocess, sys
+
+work = pathlib.Path(sys.argv[1])          # frontend dir of the mutant copy
+src = work / "src/components/TrackingBoardV2Panel.tsx"
+original = src.read_text(encoding="utf-8")
+
+NEW_BTN = "onClick={() => onAnalyze(item.symbol)}\n                            className=\"inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50"
+OLD_BTN = "onClick={() => onAnalyze(item.symbol)}\n                            className=\"inline-flex max-w-full items-center gap-1 rounded-md bg-blue-50"
+assert original.count(NEW_BTN) == 1, original.count(NEW_BTN)
+assert original.count(OLD_BTN) == 1, original.count(OLD_BTN)
+assert original.count("未分析 · 去分析") == 1
+assert original.count("{item.analysis ? (") == 1
+
+MUTANTS = [
+    ("M1 back to dead span", NEW_BTN, "aria-hidden=\"true\"\n                            className=\"inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50"),
+    ("M2 no-report button does not navigate", NEW_BTN, "onClick={() => undefined}\n                            className=\"inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50"),
+    ("M3 no-report button navigates with lower-cased code", NEW_BTN, "onClick={() => onAnalyze(item.symbol.toLowerCase())}\n                            className=\"inline-flex max-w-full items-center gap-1 rounded-md bg-amber-50"),
+    ("M4 label without the call to action", "未分析 · 去分析", "未分析"),
+    ("M5 with-report button does not navigate", OLD_BTN, "onClick={() => undefined}\n                            className=\"inline-flex max-w-full items-center gap-1 rounded-md bg-blue-50"),
+    ("M6 branches swapped", "{item.analysis ? (", "{!item.analysis ? ("),
+]
+
+not_red = 0
+for name, old, new in MUTANTS:
+    assert original.count(old) == 1, (name, original.count(old))
+    src.write_text(original.replace(old, new), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            ["npx", "vitest", "run", "--no-cache", "src/components/TrackingBoardV2Panel.holdings.test.tsx"],
+            cwd=work, capture_output=True, text=True, timeout=180,
+        )
+    finally:
+        src.write_text(original, encoding="utf-8")
+    out = proc.stdout + proc.stderr
+    summary = [line.strip() for line in out.splitlines() if line.strip().startswith("Tests ")]
+    failed = [line.strip() for line in out.splitlines() if line.strip().startswith("×")]
+    red = proc.returncode != 0
+    not_red += 0 if red else 1
+    print(f"{'RED   ' if red else 'SURVIVED'} {name}: exit={proc.returncode} {summary[-1] if summary else 'NO SUMMARY'}")
+    for line in failed:
+        print(f"         {line[:120]}")
+assert src.read_text(encoding="utf-8") == original
+print(f"not as expected: {not_red}")
+sys.exit(1 if not_red else 0)
